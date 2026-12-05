@@ -14,6 +14,13 @@ export GROQ_API_KEY=gsk_...          # free tier is enough
 apex generate "todo API with auth and tests" --name todo
 ```
 
+| | |
+|---|---|
+| **For** | Developers who want generated code that has been executed and tested, not just written |
+| **Status** | Beta (v4.0.0). Benchmark results for this version are not yet published |
+| **Stack** | Python 3.10-3.13, FastAPI + WebSocket, Docker sandbox, MCP SDK, Groq / Qwen / OpenRouter / Ollama / OpenAI-compatible models |
+| **License** | MIT |
+
 ## Why use it
 
 - **It checks its own work by running it.** Most code generators stop at "the model said it's done". Here the generated project is installed, imported and tested in a locked-down container, and failures go back to the agents with the real error output.
