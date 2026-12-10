@@ -20,7 +20,8 @@ Transports:
 HTTP mode uses the SDK's DNS-rebinding protection (Host/Origin allowlists) and
 refuses non-loopback binds without APEX_API_TOKEN.
 """
-from __future__ import annotations
+# No `from __future__ import annotations` here: mcp 1.13.x (our declared floor)
+# calls issubclass() on raw tool annotations, which breaks on string annotations.
 
 import argparse
 import json
