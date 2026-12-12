@@ -274,7 +274,7 @@ def doctor_report() -> list[tuple[str, bool, str]]:
     from apex.ai import provider
     keys = {"Groq": "GROQ_API_KEY", "Qwen": "QWEN_API_KEY", "Hugging Face": "HF_TOKEN",
             "OpenRouter": "OPENROUTER_API_KEY", "OpenAI-compatible": "OPENAI_API_KEY"}
-    found = [n for n, v in keys.items() if os.getenv(v)]
+    found = [n for n, v in keys.items() if provider.env_keys(v)]
     if os.getenv("OPENAI_BASE_URL") and "OpenAI-compatible" not in found:
         found.append("OpenAI-compatible (local)")
     from apex.ai import router

@@ -22,7 +22,7 @@ when you're offline. The table that maps agents to kinds is
 
 Override any agent with `APEX_MODEL_<AGENT>`, for example
 `APEX_MODEL_CODER=ollama/qwen3-coder:30b`. A model pinned for a whole run
-(`apex generate --model groq/llama-3.3-70b`) wins over the table.
+(`apex generate --model groq/gpt-oss-120b`) wins over the table.
 
 ## Online (Groq first)
 

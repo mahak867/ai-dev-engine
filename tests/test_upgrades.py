@@ -458,7 +458,7 @@ class TestPublicDemo:
             seen["model"] = provider._model_override.get()
         monkeypatch.setattr(server, "_run_society_inner", fake_inner)
         server._run_society("s", "t", {"provider": "groq", "key": "gsk_" + "c" * 40})
-        assert seen == {"key": "gsk_" + "c" * 40, "model": "groq/llama-3.3-70b"}
+        assert seen == {"key": "gsk_" + "c" * 40, "model": "groq/gpt-oss-120b"}
         assert provider._key("GROQ_API_KEY") == ""
 
 

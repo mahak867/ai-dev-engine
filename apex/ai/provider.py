@@ -39,13 +39,11 @@ MODELS: dict[str, dict[str, Any]] = {
     "qwen/qwen-turbo":            {"provider": "qwen",  "ctx": 131_072, "free": True},
     "qwen/qwen-max":              {"provider": "qwen",  "ctx":  32_768, "free": True},
     "qwen/qwen-long":             {"provider": "qwen",  "ctx": 10_000_000, "free": True},
-    # ── FREE: Groq (fast fallback) ────────────────────────────────────────────
+    # ── FREE: Groq (fast fallback). Groq retired its Llama 3.x models on 16 Aug 2026.
     "groq/gpt-oss-120b":         {"provider": "groq",  "ctx": 131_072, "free": True},
-    "groq/llama-3.3-70b":        {"provider": "groq",  "ctx": 131_072, "free": True},
     "groq/qwen3.8-27b":          {"provider": "groq",  "ctx": 131_072, "free": True},
     "groq/minimax-m2.7":         {"provider": "groq",  "ctx": 196_608, "free": True},
     "groq/gpt-oss-20b":          {"provider": "groq",  "ctx": 131_072, "free": True},
-    "groq/llama-3.1-8b":         {"provider": "groq",  "ctx": 131_072, "free": True},
     # ── FREE tier: Hugging Face Inference Providers (HF_TOKEN) ────────────────
     "hf/qwen2.5-coder-32b":      {"provider": "hf",    "ctx":  32_768, "free": True},
     "hf/llama-3.3-70b":          {"provider": "hf",    "ctx": 128_000, "free": True},
@@ -82,7 +80,7 @@ _model_override: contextvars.ContextVar[str] = contextvars.ContextVar("apex_mode
 @contextmanager
 def api_keys(model: str | None = None, **keys: str):
     """
-    ``with api_keys(GROQ_API_KEY="gsk_...", model="groq/llama-3.3-70b")``: use
+    ``with api_keys(GROQ_API_KEY="gsk_...", model="groq/gpt-oss-120b")``: use
     these keys (and optionally pin one model) for every call in this context.
     """
     clean = {k: v.strip() for k, v in keys.items() if isinstance(v, str) and v.strip()}
@@ -96,8 +94,29 @@ def api_keys(model: str | None = None, **keys: str):
             _model_override.reset(mtoken)
 
 
+KEY_POOL_SIZE = 9
+
+
+def env_keys(name: str) -> list[str]:
+    """Every key set for one provider: NAME, then NAME_1 … NAME_9 (GitHub won't save two secrets
+    with the same name, so a second key is often saved as GROQ_API_KEY_2). Duplicates dropped."""
+    out: list[str] = []
+    for var in [name] + [f"{name}_{i}" for i in range(1, KEY_POOL_SIZE + 1)]:
+        val = (os.getenv(var) or "").strip()
+        if val and val not in out:
+            out.append(val)
+    return out
+
+
+def _keys(name: str) -> list[str]:
+    """The keys to try, in order. A key brought for this request (BYOK) is the only one used."""
+    override = (_key_overrides.get() or {}).get(name)
+    return [override] if override else env_keys(name)
+
+
 def _key(name: str) -> str:
-    return (_key_overrides.get() or {}).get(name) or os.getenv(name) or ""
+    keys = _keys(name)
+    return keys[0] if keys else ""
 
 
 def byok_active() -> bool:
@@ -125,7 +144,6 @@ DEFAULT_CASCADE = [
     "qwen/qwen-plus",
     "qwen/qwen-turbo",
     "groq/gpt-oss-120b",
-    "groq/llama-3.3-70b",
     "groq/qwen3.8-27b",
     "hf/llama-3.3-70b",
     "local/auto",
@@ -137,7 +155,6 @@ CODING_CASCADE = [
     "groq/gpt-oss-120b",
     "groq/minimax-m2.7",
     "groq/qwen3.8-27b",
-    "groq/llama-3.3-70b",
     "hf/qwen2.5-coder-32b",
     "ollama/qwen2.5-coder:32b",
     "ollama/deepseek-coder-v2",
@@ -150,14 +167,12 @@ REASONING_CASCADE = [
     "qwen/qwen-max",
     "groq/gpt-oss-120b",
     "groq/qwen3.8-27b",
-    "groq/llama-3.3-70b",
     "hf/llama-3.3-70b",
     "ollama/qwen2.5:72b",
     "local/auto",
 ]
 # Lowest latency first — quick answers, commit messages, short edits.
 FAST_CASCADE = [
-    "groq/llama-3.1-8b",
     "groq/gpt-oss-20b",
     "qwen/qwen-turbo",
     "local/auto",
@@ -252,13 +267,20 @@ def _paid_fallback(provider: str, model_key: str) -> list[str]:
         "mistral":    "MISTRAL_API_KEY",
     }
     env_key = key_map.get(provider, "")
-    if env_key and os.getenv(env_key):
+    if env_key and env_keys(env_key):
         return [model_key]
     return []
 
 
+_groq_turn = 0
+
+
 class _NoRetry(Exception):
     """A request error that another attempt cannot fix."""
+
+
+class _RateLimited(Exception):
+    """HTTP 429 on a key that has a spare: switch keys instead of waiting."""
 
 
 class LLMProvider:
@@ -401,22 +423,32 @@ class LLMProvider:
 
     # ── Groq (FREE fallback) ───────────────────────────────────────────────────
     def _groq(self, model, messages, max_tokens, stream):
-        key = _key("GROQ_API_KEY")
-        if not key:
+        keys = _keys("GROQ_API_KEY")
+        if not keys:
             raise RuntimeError("GROQ_API_KEY not set — free tier, get it at console.groq.com")
         groq_ids = {
             "gpt-oss-120b":  "openai/gpt-oss-120b",
             "gpt-oss-20b":   "openai/gpt-oss-20b",
-            "llama-3.3-70b": "llama-3.3-70b-versatile",
-            "llama-3.1-8b":  "llama-3.1-8b-instant",
             "qwen3.8-27b":   "qwen/qwen3.8-27b",
             "minimax-m2.7":  "minimaxai/minimax-m2.7",
         }
         model_id = groq_ids.get(model.split("/", 1)[1], model.split("/", 1)[1])
-        return self._openai_compat(
-            "https://api.groq.com/openai/v1/chat/completions",
-            key, model_id, messages, max_tokens, stream,
-        )
+        # With several keys, a rate limit on one moves straight to the next; the last
+        # key gets the usual back-off. Start where the last success left off.
+        global _groq_turn
+        order = keys[_groq_turn % len(keys):] + keys[:_groq_turn % len(keys)]
+        for i, key in enumerate(order):
+            spare = i < len(order) - 1
+            try:
+                out = self._openai_compat(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    key, model_id, messages, max_tokens, stream, switch_on_429=spare,
+                )
+                _groq_turn = (_groq_turn + i) % len(keys)
+                return out
+            except _RateLimited:
+                log.warning(f"Groq key {i + 1} of {len(order)} is rate-limited; trying the next one")
+        raise RuntimeError("every Groq key is rate-limited")  # pragma: no cover - last key raises itself
 
     # ── Hugging Face Inference Providers (free monthly credit) ─────────────────
     def _hf(self, model, messages, max_tokens, stream):
@@ -521,7 +553,8 @@ class LLMProvider:
 
     # ── OpenAI-compat helper ───────────────────────────────────────────────────
     def _openai_compat(self, url, key, model_id, messages, max_tokens, stream,
-                       extra_headers: dict | None = None, timeout: float = 180, retries: int = 3):
+                       extra_headers: dict | None = None, timeout: float = 180, retries: int = 3,
+                       switch_on_429: bool = False):
         import time as _time
         headers = {"Authorization": f"Bearer {key}"}
         if extra_headers:
@@ -535,6 +568,8 @@ class LLMProvider:
             try:
                 r = self._session.post(url, json=payload, headers=headers,
                                        stream=stream, timeout=timeout)
+                if r.status_code == 429 and switch_on_429:
+                    raise _RateLimited(model_id)
                 if r.status_code == 429 or r.status_code >= 500:
                     wait = (2 ** attempt) * 4  # 4s, 8s, 16s
                     log.warning(f"HTTP {r.status_code} from {model_id}, retry in {wait}s ({attempt+1}/3)")
@@ -563,6 +598,8 @@ class LLMProvider:
                             except Exception:
                                 pass
                 return _gen()
+            except _RateLimited:
+                raise
             except _NoRetry as e:
                 raise RuntimeError(f"{model_id} failed: {e}") from None
             except Exception as e:

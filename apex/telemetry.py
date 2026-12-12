@@ -14,7 +14,7 @@ are otherwise estimated at ~4 characters per token (``estimated: true``).
 
 Cost is only computed for models with a known price. Prices change, so none are
 hard-coded: set them in ``APEX_PRICES`` (JSON, USD per 1M tokens) or a JSON file
-at ``APEX_PRICES_FILE``, e.g. ``{"groq/llama-3.3-70b": {"input": 0.59, "output": 0.79}}``.
+at ``APEX_PRICES_FILE``, e.g. ``{"groq/gpt-oss-120b": {"input": 0.15, "output": 0.60}}``.
 Ollama models are always $0. Unknown prices are reported as ``null``, never 0.
 """
 from __future__ import annotations

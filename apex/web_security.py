@@ -104,7 +104,8 @@ def assert_safe_bind(host: str, settings: Settings | None = None) -> None:
     """Refuse to listen beyond loopback unless a token is configured."""
     s = settings or get_settings()
     if s.public_demo:
-        leaked = [k for k in PROVIDER_KEY_VARS if os.environ.get(k)]
+        leaked = [k for k in PROVIDER_KEY_VARS
+                  if any(os.environ.get(v) for v in [k] + [f"{k}_{i}" for i in range(1, 10)])]
         if leaked:
             raise SystemExit(
                 f"APEX_PUBLIC_DEMO=1 but provider keys are set ({', '.join(leaked)}). A public demo must "

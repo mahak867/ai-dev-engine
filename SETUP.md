@@ -50,6 +50,9 @@ python portable\prepare.py --dest E:\APEX --tier 32gb
 
 4. Save.
 
+Have a second Groq key? Add it on the next line as `GROQ_API_KEY_2=...`. APEX
+uses both and moves to the other one when Groq rate-limits the first.
+
 `keys.env` stays on the stick and is never part of the repository. Anyone who
 has the stick can read it, so revoke the key at console.groq.com if you lose
 the stick.
@@ -118,8 +121,9 @@ More detail, and why these models, in [docs/MODELS.md](docs/MODELS.md).
 
 The **Benchmark** workflow scores APEX on 30 coding tasks with Groq. It needs
 the key as a repository secret on this repository: **Settings > Secrets and
-variables > Actions > New repository secret**, name `GROQ_API_KEY` (or
-`GROQ_API_KEY_2`), value your key. Then run **Actions > Benchmark > Run
+variables > Actions > New repository secret**, name `GROQ_API_KEY`,
+`GROQ_API_KEY_1` or `GROQ_API_KEY_2`, value your key. Save two keys under two of
+those names and the run switches keys when one is rate-limited. Then run **Actions > Benchmark > Run
 workflow**.
 
 ## If something goes wrong

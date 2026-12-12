@@ -3,7 +3,7 @@
 APEX eval harness — single agent vs the 9-agent society, scored independently.
 
     # real run (needs a provider key; pin one model so both modes are comparable)
-    APEX_MODEL=groq/llama-3.3-70b GROQ_API_KEY=... apex eval --limit 30
+    APEX_MODEL=groq/gpt-oss-120b GROQ_API_KEY=... apex eval --limit 30
 
     # add the Docker sandbox (install + import + pytest, network off)
     APEX_SANDBOX=docker apex eval --sandbox

@@ -43,7 +43,7 @@ def generate(
     """
     Run the 9-agent pipeline and write the project to ``output_dir/name``.
 
-    model       "auto" (provider cascade) or one model id, e.g. "groq/llama-3.3-70b"
+    model       "auto" (provider cascade) or one model id, e.g. "groq/gpt-oss-120b"
                 or "openai/gpt-4o-mini" (any OpenAI-compatible endpoint via OPENAI_BASE_URL).
     review      False skips the Reviewer ⇄ Coder loop.
     sandbox     True runs the result in the Docker sandbox and heals on failure;
