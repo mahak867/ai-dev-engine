@@ -92,6 +92,16 @@ how many CPU threads it uses. Force offline with Wi-Fi on:
 
 If Windows SmartScreen warns about the file, choose **More info > Run anyway**.
 
+To have the Executor run and test what APEX writes (no Docker needed), start it
+with `--run-tests`:
+
+```
+"Start APEX (Windows).bat" --run-tests
+```
+
+It runs generated projects on the laptop itself, in a temporary folder with no
+keys and a time limit, so only use it for code you would run anyway.
+
 ## 6. Let APEX read your files
 
 Double-click **Let APEX read my files (Windows).bat**. Answer **Y** to let it

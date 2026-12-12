@@ -31,7 +31,7 @@ from apex.agents.base import (
     SelfHealerAgent,
 )
 from apex.ai import roles
-from apex.execution.sandbox import DockerSandbox, sandbox_enabled
+from apex.execution.sandbox import DockerSandbox, LocalRunner, sandbox_enabled, sandbox_mode
 from apex.memory.store import MemoryStore, ProjectMemory
 from apex.security import UnsafePathError, safe_join, write_files_contained
 from apex.syntax_check import check_syntax
@@ -95,7 +95,8 @@ class Orchestrator:
     ):
         self.dry_run    = dry_run
         self.model      = model
-        # None: follow APEX_SANDBOX. True/False: force the Docker sandbox on/off.
+        # None: follow APEX_SANDBOX. True/False: force the run-and-repair loop on/off
+        # (True uses APEX_SANDBOX=local if set, else Docker).
         self.use_sandbox = sandbox
         self.last_run: _Run | None = None
         self.on_event: Callable[..., None] = on_event or (
@@ -544,31 +545,34 @@ class Orchestrator:
         import → pytest). On failure hand the real error output to SelfHealer and
         retry, up to APEX_SANDBOX_HEAL_ROUNDS (default 2) times.
         """
-        sbx = DockerSandbox()
+        sbx = LocalRunner() if sandbox_mode() == "local" else DockerSandbox()
+        where = getattr(sbx, "label", "Sandbox")
         rounds = max(0, int(os.environ.get("APEX_SANDBOX_HEAL_ROUNDS", "2")))
         history = []
         best: tuple[tuple, dict[str, str]] | None = None  # (progress, files) of the furthest-getting attempt
         for attempt in range(rounds + 1):
             self._emit("Executor", "running",
-                       f"Sandbox run {attempt + 1}: install → compile → import → tests (network off)")
+                       (f"{where} {attempt + 1}: install → compile → import → tests"
+                        + (" (network off)" if where == "Sandbox" else " on this machine")))
             with telemetry.stage("Executor"):
                 rep = sbx.smoke_test(None, files=all_files)
             history.append(rep.to_dict())
             if not rep.ran:
-                self._emit("Executor", "done", f"Sandbox skipped: {rep.reason}")
+                self._emit("Executor", "done", f"{where} skipped: {rep.reason}")
                 break
-            summary = (f"deps={'ok' if rep.deps_ok else 'FAIL'} compile={'ok' if rep.compile_ok else 'FAIL'} "
+            deps = "skipped" if rep.deps_ok is None else ("ok" if rep.deps_ok else "FAIL")
+            summary = (f"deps={deps} compile={'ok' if rep.compile_ok else 'FAIL'} "
                        f"import={'ok' if rep.import_ok else ('FAIL' if rep.import_ok is False else 'n/a')} "
                        f"tests={rep.tests_passed}/{rep.tests_found}")
             progress = _progress(rep)
             if best is None or progress > best[0]:
                 best = (progress, all_files)
             if rep.ok:
-                self._emit("Executor", "done", f"✓ Sandbox passed: {summary}")
+                self._emit("Executor", "done", f"✓ {where} passed: {summary}")
                 self._dialogue("Executor", "DocWriter", "validation",
                                f"Sandbox run passed on attempt {attempt + 1}: {summary}")
                 break
-            self._emit("Executor", "error", f"Sandbox failed: {summary}")
+            self._emit("Executor", "error", f"{where} failed: {summary}")
             if attempt == rounds:
                 break
             self._dialogue("Executor", "SelfHealer", "feedback",

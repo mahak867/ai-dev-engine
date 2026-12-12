@@ -6,7 +6,7 @@
 
 One sentence in, a working project out. Nine agents plan, write, review, **run** and repair the code. The Reviewer can reject the Coder's work and force revisions, and the Executor runs the result in a network-isolated Docker sandbox and sends real test failures back to be fixed.
 
-The full run-and-repair loop needs Docker and `APEX_SANDBOX=docker`. It is off by default. Without it the Executor still parses every Python and JS file and sends any that fail back to the SelfHealer with the parser's error, keeping a patch only if it parses. Nothing is installed, imported or tested in that mode. `apex doctor` tells you whether Docker is ready.
+The full run-and-repair loop is off by default. `APEX_SANDBOX=docker` runs it in a network-isolated container. On a laptop without Docker (the USB stick on Windows), `APEX_SANDBOX=local` runs the same install, compile, import and test steps on that machine, in a throwaway folder, with no API keys in the environment and a hard timeout; it has no container walls, so turn it on only for projects you would run yourself. With neither, the Executor still parses every Python and JS file and sends any that fail back to the SelfHealer with the parser's error, keeping a patch only if it parses. `apex doctor` shows which mode is ready.
 
 ![APEX Society office: nine pixel-art agents working in an isometric office](docs/demo.gif)
 
@@ -285,6 +285,7 @@ Generated code and model output are untrusted (OWASP LLM05 / LLM06).
 | `APEX_MODEL` | Pin every agent to one model |
 | `APEX_PRICES` | JSON USD per 1M tokens, e.g. `{"groq/gpt-oss-120b":{"input":0.15,"output":0.60}}`; cost is reported as unknown without it |
 | `APEX_SANDBOX=docker` | Executor runs projects in Docker and heals from real failures |
+| `APEX_SANDBOX=local` | Same loop without Docker, on this machine (temp folder, no keys, timeouts; no network wall). Without internet, installs are skipped rather than counted as failures |
 | `APEX_SANDBOX_IMAGE` / `_MEMORY` / `_CPUS` / `_TIMEOUT` | Sandbox limits (default `python:3.12-slim`, 512m, 1 CPU, 120s) |
 | `APEX_SANDBOX_HEAL_ROUNDS` | Sandbox → SelfHealer retries (default 2). If a later round gets less far than an earlier one, the earlier files are kept |
 | `APEX_SYNTAX_REPAIR_ROUNDS` | Parser → SelfHealer retries for files that do not parse (default 1, `0` turns it off) |

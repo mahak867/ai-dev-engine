@@ -18,17 +18,24 @@ requirements file runs on the host; the code that imports them only ever runs
 inside the container. Option lines (``--index-url``, ``-e``…) are stripped
 from generated requirements files.
 
+Without Docker (a borrowed laptop, the USB stick on Windows) ``APEX_SANDBOX=local``
+runs the same four steps with :class:`LocalRunner`: on this machine, in a throwaway
+folder, with a stripped environment (no API keys) and the same hard timeouts. It has
+no container walls, so it is opt-in and meant for code you are about to run anyway.
+
 Configuration:
-  APEX_SANDBOX                 "docker" to enable in the pipeline (default off)
+  APEX_SANDBOX                 "docker" (container) or "local" (this machine); default off
   APEX_SANDBOX_IMAGE           image with python3 (default python:3.12-slim)
   APEX_SANDBOX_PYVER           python version of that image (default 3.12)
   APEX_SANDBOX_MEMORY / _CPUS / _PIDS / _TIMEOUT
 """
 from __future__ import annotations
 
+import importlib.metadata
 import os
 import re
 import shutil
+import sys
 import tempfile
 import uuid
 from collections.abc import Mapping, Sequence
@@ -44,6 +51,9 @@ _PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_pro
                "PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_CERT", "REQUESTS_CA_BUNDLE",
                "SSL_CERT_FILE", "SSL_CERT_DIR")
 _DOCKER_VARS = ("DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH")
+_OFFLINE_MARKERS = ("NewConnectionError", "Failed to establish a new connection", "Network is unreachable",
+                    "Temporary failure in name resolution", "getaddrinfo failed", "ProxyError",
+                    "No connection could be made")
 _SKIP_DIRS = {"node_modules", ".git", "__pycache__", ".venv", "venv", DEPS_DIR}
 
 
@@ -56,8 +66,16 @@ def docker_available() -> bool:
     return r.returncode == 0 and bool(r.stdout.strip())
 
 
+def sandbox_mode() -> str:
+    """"docker", "local" or "" (off), from APEX_SANDBOX. Docker counts only if it answers."""
+    want = os.environ.get("APEX_SANDBOX", "").strip().lower()
+    if want == "docker":
+        return "docker" if docker_available() else ""
+    return "local" if want == "local" else ""
+
+
 def sandbox_enabled() -> bool:
-    return os.environ.get("APEX_SANDBOX", "").strip().lower() == "docker" and docker_available()
+    return bool(sandbox_mode())
 
 
 @dataclass
@@ -97,6 +115,17 @@ _PYTEST_COUNTS = re.compile(r"(\d+) (passed|failed|error|errors)")
 
 
 class DockerSandbox:
+    label = "Sandbox"
+
+    def available(self) -> tuple[bool, str]:
+        return (True, "") if docker_available() else (False, "docker not available")
+
+    @staticmethod
+    def _offline(r: ProcResult) -> bool:
+        """True when pip failed only because there is no internet; the code isn't at fault then."""
+        text = (r.stdout or "") + (r.error or "")
+        return r.returncode != 0 and any(m in text for m in _OFFLINE_MARKERS)
+
     def __init__(self, image: str | None = None, *, memory: str | None = None, cpus: str | None = None,
                  pids: int | None = None, timeout: int | None = None, pyver: str | None = None):
         env = os.environ
@@ -217,8 +246,9 @@ class DockerSandbox:
         import time as _t
         t0 = _t.time()
         rep = SandboxReport()
-        if not docker_available():
-            rep.reason = "docker not available"
+        ok, why = self.available()
+        if not ok:
+            rep.reason = why
             return rep
         with tempfile.TemporaryDirectory(prefix="apex-sbx-") as tmp:
             work = Path(tmp) / "project"
@@ -248,8 +278,12 @@ class DockerSandbox:
                                   "output": (r.stdout or r.error or "")[-4000:]})
                 return ok
 
-            rep.deps_ok = step("pip install --only-binary=:all: (host, no code executed)",
-                               self.install_python_deps(py_root))
+            deps = self.install_python_deps(py_root)
+            if self._offline(deps):
+                rep.steps.append({"step": "pip install (skipped: no internet)", "ok": True, "returncode": 0,
+                                  "timed_out": False, "seconds": round(deps.duration, 2), "output": ""})
+            else:
+                rep.deps_ok = step("pip install --only-binary=:all: (host, no code executed)", deps)
 
             rep.compile_ok = step("python3 -m compileall",
                                   self.run(work, ["python3", "-m", "compileall", "-q",
@@ -272,3 +306,73 @@ class DockerSandbox:
                 rep.tests_ok = step("pytest", r) and rep.tests_failed == 0
         rep.seconds = round(_t.time() - t0, 2)
         return rep
+
+
+
+def _installed(requirement: str) -> bool:
+    name = re.split(r"[\s<>=!~;\[]", requirement, maxsplit=1)[0]
+    if not name:
+        return False
+    try:
+        importlib.metadata.version(name)
+        return True
+    except importlib.metadata.PackageNotFoundError:
+        return False
+
+
+class LocalRunner(DockerSandbox):
+    """
+    The same install, compile, import, test steps as :class:`DockerSandbox`, run on this
+    machine for when Docker isn't there. Each run gets a temp copy of the project, an
+    environment with no keys or tokens, its own process group and a hard timeout that
+    kills every child. There is no network or filesystem wall, so it is opt-in
+    (``APEX_SANDBOX=local``) and only for code you would run yourself.
+    """
+
+    label = "Local run"
+
+    def available(self) -> tuple[bool, str]:
+        return True, ""
+
+    def run(self, workdir: str | os.PathLike, cmd: str | Sequence[str], *, timeout: int | None = None,
+            env: Mapping[str, str] | None = None, cwd: str = ".") -> ProcResult:
+        workdir = Path(workdir).resolve()
+        argv = to_argv(cmd)
+        if argv and argv[0] in ("python3", "python"):
+            argv[0] = sys.executable
+        here = (workdir / cwd).resolve() if cwd not in ("", ".") else workdir
+        if workdir not in (here, *here.parents):
+            return ProcResult("", -1, 0.0, error="working folder is outside the project")
+        home = workdir.parent / "home"
+        home.mkdir(exist_ok=True)
+        # Keep APEX's own PYTHONPATH (on the stick, its packages live there) behind the project's deps,
+        # so pytest found by install_python_deps is importable in the child too.
+        path = os.pathsep.join(p for p in (str(here / DEPS_DIR), os.environ.get("PYTHONPATH", "")) if p)
+        child = minimal_env({"PYTHONPATH": path, "HOME": str(home), "USERPROFILE": str(home),
+                             "PYTHONUNBUFFERED": "1", "PYTHONNOUSERSITE": "1", **(env or {})})
+        return run_argv(argv, here, timeout=timeout or self.timeout, env=child)
+
+    def install_python_deps(self, py_root: Path, extra: Sequence[str] = ("pytest",)) -> ProcResult:
+        """Wheels only, for this machine's Python, and only what isn't installed already."""
+        req = py_root / "requirements.txt"
+        lines: list[str] = []
+        if req.is_file():
+            for line in req.read_text(encoding="utf-8", errors="replace").splitlines():
+                line = line.split("#", 1)[0].strip()
+                if not line or line.startswith("-") or re.search(r"(://|@\s*\S+:/|\.\./|^/|^[A-Za-z]:)", line):
+                    continue
+                lines.append(line)
+        missing = [x for x in [*lines, *extra] if not _installed(x)]
+        if not missing:
+            return ProcResult("all requirements already installed", 0, 0.0)
+        safe_req = py_root / ".apex-requirements.txt"
+        safe_req.write_text("\n".join(missing) + "\n", encoding="utf-8")
+        argv = [sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-input",
+                "--no-compile", "--only-binary=:all:", "--target", str(py_root / DEPS_DIR), "-r", str(safe_req)]
+        r = run_argv(argv, py_root, timeout=300, env=minimal_env(passthrough=_PROXY_VARS))
+        try:
+            safe_req.unlink()
+        except OSError:
+            pass
+        return r
+
