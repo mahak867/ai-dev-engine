@@ -7,8 +7,9 @@ Start it
            (first time: right-click > Open if macOS asks)
   Linux    run           ./start-apex.sh
 
-A window opens, the local model loads (10 to 60 seconds from a USB stick), and
-the APEX dashboard opens in your browser. Leave the window open while you work;
+A window opens, the local models load (10 to 60 seconds from a USB stick), and
+the APEX dashboard opens in your browser. APEX picks models for this laptop's
+RAM: a main model for planning, code and review, and a fast one for docs. Leave the window open while you work;
 close it or press Ctrl+C to stop.
 
 Online or offline
@@ -23,13 +24,26 @@ Online or offline
 What is on the stick
   app/       the launcher script
   runtime/   Python, APEX and llama-server for each operating system
-  models/    the local model (GGUF)
+  models/    the local models (GGUF); models.json lists them
   data/      your runs, agent memory, generated projects and logs
   keys.env   your cloud keys, if you add them (readable by anyone with the stick)
 
+Bigger models for this laptop (one time, with Wi-Fi)
+  Windows  double-click  "Get models for this laptop (Windows).bat"
+  others   app/launch.py --get-models auto   (with the stick's Python)
+  8 GB laptop   Qwen3.5 4B
+  16 GB laptop  Qwen3.5 9B + Gemma 4 E2B
+  32 GB laptop  Gemma 4 26B A4B + Gemma 4 E4B
+
+Useful options (add after the launcher name)
+  --offline            never use the cloud
+  --cache-on-laptop    copy the models to this laptop once; later starts are fast
+  --main KEY           use another model as main, e.g. qwen3-coder-30b-a3b
+  --no-fast            run one model only (saves RAM)
+  --connect            print settings for Continue, Cursor and Aider
+
 Troubleshooting
   The model did not start      see data/logs/llama-server.log
-  Slow answers offline         small models on a CPU are slow; a 3B or 7B model
-                               needs more RAM (8 GB / 16 GB)
+  Slow answers offline         big models on a CPU are slow; try --main qwen3.5-9b
   "no runtime for <system>"    rebuild the stick with that platform included
-  Use exFAT, not FAT32, if you pick the 7B model or copy big projects.
+  The stick must be exFAT, not FAT32: the big models are files over 4 GB.

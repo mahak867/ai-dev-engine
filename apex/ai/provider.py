@@ -51,6 +51,8 @@ MODELS: dict[str, dict[str, Any]] = {
     "hf/llama-3.3-70b":          {"provider": "hf",    "ctx": 128_000, "free": True},
     # ── FREE: local llama.cpp server (portable / USB, fully offline) ─────────
     "local/auto":                {"provider": "local", "ctx":  32_768, "free": True},
+    # The USB stick's second, smaller model (docs and notes); falls back to local/auto.
+    "local/fast":                {"provider": "local", "ctx":   8_192, "free": True},
     # ── FREE: Ollama (local, fully offline) ───────────────────────────────────
     "ollama/llama3.3":           {"provider": "ollama", "ctx": 128_000, "free": True},
     "ollama/qwen2.5-coder:32b":  {"provider": "ollama", "ctx": 128_000, "free": True},
@@ -173,8 +175,21 @@ DEFAULT_LOCAL_URL = "http://127.0.0.1:8678/v1"
 _local_probe: dict[str, tuple[float, bool]] = {}
 
 
+LOCAL_FAST_MODEL = "local/fast"
+
+
 def local_url() -> str:
     return (os.getenv("APEX_LOCAL_URL") or DEFAULT_LOCAL_URL).rstrip("/")
+
+
+def local_fast_url() -> str:
+    """The small model's server, when the USB launcher started one; empty otherwise."""
+    return (os.getenv("APEX_LOCAL_FAST_URL") or "").rstrip("/")
+
+
+def local_fast_available() -> bool:
+    base = local_fast_url()
+    return bool(base) and local_available(base)
 
 
 def offline_mode() -> bool:
@@ -418,6 +433,8 @@ class LLMProvider:
     # ── Local llama.cpp server (portable / offline) ─────────────────────────────
     def _local(self, model, messages, max_tokens, stream):
         base = local_url()
+        if model == LOCAL_FAST_MODEL and local_fast_available():
+            base = local_fast_url()
         if not local_available(base):
             raise RuntimeError(f"local model not running at {base} (start it with the APEX USB launcher)")
         # Small local models have small context windows; keep the reply budget sane.
@@ -531,7 +548,9 @@ class LLMProvider:
                 if not stream:
                     data = r.json()
                     self._usage.value = data.get("usage") or None
-                    return data["choices"][0]["message"]["content"]
+                    msg = data["choices"][0]["message"]
+                    # A thinking model that ran out of budget mid-thought leaves content empty.
+                    return msg.get("content") or msg.get("reasoning_content") or ""
                 def _gen(r=r):
                     for line in r.iter_lines():
                         if line and line.startswith(b"data: "):

@@ -30,7 +30,7 @@ from apex.agents.base import (
     ReviewerAgent,
     SelfHealerAgent,
 )
-from apex.ai.provider import LLMProvider
+from apex.ai import roles
 from apex.execution.sandbox import DockerSandbox, sandbox_enabled
 from apex.memory.store import MemoryStore, ProjectMemory
 from apex.security import UnsafePathError, safe_join, write_files_contained
@@ -105,14 +105,15 @@ class Orchestrator:
         self.last_usage: telemetry.UsageTracker | None = None
         self.last_sandbox: dict | None = None
 
-        llm = LLMProvider(model)
-        self.planner   = PlannerAgent(llm)
-        self.architect = ArchitectAgent(llm)
-        self.coder     = CoderAgent(LLMProvider("coding"))
-        self.reviewer  = ReviewerAgent(LLMProvider("coding"))
-        self.debugger  = DebuggerAgent(LLMProvider("coding"))
-        self.healer    = SelfHealerAgent(LLMProvider("coding"))
-        self.docwriter = DocWriterAgent(llm)
+        # Each agent asks the router for the kind of model its role needs
+        # (apex/ai/roles.py); a model pinned for the whole run wins.
+        self.planner   = PlannerAgent(roles.provider_for("Planner", model))
+        self.architect = ArchitectAgent(roles.provider_for("Architect", model))
+        self.coder     = CoderAgent(roles.provider_for("Coder", model))
+        self.reviewer  = ReviewerAgent(roles.provider_for("Reviewer", model))
+        self.debugger  = DebuggerAgent(roles.provider_for("Debugger", model))
+        self.healer    = SelfHealerAgent(roles.provider_for("SelfHealer", model))
+        self.docwriter = DocWriterAgent(roles.provider_for("DocWriter", model))
 
     # ── Agent dialogue logging ─────────────────────────────────────────────────
     def _dialogue(self, from_agent: str, to_agent: str, msg_type: str, content: str):

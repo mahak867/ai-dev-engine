@@ -14,9 +14,14 @@ on:
   workflow_dispatch:
     inputs:
       bundle:
-        description: "Also build the full four-platform folder with the 1.5B coder model as a downloadable artifact"
+        description: "Also build the full four-platform USB folder as a downloadable artifact"
         type: boolean
         default: false
+      tier:
+        description: "Models in the folder: 8gb (2.7 GB, fits the artifact), or 16gb. Bigger tiers: run 'Get models for this laptop' on the stick"
+        type: choice
+        options: [8gb, 16gb]
+        default: 8gb
 
 permissions:
   contents: read
@@ -67,6 +72,33 @@ jobs:
           path: usb/data/logs/
           if-no-files-found: ignore
 
+  new-models:
+    name: Gemma 4 and Qwen3.5 load in llama.cpp (offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the USB folder with two small models from the line-up
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python portable/prepare.py --dest usb --platforms host --tier qwen3.5-2b,gemma4-e2b
+      - name: Qwen3.5 2B answers offline
+        run: sh usb/start-apex.sh --check --offline --no-fast --model Qwen3.5-2B-Q4_K_M.gguf
+      - name: Gemma 4 E2B answers offline
+        run: sh usb/start-apex.sh --check --offline --no-fast --model gemma-4-E2B-it-Q4_K_M.gguf
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: new-models-logs
+          path: usb/data/logs/
+          if-no-files-found: ignore
+
   bundle:
     name: Full USB folder (all platforms)
     if: github.event_name == 'workflow_dispatch' && inputs.bundle
@@ -82,9 +114,13 @@ jobs:
       - name: Build
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python portable/prepare.py --dest APEX --platforms all --model coder-1.5b
+          TIER: ${{ inputs.tier }}
+        run: python portable/prepare.py --dest APEX --platforms all --tier "$TIER"
+      - name: Size of the folder
+        run: du -sh APEX APEX/runtime/* APEX/models
       - uses: actions/upload-artifact@v4
         with:
           name: APEX-usb
           path: APEX/
-          retention-days: 7
+          retention-days: 14
+          compression-level: 0
