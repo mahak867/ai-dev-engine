@@ -143,7 +143,10 @@ def cpu_threads(logical: int | None = None, machine: str | None = None) -> tuple
 
 def llama_args(binary: Path, model: Path, port: int, ctx: int, alias: str, threads: tuple[int, int]) -> list[str]:
     return [str(binary), "-m", str(model), "--host", "127.0.0.1", "--port", str(port), "-c", str(ctx),
-            "--alias", alias, "-t", str(threads[0]), "-tb", str(threads[1]), "--jinja"]
+            "--alias", alias, "-t", str(threads[0]), "-tb", str(threads[1]), "--jinja",
+            # Thinking models (Qwen3.5, Gemma 4) would spend minutes reasoning on a CPU before
+            # answering; the agents already plan in steps, so answer directly.
+            "--reasoning-budget", "0"]
 
 
 def laptop_cache_dir() -> Path:
@@ -421,7 +424,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.check:
             probe = ("from apex.ai.provider import LLMProvider; import apex.server; "
                      "out = LLMProvider('auto').complete([{'role':'user','content':'Say hello in one word.'}], "
-                     "max_tokens=12); print('MODEL REPLY:', out.strip()[:80]); assert out.strip()")
+                     "max_tokens=48); print('MODEL REPLY:', out.strip()[:80]); assert out.strip()")
             r = subprocess.run([str(python), "-c", probe], env=env, timeout=600)
             if r.returncode != 0:
                 return r.returncode

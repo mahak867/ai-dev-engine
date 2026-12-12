@@ -548,7 +548,9 @@ class LLMProvider:
                 if not stream:
                     data = r.json()
                     self._usage.value = data.get("usage") or None
-                    return data["choices"][0]["message"]["content"]
+                    msg = data["choices"][0]["message"]
+                    # A thinking model that ran out of budget mid-thought leaves content empty.
+                    return msg.get("content") or msg.get("reasoning_content") or ""
                 def _gen(r=r):
                     for line in r.iter_lines():
                         if line and line.startswith(b"data: "):

@@ -179,6 +179,7 @@ class TestLauncherTuning:
         args = launch.llama_args(tmp_path / "llama-server", tmp_path / "m.gguf", 8678, 16384, "local", (4, 8))
         assert args[args.index("-t") + 1] == "4" and args[args.index("-tb") + 1] == "8"
         assert args[args.index("--alias") + 1] == "local" and "--jinja" in args
+        assert args[args.index("--reasoning-budget") + 1] == "0"
 
     def test_meminfo(self):
         assert round(launch.meminfo_gb("MemTotal:       32617472 kB\nMemFree: 1 kB\n")) == 31
