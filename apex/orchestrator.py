@@ -75,6 +75,12 @@ def _code_dump(files: dict[str, str], limit: int | None = None) -> str:
 log = logging.getLogger("apex.orchestrator")
 
 
+def _progress(rep) -> tuple:
+    """How far a sandbox run got: install, compile, import, then the share of tests passing."""
+    ratio = rep.tests_passed / rep.tests_found if rep.tests_found else 0.0
+    return (bool(rep.deps_ok), bool(rep.compile_ok), rep.import_ok is not False, ratio)
+
+
 class Orchestrator:
     """Full pipeline: plan → architect → code → review → heal → document."""
 
@@ -364,8 +370,39 @@ class Orchestrator:
             self._dialogue("Executor", "DocWriter", "validation",
                            f"Syntax validation: {report.passed}/{report.total} passed. "
                            f"Issues: {report.failed[:3]}")
+            if not self.dry_run:
+                self._repair_syntax(run, report)
         if sandbox_enabled() if self.use_sandbox is None else self.use_sandbox:
             run.files = self._sandbox_loop(run.files)
+
+    def _repair_syntax(self, run: _Run, report) -> None:
+        """
+        Send files that fail to parse to SelfHealer with the parser's own error, and keep a
+        patch only if it parses. Runs without Docker, so even the default (no sandbox) path
+        no longer ships code that cannot load. Rounds: APEX_SYNTAX_REPAIR_ROUNDS (default 1).
+        """
+        rounds = max(0, int(os.environ.get("APEX_SYNTAX_REPAIR_ROUNDS", "1")))
+        for _ in range(rounds):
+            broken = {name for err in report.failed if (name := err.split(":", 1)[0]) in run.files}
+            if not broken:
+                return
+            self._dialogue("Executor", "SelfHealer", "feedback",
+                           f"{len(broken)} file(s) do not parse: {report.failed[:3]}")
+            self._emit("SelfHealer", "running", f"Repairing {len(broken)} file(s) that do not parse...")
+            with telemetry.stage("SelfHealer"):
+                heal = self.healer.heal({k: run.files[k] for k in sorted(broken)},
+                                        "These files fail to parse:\n" + "\n".join(report.failed))
+            patch = {k: v for k, v in heal.files.items() if k in run.files}
+            accepted = {k: v for k, v in patch.items() if check_syntax({k: v}).ok}
+            if not accepted:
+                self._emit("SelfHealer", "done", "No patch that parses was produced")
+                return
+            run.files.update(accepted)
+            report = check_syntax(run.files)
+            self._emit("Executor", "done" if report.ok else "error",
+                       f"After repair: {report.passed}/{report.total} files pass syntax validation")
+            if report.ok:
+                return
 
     def _stage_document(self, run: _Run) -> None:
         self._emit("DocWriter", "running", "Writing documentation...")
@@ -427,6 +464,7 @@ class Orchestrator:
         sbx = DockerSandbox()
         rounds = max(0, int(os.environ.get("APEX_SANDBOX_HEAL_ROUNDS", "2")))
         history = []
+        best: tuple[tuple, dict[str, str]] | None = None  # (progress, files) of the furthest-getting attempt
         for attempt in range(rounds + 1):
             self._emit("Executor", "running",
                        f"Sandbox run {attempt + 1}: install → compile → import → tests (network off)")
@@ -439,6 +477,9 @@ class Orchestrator:
             summary = (f"deps={'ok' if rep.deps_ok else 'FAIL'} compile={'ok' if rep.compile_ok else 'FAIL'} "
                        f"import={'ok' if rep.import_ok else ('FAIL' if rep.import_ok is False else 'n/a')} "
                        f"tests={rep.tests_passed}/{rep.tests_found}")
+            progress = _progress(rep)
+            if best is None or progress > best[0]:
+                best = (progress, all_files)
             if rep.ok:
                 self._emit("Executor", "done", f"✓ Sandbox passed: {summary}")
                 self._dialogue("Executor", "DocWriter", "validation",
@@ -456,7 +497,14 @@ class Orchestrator:
                 break
             all_files = {**all_files, **heal.files}
             self._emit("SelfHealer", "done", f"Patched {len(heal.files)} files — re-running sandbox")
+        kept_earlier = False
+        if best is not None and history and not history[-1].get("ok") and best[1] is not all_files:
+            # A heal round can make things worse (a patch that breaks an import that worked).
+            # Ship the attempt that got furthest, not the last one.
+            kept_earlier, all_files = True, best[1]
+            self._emit("Executor", "done", "Kept the sandbox attempt that got furthest; later patches made it worse")
         self.last_sandbox = {
+            "kept_earlier_attempt": kept_earlier,
             "attempts": len(history),
             "passed": bool(history) and history[-1].get("ok", False),
             "first_attempt_passed": bool(history) and history[0].get("ok", False),

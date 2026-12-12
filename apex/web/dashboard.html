@@ -60,6 +60,17 @@ table.ut td,table.ut th{padding:3px 4px;text-align:right;border-bottom:1px solid
 table.ut td:first-child,table.ut th:first-child{text-align:left}
 table.ut th{color:var(--sub)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+/* Run timeline and cost bars: transform and opacity only, off for reduced motion. */
+.tl{margin-top:10px}.tl-row{display:grid;grid-template-columns:78px 1fr;gap:8px;align-items:center;height:16px;font-size:11px;color:var(--sub)}
+.tl-track{position:relative;height:8px;background:#0a0b17;border-radius:4px;overflow:hidden}
+.tl-seg{position:absolute;top:0;bottom:0;border-radius:3px;opacity:.55;transition:opacity 180ms cubic-bezier(.23,1,.32,1)}
+.tl-seg.on{opacity:1}.tl-seg.bad{outline:1px solid var(--red)}
+.tl-scrub{width:100%;margin:8px 0 4px;accent-color:var(--violet)}
+.tl-cap{font-size:12px;color:var(--text);min-height:32px}
+.tl-cap b{font-weight:600}
+.ubar{display:block;height:4px;margin-top:3px;border-radius:2px;background:var(--violet);transform-origin:left;animation:ugrow 240ms cubic-bezier(.23,1,.32,1) both}
+@keyframes ugrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@media (prefers-reduced-motion:reduce){.ubar{animation:none}.tl-seg{transition:none}}
 </style>
 </head>
 <body>
@@ -107,6 +118,7 @@ table.ut th{color:var(--sub)}
   <div>
     <div class="card" id="info"><h3>Inspector</h3><div class="muted">Click a worker in the office or in the list to see what they're doing.</div></div>
     <div class="card" id="usage" style="display:none"></div>
+    <div class="card" id="timeline" style="display:none"></div>
   </div>
 </div>
 
@@ -720,8 +732,9 @@ function showUsage(u,sbx,demo){
   if(!u||!u.by_agent)return;
   for(const a of AG)a.stats=u.by_agent[a.id]||null;
   const fmt=n=>(n||0).toLocaleString();
+  const maxTok=Math.max(1,...Object.values(u.by_agent).map(d=>d.total_tokens||0));
   const rows=Object.entries(u.by_agent).sort((p,q)=>(q[1].total_tokens||0)-(p[1].total_tokens||0)).map(([n,d])=>
-    `<tr><td>${esc(n)}</td><td>${esc(d.calls)}</td><td>${fmt(d.total_tokens)}</td><td>${esc(d.seconds)}s</td><td>${d.cost_usd==null?'—':'$'+Number(d.cost_usd).toFixed(4)}</td></tr>`).join('');
+    `<tr><td>${esc(n)}</td><td>${esc(d.calls)}</td><td>${fmt(d.total_tokens)}<span class="ubar" aria-hidden="true" style="width:${Math.round(100*(d.total_tokens||0)/maxTok)}%;background:${(AGM[n]&&AGM[n].shirt)||'var(--violet)'}"></span></td><td>${esc(d.seconds)}s</td><td>${d.cost_usd==null?'—':'$'+Number(d.cost_usd).toFixed(4)}</td></tr>`).join('');
   const cost=u.cost_usd==null?'unknown (set APEX_PRICES)':'$'+Number(u.cost_usd).toFixed(4);
   $('usage').style.display='block';
   $('usage').innerHTML=`<h3>Cost and tokens${demo?' (offline demo)':''}</h3>
@@ -732,10 +745,40 @@ function showUsage(u,sbx,demo){
   renderInfo();
 }
 
+// ── run timeline: who worked when, with a scrubber to replay the run's log ─────
+function timelineSegments(evts,end){
+  const open={},segs=[];
+  for(const e of evts){
+    if(e.st==='running'){if(open[e.agent]==null)open[e.agent]=e.t}
+    else if(open[e.agent]!=null){segs.push({agent:e.agent,a:open[e.agent],b:e.t,bad:e.st==='error'||e.st==='rejected'});delete open[e.agent]}
+  }
+  for(const k in open)segs.push({agent:k,a:open[k],b:end,bad:false});
+  return segs;
+}
+function renderTimeline(){
+  const ev=office.timeline||[];if(!ev.length)return;
+  const end=Math.max(1,ev[ev.length-1].t),segs=timelineSegments(ev,end);
+  const order=AG.map(a=>a.id).filter(id=>segs.some(s=>s.agent===id));
+  const pct=v=>(100*v/end).toFixed(2);
+  const rows=order.map(id=>`<div class="tl-row"><span>${esc(id)}</span><div class="tl-track">${segs.filter(s=>s.agent===id).map(s=>
+    `<i class="tl-seg${s.bad?' bad':''}" data-a="${s.a}" data-b="${s.b}" style="left:${pct(s.a)}%;width:${Math.max(.6,pct(s.b-s.a))}%;background:${AGM[id].shirt}"></i>`).join('')}</div></div>`).join('');
+  const box=$('timeline');box.style.display='block';
+  box.innerHTML=`<h3>Run timeline</h3><div class="muted">${(end/1000).toFixed(1)}s from first to last event. Drag to step through what happened.</div>
+    <div class="tl">${rows}</div>
+    <input class="tl-scrub" type="range" min="0" max="${ev.length-1}" value="${ev.length-1}" aria-label="Step through the run's events">
+    <div class="tl-cap" aria-live="polite"></div>`;
+  const scrub=box.querySelector('.tl-scrub'),cap=box.querySelector('.tl-cap'),segEls=[...box.querySelectorAll('.tl-seg')];
+  const show=()=>{const e=ev[+scrub.value];
+    segEls.forEach(el=>el.classList.toggle('on',+el.dataset.a<=e.t&&e.t<=+el.dataset.b));
+    cap.innerHTML=`<span class="muted">${(e.t/1000).toFixed(1)}s · ${+scrub.value+1}/${ev.length}</span><br><b style="color:${AGM[e.agent].shirt}">${esc(e.agent)}</b> ${esc(String(e.msg||e.st).slice(0,140))}`};
+  scrub.oninput=show;show();
+}
+
 // ── event handling (same protocol as server.py) ───────────────────────────────
 function startRun(){
   if(office.running)return;
-  Object.assign(office,{stageCount:[0,0,0,0,0],running:true,stage:0,notes:0,quality:null,files:0,sandbox:[],events:0,lastFeed:[]});
+  Object.assign(office,{stageCount:[0,0,0,0,0],running:true,stage:0,notes:0,quality:null,files:0,sandbox:[],events:0,lastFeed:[],timeline:[],t0:performance.now()});
+  $('timeline').style.display='none';
   rack.mode='idle';$('pQ').textContent='—';$('pFiles').textContent='0';$('pTok').textContent='—';$('pStage').textContent='plan';
   $('dlBtn').style.display='none';$('usage').style.display='none';renderSandbox();
   for(const a of AG){clearIdle(a);a.status='idle';a.act='Waiting for work';a.log=[];a.stats=null;a.busyIdle=false;a.bubble=null;
@@ -751,6 +794,7 @@ function endRun(m){
     office.confetti.push({floor:p[1]+45,x:p[0],y:p[1]-30,vx:(Math.random()-.5)*90,vy:-Math.random()*75,c:pick(['#fbbf24','#f9a8d4','#86efac','#93c5fd','#8b7fe8']),life:2+Math.random()*1.5})}
   if(m.quality_score!=null){office.quality=m.quality_score;$('pQ').textContent=m.quality_score+'/100'}
   if(m.usage)showUsage(m.usage,m.sandbox,office.demo);
+  renderTimeline();
   if(m.files!=null){office.files=m.files;$('pFiles').textContent=m.files}
   if(office.session&&!office.demo){const b=$('dlBtn');b.style.display='inline-block';
     b.onclick=()=>window.open(`/api/sessions/${encodeURIComponent(office.session)}/download`+tokenQS(),'_blank')}
@@ -794,6 +838,7 @@ function onAgentEvent(m){
   }
   const a=AGM[name];if(!a)return;
   if(!office.running)startRun();
+  office.timeline.push({t:performance.now()-office.t0,agent:name,st,msg});
   feed(name,msg);
   a.log.push({t:Date.now(),st,msg});if(a.log.length>40)a.log.shift();
   if(STAGE_OF[name]!=null&&st==='running'){office.stage=STAGE_OF[name];office.stageCount[office.stage]++;$('pStage').textContent=STAGES[office.stage]}
