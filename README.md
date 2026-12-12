@@ -6,6 +6,8 @@
 
 One sentence in, a working project out. Nine agents plan, write, review, **run** and repair the code. The Reviewer can reject the Coder's work and force revisions, and the Executor runs the result in a network-isolated Docker sandbox and sends real test failures back to be fixed.
 
+The run-and-repair loop needs Docker and `APEX_SANDBOX=docker`. It is off by default, and without it the Executor only checks that the generated code parses, so nothing is installed, imported or tested. `apex doctor` tells you whether Docker is ready.
+
 ![APEX Society office: nine pixel-art agents working in an isometric office](docs/demo.gif)
 
 ```bash
