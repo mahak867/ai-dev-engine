@@ -185,8 +185,10 @@ app = FastAPI(title="APEX Society", version="1.1.0", lifespan=lifespan)
 web_security.install(app)
 
 from apex.openai_api import router as _openai_router  # noqa: E402  (needs app's settings first)
+from apex.workspace.api import router as _workspace_router  # noqa: E402
 
 app.include_router(_openai_router)
+app.include_router(_workspace_router)
 
 
 # ── event emitter (called by orchestrator agents) ──────────────────────────────

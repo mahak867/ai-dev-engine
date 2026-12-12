@@ -25,7 +25,8 @@ What is on the stick
   app/       the launcher script
   runtime/   Python, APEX and llama-server for each operating system
   models/    the local models (GGUF); models.json lists them
-  data/      your runs, agent memory, generated projects and logs
+  data/      your runs, agent memory, generated projects, logs, and the
+             folder list and search index (data/workspace)
   keys.env   your cloud keys, if you add them (readable by anyone with the stick)
 
 Bigger models for this laptop (one time, with Wi-Fi)
@@ -34,6 +35,14 @@ Bigger models for this laptop (one time, with Wi-Fi)
   8 GB laptop   Qwen3.5 4B
   16 GB laptop  Qwen3.5 9B + Gemma 4 E2B
   32 GB laptop  Gemma 4 26B A4B + Gemma 4 E4B
+
+Let APEX read your files (read-only)
+  Windows  double-click  "Let APEX read my files (Windows).bat"
+  others   app/launch.py --apex folders home   then   app/launch.py --apex index
+  System folders, AppData, keys, passwords, .env files, browser profiles and
+  git-ignored files are always skipped. The list and the index stay in
+  data/workspace on this stick. In your editor, the model apex/ask answers
+  from these files.
 
 Useful options (add after the launcher name)
   --offline            never use the cloud

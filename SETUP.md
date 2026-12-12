@@ -89,7 +89,23 @@ how many CPU threads it uses. Force offline with Wi-Fi on:
 
 If Windows SmartScreen warns about the file, choose **More info > Run anyway**.
 
-## 6. Use it from your editor
+## 6. Let APEX read your files
+
+Double-click **Let APEX read my files (Windows).bat**. Answer **Y** to let it
+read your whole user folder, or **N** and paste one folder, such as your code
+folder. It then builds a search index; the first time can take a few minutes
+for a big home folder, and later runs only read what changed.
+
+APEX only reads these files, never changes them, and always skips Windows and
+app folders, AppData, passwords, keys, `.env` files, browser profiles and
+anything your `.gitignore` excludes. The list and the index are saved on the
+stick, in `data\workspace`.
+
+Then, in the dashboard or your editor, ask things like "where do I handle
+login errors?" and the answer points to the file and line. Run the same file
+again to add a folder or refresh the index.
+
+## 7. Use it from your editor
 
 While APEX is running it is also an AI your editor can use, at
 `http://localhost:8000/v1` with model `apex/code`. In a terminal in the
@@ -101,7 +117,8 @@ stick's folder:
 
 prints ready-made settings for Continue, Cursor, Aider and any OpenAI-style
 tool. The same setting keeps working when the Wi-Fi drops, on the local
-models.
+models. Pick the model `apex/ask` in the editor's chat to have answers drawn
+from your indexed folders.
 
 ## Which model answers
 

@@ -305,7 +305,8 @@ class TestMcpSdk:
             return [t.name for t in tools.tools], res
         names, res = _session_call(server, f)
         assert set(names) == {"plan_project", "design_architecture", "generate_code", "review_code",
-                              "heal_code", "debug_error", "write_documentation", "generate_project"}
+                              "heal_code", "debug_error", "write_documentation", "generate_project",
+                              "search_code", "ask_repo", "explain_file", "review_diff", "commit_message"}
         roster = json.loads(res.contents[0].text)
         assert roster["count"] == 9
 

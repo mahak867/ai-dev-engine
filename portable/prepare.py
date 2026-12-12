@@ -56,7 +56,7 @@ PLATFORMS: dict[str, dict[str, str]] = {
 MODELS = usb_models.MODELS
 
 LAUNCHERS = ("Start APEX (Windows).bat", "Start APEX (Mac).command", "start-apex.sh",
-             "Get models for this laptop (Windows).bat")
+             "Get models for this laptop (Windows).bat", "Let APEX read my files (Windows).bat")
 
 
 # ── pure helpers (unit-tested) ─────────────────────────────────────────────────

@@ -116,7 +116,8 @@ def build_server(host: str = "127.0.0.1", port: int = 8002) -> FastMCP:
         "apex-society",
         instructions=("APEX Society: a 9-agent software team. Use generate_project to build a whole "
                       "project end to end, or the single-agent tools (plan_project, generate_code, "
-                      "review_code, …) to use one specialist."),
+                      "review_code, …) to use one specialist. search_code, ask_repo, explain_file, "
+                      "review_diff and commit_message work on the user's own code, read-only."),
         host=host, port=port,
         transport_security=TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
@@ -203,6 +204,45 @@ def build_server(host: str = "127.0.0.1", port: int = 8002) -> FastMCP:
         result = await anyio.to_thread.run_sync(work)
         await ctx.info(f"Done: {len(result['files'])} files at {result['path']}")
         return result
+
+
+    # ── your own code (read-only; folders are chosen with `apex folders`) ──────
+    async def _ws(fn, *args, **kwargs):
+        import anyio
+        return await anyio.to_thread.run_sync(lambda: fn(*args, **kwargs))
+
+    @mcp.tool()
+    async def search_code(query: str, k: int = 10) -> dict:
+        """Search the user's own code (the folders they allowed APEX to read) with the offline
+        index. Returns path, line and the matching lines. No AI call, works without Wi-Fi."""
+        from apex.workspace import index
+        hits = await _ws(index.search, _clip(query, 2000), max(1, min(k, 50)))
+        return {"hits": [h.to_dict() for h in hits]}
+
+    @mcp.tool()
+    async def ask_repo(question: str) -> dict:
+        """Answer a question about the user's own code from the indexed folders, citing path:line."""
+        from apex.workspace import assist
+        return await _ws(assist.ask, _clip(question, 2000))
+
+    @mcp.tool()
+    async def explain_file(path: str) -> dict:
+        """Architect agent: explain one file from the folders the user allowed (read-only)."""
+        from apex.workspace import assist
+        return await _ws(assist.explain, path[:1000])
+
+    @mcp.tool()
+    async def review_diff(repo: str, staged: bool = False) -> dict:
+        """Reviewer agent plus a secret scan on the uncommitted git changes of a repo inside the
+        allowed folders. Changes nothing."""
+        from apex.workspace import assist
+        return await _ws(assist.review, repo[:1000], staged=staged)
+
+    @mcp.tool()
+    async def commit_message(repo: str) -> dict:
+        """DocWriter agent: a commit message for the staged changes of a repo in the allowed folders."""
+        from apex.workspace import assist
+        return await _ws(assist.commit_message, repo[:1000])
 
     @mcp.resource("apex://agents")
     def agent_roster() -> str:

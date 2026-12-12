@@ -55,6 +55,22 @@ apex doctor                              # check providers, Docker and extras
 apex models                              # list built-in models
 ```
 
+### On your own code (read-only, works offline)
+
+Choose the folders APEX may read, index them once, then ask about any of your projects:
+
+```bash
+apex folders add ~/code          # or: apex folders home   (your whole home folder)
+apex index                       # offline full-text index (SQLite FTS5, BM25); re-run to refresh
+apex search "where do we hash passwords"      # instant, no AI call
+apex ask "how does checkout talk to the payment API?"   # answer cites path:line
+apex explain src/cart.py         # Architect explains one file
+apex review                      # secret scan + Reviewer on your uncommitted changes
+apex commit-msg                  # DocWriter writes the message for what you staged
+```
+
+APEX reads and never writes here. It always skips system and app folders (`C:\Windows`, `Program Files`, `AppData`, `/usr`, `~/Library`), secrets (`.env`, keys, `.ssh`, `.aws`, password stores, browser profiles), git-ignored files, dependencies such as `node_modules`, and binaries. Secrets in a diff are masked before it goes to any model. The folder list and the index live in `APEX_WORKSPACE_DIR`, which the USB launcher points at the stick, so nothing about your files stays on a borrowed laptop. The same commands are on the HTTP API (`/api/workspace/...`) and as MCP tools, but the folder list can only be changed from the terminal, so no web page can widen what APEX reads.
+
 ### In your editor (Continue, Cursor, Aider, any OpenAI client)
 
 ```bash
@@ -70,6 +86,7 @@ Ask for one of these models and APEX picks what to run, per request:
 | `apex/auto` | best general model |
 | `apex/reason` | best reasoning model |
 | `apex/fast` | lowest latency, for quick edits and commit messages |
+| `apex/ask` | the reasoning model, given excerpts from your indexed folders first, so the editor's chat can answer about any of your projects |
 
 The order is: cloud models whose key is set (when the internet answers), then models in a running [Ollama](https://ollama.com), then the bundled llama.cpp model from the USB stick. When Wi-Fi drops mid-day the same editor setting keeps working, just on a local model. Every concrete model works too: `GET /v1/models` lists them, including each installed `ollama/<tag>` (any tag, not only the ones APEX knows about). On localhost no key is needed; bound beyond it, `APEX_API_TOKEN` is the bearer key.
 
@@ -88,7 +105,7 @@ The order is: cloud models whose key is set (when the internet answers), then mo
 }
 ```
 
-Tools: `generate_project` (the full pipeline, writes to `~/apex-projects`) plus one tool per LLM agent (`plan_project`, `generate_code`, `review_code`, …). `apex-mcp --http` serves Streamable HTTP on `127.0.0.1:8002/mcp`.
+Tools: `generate_project` (the full pipeline, writes to `~/apex-projects`) plus one tool per LLM agent (`plan_project`, `generate_code`, `review_code`, …), and five read-only tools on your own code: `search_code`, `ask_repo`, `explain_file`, `review_diff`, `commit_message`. `apex-mcp --http` serves Streamable HTTP on `127.0.0.1:8002/mcp`.
 
 ### Dashboard
 
@@ -235,6 +252,7 @@ apex/
   ai/provider.py         providers, per-run keys, fallback
   ai/router.py           apex/code etc.: best reachable model (cloud, Ollama, bundled)
   openai_api.py          OpenAI-compatible /v1 API for editors and tools
+  workspace/             your own code: folder allowlist, skip rules, offline index, ask/explain/review
   telemetry.py           per-agent tokens, cost and latency
   security.py            path containment, no-shell exec, redaction
   syntax_check.py        static syntax validation

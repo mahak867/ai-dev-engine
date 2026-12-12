@@ -102,6 +102,22 @@ def _temperature(body: dict) -> float:
         return 0.2
 
 
+WORKSPACE_MODEL = "apex/ask"      # answers from the folders you allowed (see apex/workspace)
+
+
+def ground_in_workspace(messages: list[dict], k: int = 8) -> list[dict]:
+    """For ``apex/ask``: put excerpts from the user's indexed folders in front of the chat, so an
+    editor's chat box can answer questions about any of their projects, offline too."""
+    from apex.workspace import assist, index
+    question = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
+    hits = index.search(question[-4000:], k=k)
+    if not hits:
+        note = "No excerpts from the user's indexed folders matched this question."
+    else:
+        note = "Excerpts from the user's own files (cite them as path:line):\n" + assist.context_for(hits)
+    return [{"role": "system", "content": assist.ASK_SYSTEM + "\n\n" + note}] + messages
+
+
 def _provider(model: str, temperature: float):
     from apex.ai.provider import LLMProvider
     return LLMProvider(model=model, temperature=temperature)
@@ -113,6 +129,9 @@ async def list_models():
         return _error("disabled in the public demo", 403, "permission_error")
     from apex.ai import router as model_router
     rows = await run_in_threadpool(model_router.list_models)
+    # Right after the four routing aliases (apex/auto, code, reason, fast).
+    rows = [*rows[:4], {"id": WORKSPACE_MODEL, "kind": "reasoning", "note": "answers from your indexed folders"},
+            *rows[4:]]
     now = int(time.time())
     return {"object": "list", "data": [
         {"id": r["id"], "object": "model", "created": now, "owned_by": "apex",
@@ -131,6 +150,9 @@ async def chat_completions(body: dict = Body(...)):
     model = body.get("model") or DEFAULT_MODEL
     if not isinstance(model, str) or len(model) > 200:
         return _error("model must be a string", 400)
+    if model == WORKSPACE_MODEL:
+        messages = await run_in_threadpool(ground_in_workspace, messages)
+        model = "apex/reason"
     llm = _provider(model, _temperature(body))
     max_tokens = _max_tokens(body)
     cid = "chatcmpl-" + uuid.uuid4().hex[:24]
