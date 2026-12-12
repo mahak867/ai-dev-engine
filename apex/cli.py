@@ -457,6 +457,21 @@ def cmd_profile(args: argparse.Namespace):
         print("  Stacks you use most: " + "; ".join(info["stacks"]))
 
 
+def cmd_speed(args: argparse.Namespace):
+    from apex import speed
+    models = [m.strip() for m in (args.models or "").split(",") if m.strip()] or None
+    rows = speed.run(models, runs=args.runs)
+    if args.json:
+        print(speed.to_json(rows))
+    else:
+        table = speed.markdown(rows, args.label or "")
+        print(table)
+        if args.summary:
+            with open(args.summary, "a", encoding="utf-8") as f:
+                f.write(table + "\n")
+    sys.exit(0 if any(r.seconds is not None for r in rows) else 1)
+
+
 def cmd_document(args: argparse.Namespace):
     from apex.workspace import fixer, folders
     try:
@@ -657,6 +672,14 @@ Examples:
     dc.add_argument("--out", help="Save to this new Markdown file")
     dc.add_argument("--model", default="auto")
     dc.set_defaults(func=cmd_document)
+
+    sp = sub.add_parser("speed", help="Time each model on this machine (offline: the local model) as a table")
+    sp.add_argument("--models", help="Comma-separated model ids or kinds (default: coding,reasoning,fast)")
+    sp.add_argument("--runs", type=int, default=3, help="Timed answers per model, after one warm-up")
+    sp.add_argument("--label", help="Describe the machine in the table's first line")
+    sp.add_argument("--summary", help="Also append the table to this file (e.g. $GITHUB_STEP_SUMMARY)")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_speed)
 
     dp = sub.add_parser("deps", help="Check pinned dependencies for known vulnerabilities (OSV, cached for offline)")
     dp.add_argument("repo", nargs="?", default=".")
