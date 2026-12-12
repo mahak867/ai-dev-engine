@@ -184,6 +184,10 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="APEX Society", version="1.1.0", lifespan=lifespan)
 web_security.install(app)
 
+from apex.openai_api import router as _openai_router  # noqa: E402  (needs app's settings first)
+
+app.include_router(_openai_router)
+
 
 # ── event emitter (called by orchestrator agents) ──────────────────────────────
 async def emit(session_id: str, agent: str, status: str, msg: str, extra: dict | None = None):

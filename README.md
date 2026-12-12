@@ -22,6 +22,7 @@ apex generate "todo API with auth and tests" --name todo
 - **Safe to point at untrusted output.** Model-chosen file paths can't escape the project folder, generated code never runs on your machine outside the sandbox, and the server is locked down by default. There are tests for each of these.
 - **You can see what it costs.** Every run reports tokens, seconds and cost per agent, so you know which agent is expensive.
 - **Any model.** Groq, Qwen, OpenRouter, Ollama, or any OpenAI-compatible endpoint (OpenAI, LM Studio, vLLM, LiteLLM) with one environment variable.
+- **A plug-in AI for your editor.** `apex serve` speaks the OpenAI API at `/v1`, so Continue, Cursor, Aider or any OpenAI client can use APEX. The model `apex/code` routes to the best model you can reach right now: cloud when online, Ollama when it's installed, the bundled model when you're offline.
 - **Four ways in.** A Python function, a CLI, an MCP server for Claude Desktop and Cursor, and a live dashboard.
 - **Measurable.** A built-in benchmark compares the team against a single agent on 30 tasks using standard tools, not an LLM judge.
 - **Small and readable.** About 3,000 lines of typed Python, one method per pipeline stage, 80% test coverage, no framework.
@@ -53,6 +54,24 @@ apex eval --sandbox                      # benchmark: single agent vs the team
 apex doctor                              # check providers, Docker and extras
 apex models                              # list built-in models
 ```
+
+### In your editor (Continue, Cursor, Aider, any OpenAI client)
+
+```bash
+apex serve        # dashboard + OpenAI-compatible API at http://127.0.0.1:8000/v1
+apex connect      # prints ready-to-paste config for Continue, Cursor, Aider and curl
+```
+
+Ask for one of these models and APEX picks what to run, per request:
+
+| Model | Picks |
+|---|---|
+| `apex/code` | best coding model you can reach |
+| `apex/auto` | best general model |
+| `apex/reason` | best reasoning model |
+| `apex/fast` | lowest latency, for quick edits and commit messages |
+
+The order is: cloud models whose key is set (when the internet answers), then models in a running [Ollama](https://ollama.com), then the bundled llama.cpp model from the USB stick. When Wi-Fi drops mid-day the same editor setting keeps working, just on a local model. Every concrete model works too: `GET /v1/models` lists them, including each installed `ollama/<tag>` (any tag, not only the ones APEX knows about). On localhost no key is needed; bound beyond it, `APEX_API_TOKEN` is the bearer key.
 
 ### MCP (Claude Desktop, Claude Code, Cursor)
 
@@ -108,15 +127,15 @@ Every pull request builds the stick for Linux, macOS and Windows and starts it o
 
 | Provider | Set | Example model id |
 |---|---|---|
-| Groq (free tier) | `GROQ_API_KEY` | `groq/llama-3.3-70b` |
+| Groq (free tier) | `GROQ_API_KEY` | `groq/gpt-oss-120b`, `groq/llama-3.3-70b`, `groq/qwen3.8-27b` |
 | Qwen / DashScope | `QWEN_API_KEY` | `qwen/qwen-plus` |
 | OpenRouter | `OPENROUTER_API_KEY` | `or/kimi-k2` |
 | Hugging Face (free credit) | `HF_TOKEN` | `hf/qwen2.5-coder-32b` |
 | llama.cpp server (local, offline) | `APEX_LOCAL_URL` | `local/auto` |
-| Ollama (local) | `OLLAMA_HOST` | `ollama/qwen2.5-coder:32b` |
+| Ollama (local, found automatically) | `OLLAMA_HOST` (optional) | `ollama/<any installed tag>` |
 | **Any OpenAI-compatible API** | `OPENAI_BASE_URL`, `OPENAI_API_KEY` | `openai/<model id>` |
 
-With no model chosen, providers are tried in order until one answers, ending with the local model when one is running (`APEX_OFFLINE=1` uses only the local model). Pin one for every agent with `APEX_MODEL=groq/llama-3.3-70b` or `apex.generate(..., model=...)`.
+With no model chosen, the router ([`apex/ai/router.py`](apex/ai/router.py)) tries cloud models that have a key while the internet is reachable, then Ollama's installed models (coding families first for code), then the local model (`APEX_OFFLINE=1` skips the cloud). `apex doctor` shows what it would pick right now; `APEX_OLLAMA_MODEL` puts one Ollama model first. Pin one for every agent with `APEX_MODEL=groq/llama-3.3-70b` or `apex.generate(..., model=...)`.
 
 ## The 9 agents
 
@@ -191,6 +210,8 @@ Generated code and model output are untrusted (OWASP LLM05 / LLM06).
 | `APEX_SANDBOX_HEAL_ROUNDS` | Sandbox → SelfHealer retries (default 2). If a later round gets less far than an earlier one, the earlier files are kept |
 | `APEX_SYNTAX_REPAIR_ROUNDS` | Parser → SelfHealer retries for files that do not parse (default 1, `0` turns it off) |
 | `APEX_LOCAL_URL` / `APEX_OFFLINE` | Local llama.cpp server URL; `1` skips cloud providers |
+| `OLLAMA_HOST` / `APEX_OLLAMA_MODEL` | Where Ollama runs (default `http://localhost:11434`); an Ollama model to try first |
+| `APEX_ONLINE_PROBE` | Hosts the router checks to decide it's online (default `api.groq.com:443,huggingface.co:443,1.1.1.1:443`) |
 | `APEX_LOCAL_MAX_TOKENS` / `APEX_LOCAL_TIMEOUT` | Reply budget and timeout for the local model (4096 / 900s) |
 | `APEX_MEMORY_DIR` | Where lessons are stored (default `~/.apex/memory`) |
 | `APEX_HOST` / `APEX_PORT` / `APEX_API_TOKEN` | Server bind address and bearer token |
@@ -210,7 +231,9 @@ apex/
   agents/                the 7 LLM agents, one module each (base.py re-exports them)
   execution/sandbox.py   Executor's Docker sandbox
   memory/store.py        Memory agent's store (redacted, pruned)
-  ai/provider.py         multi-provider router, per-run keys
+  ai/provider.py         providers, per-run keys, fallback
+  ai/router.py           apex/code etc.: best reachable model (cloud, Ollama, bundled)
+  openai_api.py          OpenAI-compatible /v1 API for editors and tools
   telemetry.py           per-agent tokens, cost and latency
   security.py            path containment, no-shell exec, redaction
   syntax_check.py        static syntax validation

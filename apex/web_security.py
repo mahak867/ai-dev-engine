@@ -208,7 +208,7 @@ class SecurityMiddleware:
         if not origin_allowed(headers.get("origin"), s):
             return await JSONResponse({"error": "origin not allowed"}, status_code=403)(scope, receive, send)
         protected = (
-            (path.startswith("/api/") or path.startswith("/mcp/"))
+            path.startswith(("/api/", "/mcp/", "/v1/"))
             and path not in PUBLIC_PATHS
             and scope.get("method") != "OPTIONS"  # CORS preflight carries no credentials
         )

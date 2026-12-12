@@ -16,7 +16,8 @@ _SECRET_VARS = [
     "QWEN_API_KEY", "DASHSCOPE_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY",
     "TOGETHER_API_KEY", "MISTRAL_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
     "APEX_API_TOKEN", "APEX_SANDBOX", "APEX_MODEL", "APEX_HOST", "APEX_ALLOWED_HOSTS",
-    "APEX_ALLOWED_ORIGINS",
+    "APEX_ALLOWED_ORIGINS", "HF_TOKEN", "OLLAMA_HOST", "APEX_OLLAMA_MODEL", "APEX_OFFLINE",
+    "APEX_LOCAL_URL",
 ]
 
 
@@ -30,5 +31,12 @@ def _hermetic_env(tmp_path_factory, monkeypatch):
         monkeypatch.delenv(var, raising=False)
     from apex.web_security import get_settings
     get_settings.cache_clear()
+    # The router probes the network and a local Ollama; keep tests independent of
+    # the machine they run on. Tests that care override these.
+    from apex.ai import provider, router
+    router.clear_cache()
+    provider._local_probe.clear()
+    monkeypatch.setattr(router, "online", lambda ttl=20.0: True)
+    monkeypatch.setattr(router, "ollama_models", lambda ttl=15.0: [])
     yield
     get_settings.cache_clear()

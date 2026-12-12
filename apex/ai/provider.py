@@ -40,11 +40,12 @@ MODELS: dict[str, dict[str, Any]] = {
     "qwen/qwen-max":              {"provider": "qwen",  "ctx":  32_768, "free": True},
     "qwen/qwen-long":             {"provider": "qwen",  "ctx": 10_000_000, "free": True},
     # ── FREE: Groq (fast fallback) ────────────────────────────────────────────
-    "groq/llama-3.3-70b":        {"provider": "groq",  "ctx": 128_000, "free": True},
-    "groq/llama-3.1-8b":         {"provider": "groq",  "ctx": 128_000, "free": True},
-    "groq/mixtral-8x7b":         {"provider": "groq",  "ctx":  32_768, "free": True},
-    "groq/gemma2-9b":            {"provider": "groq",  "ctx":   8_192, "free": True},
-    "groq/qwen-qwq-32b":         {"provider": "groq",  "ctx": 128_000, "free": True},
+    "groq/gpt-oss-120b":         {"provider": "groq",  "ctx": 131_072, "free": True},
+    "groq/llama-3.3-70b":        {"provider": "groq",  "ctx": 131_072, "free": True},
+    "groq/qwen3.8-27b":          {"provider": "groq",  "ctx": 131_072, "free": True},
+    "groq/minimax-m2.7":         {"provider": "groq",  "ctx": 196_608, "free": True},
+    "groq/gpt-oss-20b":          {"provider": "groq",  "ctx": 131_072, "free": True},
+    "groq/llama-3.1-8b":         {"provider": "groq",  "ctx": 131_072, "free": True},
     # ── FREE tier: Hugging Face Inference Providers (HF_TOKEN) ────────────────
     "hf/qwen2.5-coder-32b":      {"provider": "hf",    "ctx":  32_768, "free": True},
     "hf/llama-3.3-70b":          {"provider": "hf",    "ctx": 128_000, "free": True},
@@ -121,8 +122,9 @@ DEFAULT_CASCADE = [
     "qwen/qwen3.7-plus",
     "qwen/qwen-plus",
     "qwen/qwen-turbo",
+    "groq/gpt-oss-120b",
     "groq/llama-3.3-70b",
-    "groq/qwen-qwq-32b",
+    "groq/qwen3.8-27b",
     "hf/llama-3.3-70b",
     "local/auto",
 ]
@@ -130,7 +132,9 @@ CODING_CASCADE = [
     "qwen/qwen3.7-plus",
     "qwen/qwen-plus",
     "qwen/qwen-turbo",
-    "groq/qwen-qwq-32b",
+    "groq/gpt-oss-120b",
+    "groq/minimax-m2.7",
+    "groq/qwen3.8-27b",
     "groq/llama-3.3-70b",
     "hf/qwen2.5-coder-32b",
     "ollama/qwen2.5-coder:32b",
@@ -142,10 +146,18 @@ REASONING_CASCADE = [
     "qwen/qwen3.7-max",
     "qwen/qwen-plus",
     "qwen/qwen-max",
-    "groq/qwen-qwq-32b",
+    "groq/gpt-oss-120b",
+    "groq/qwen3.8-27b",
     "groq/llama-3.3-70b",
     "hf/llama-3.3-70b",
     "ollama/qwen2.5:72b",
+    "local/auto",
+]
+# Lowest latency first — quick answers, commit messages, short edits.
+FAST_CASCADE = [
+    "groq/llama-3.1-8b",
+    "groq/gpt-oss-20b",
+    "qwen/qwen-turbo",
     "local/auto",
 ]
 # Vision-capable cascade — for the wireframe-screenshot -> frontend code feature.
@@ -203,6 +215,20 @@ def runtime_summary() -> dict[str, Any]:
             "local_model": os.getenv("APEX_LOCAL_MODEL_NAME", "") if local else ""}
 
 
+# Which environment variable unlocks each cloud provider.
+PROVIDER_KEYS: dict[str, str] = {
+    "qwen": "QWEN_API_KEY", "groq": "GROQ_API_KEY", "hf": "HF_TOKEN",
+    "openrouter": "OPENROUTER_API_KEY", "or": "OPENROUTER_API_KEY",
+    "together": "TOGETHER_API_KEY", "mistral": "MISTRAL_API_KEY", "openai": "OPENAI_API_KEY",
+}
+# Model-id prefixes that route to a provider even when the exact model is not in
+# MODELS — so any Ollama tag, Groq/HF/OpenRouter model id or GGUF name works.
+PREFIX_PROVIDERS: dict[str, str] = {
+    "ollama": "ollama", "local": "local", "groq": "groq", "hf": "hf", "qwen": "qwen",
+    "or": "openrouter", "together": "together", "mistral": "mistral",
+}
+
+
 def _paid_fallback(provider: str, model_key: str) -> list[str]:
     """Return paid model only if its key is configured."""
     key_map = {
@@ -216,6 +242,10 @@ def _paid_fallback(provider: str, model_key: str) -> list[str]:
     return []
 
 
+class _NoRetry(Exception):
+    """A request error that another attempt cannot fix."""
+
+
 class LLMProvider:
     """Unified LLM interface — Qwen-first cascade with Groq fallback."""
 
@@ -225,6 +255,8 @@ class LLMProvider:
         self._session    = requests.Session()
         self._session.headers.update({"Content-Type": "application/json"})
         self._usage      = threading.local()
+        # The model that answered the most recent call ("" before the first).
+        self.last_model  = ""
 
     # ── Public API ─────────────────────────────────────────────────────────────
     def complete(self, messages: list[dict], max_tokens: int = 8192) -> str:
@@ -238,6 +270,7 @@ class LLMProvider:
                 if not isinstance(e, KeyError) and "not set" not in str(e) and "not running" not in str(e):
                     telemetry.record(model, 0, 0, time.time() - t0, ok=False)
                 continue
+            self.last_model = model
             usage = self._usage.value or {}
             pt, ct = usage.get("prompt_tokens"), usage.get("completion_tokens")
             estimated = pt is None or ct is None
@@ -249,17 +282,30 @@ class LLMProvider:
             )
             return out
         raise RuntimeError("All providers exhausted — set GROQ_API_KEY, QWEN_API_KEY or HF_TOKEN, start "
-                           "the local model (APEX USB launcher / APEX_LOCAL_URL), "
+                           "Ollama or the local model (APEX USB launcher / APEX_LOCAL_URL), "
                            "or pin one with APEX_MODEL (e.g. openai/gpt-4o-mini with OPENAI_API_KEY).")
 
     def stream(self, messages: list[dict], max_tokens: int = 8192) -> Iterator[str]:
+        """Yield tokens. Falls back to the next model only if nothing was sent yet,
+        so a reply never restarts half-way through with a different model."""
+        errors: list[str] = []
         for model in self._resolve_cascade():
+            sent = False
             try:
-                yield from self._call(model, messages, max_tokens, stream=True)
+                for token in self._call(model, messages, max_tokens, stream=True):
+                    if not sent:
+                        self.last_model = model
+                        sent = True
+                    yield token
+                if not sent:
+                    self.last_model = model
                 return
             except Exception as e:
+                if sent:
+                    raise
+                errors.append(f"{model}: {e}")
                 log.warning(f"[{model}] stream failed: {e}, trying next...")
-        raise RuntimeError("All providers exhausted.")
+        raise RuntimeError("All providers exhausted — " + "; ".join(errors[-3:]))
 
     # ── Cascade resolution ─────────────────────────────────────────────────────
     def _resolve_cascade(self) -> list[str]:
@@ -268,31 +314,33 @@ class LLMProvider:
         pinned = _model_override.get() or os.getenv("APEX_MODEL", "").strip()
         if pinned:
             return [pinned]
-        if offline_mode():
-            return [LOCAL_MODEL]
-        if self.model == "auto":
-            base = DEFAULT_CASCADE
-        elif self.model == "coding":
-            base = CODING_CASCADE
-        elif self.model == "reasoning":
-            base = REASONING_CASCADE
-        else:
+        from apex.ai import router
+        kind = router.ALIASES.get(self.model) or (self.model if self.model in router.KINDS else "")
+        if not kind:
+            if offline_mode() and not self.model.startswith(("ollama/", "local/")):
+                return [LOCAL_MODEL]
             return [self.model]
-
-        extras: list[str] = []
-        for m, info in MODELS.items():
-            if not info["free"]:
-                extras += _paid_fallback(info["provider"], m)
-        return base + extras
+        # Cloud models with a key (when online), then Ollama if it is installed here,
+        # then the bundled local model — see apex/ai/router.py.
+        chain = router.smart_cascade(kind)
+        if not offline_mode():
+            for m, info in MODELS.items():
+                if not info["free"]:
+                    chain += [x for x in _paid_fallback(info["provider"], m) if x not in chain]
+        return chain
 
     # ── Internal dispatch ──────────────────────────────────────────────────────
     def _call(self, model: str, messages: list, max_tokens: int, stream: bool):
         if model.startswith("openai/"):
             return self._openai(model, messages, max_tokens, stream)
-        if model not in MODELS:
-            raise ValueError(f"unknown model {model!r} — run `apex models`, or use openai/<model-id> "
-                             f"with OPENAI_BASE_URL for any OpenAI-compatible endpoint")
-        provider = MODELS[model]["provider"]
+        if model in MODELS:
+            provider = MODELS[model]["provider"]
+        elif "/" in model and model.split("/", 1)[0] in PREFIX_PROVIDERS and model.split("/", 1)[1]:
+            provider = PREFIX_PROVIDERS[model.split("/", 1)[0]]
+        else:
+            raise ValueError(f"unknown model {model!r} — run `apex models`, use ollama/<tag> for any "
+                             f"Ollama model, or openai/<model-id> with OPENAI_BASE_URL for any "
+                             f"OpenAI-compatible endpoint")
         return {
             "qwen":       self._qwen,
             "groq":       self._groq,
@@ -342,11 +390,12 @@ class LLMProvider:
         if not key:
             raise RuntimeError("GROQ_API_KEY not set — free tier, get it at console.groq.com")
         groq_ids = {
+            "gpt-oss-120b":  "openai/gpt-oss-120b",
+            "gpt-oss-20b":   "openai/gpt-oss-20b",
             "llama-3.3-70b": "llama-3.3-70b-versatile",
             "llama-3.1-8b":  "llama-3.1-8b-instant",
-            "mixtral-8x7b":  "mixtral-8x7b-32768",
-            "gemma2-9b":     "gemma2-9b-it",
-            "qwen-qwq-32b":  "qwen-qwq-32b",
+            "qwen3.8-27b":   "qwen/qwen3.8-27b",
+            "minimax-m2.7":  "minimaxai/minimax-m2.7",
         }
         model_id = groq_ids.get(model.split("/", 1)[1], model.split("/", 1)[1])
         return self._openai_compat(
@@ -379,13 +428,20 @@ class LLMProvider:
 
     # ── Ollama (FREE / local) ──────────────────────────────────────────────────
     def _ollama(self, model, messages, max_tokens, stream):
-        host     = os.getenv("OLLAMA_HOST", "http://localhost:11434")
+        from apex.ai.router import ollama_host
+        host     = ollama_host()
         model_id = model.split("/", 1)[1]
         payload  = {
             "model": model_id, "messages": messages, "stream": stream,
             "options": {"temperature": self.temperature, "num_predict": max_tokens},
         }
-        r = self._session.post(f"{host}/api/chat", json=payload, stream=stream, timeout=120)
+        try:
+            r = self._session.post(f"{host}/api/chat", json=payload, stream=stream,
+                                   timeout=float(os.getenv("APEX_LOCAL_TIMEOUT", "900")))
+        except requests.ConnectionError as e:
+            raise RuntimeError(f"Ollama not running at {host}") from e
+        if r.status_code == 404:
+            raise RuntimeError(f"Ollama model {model_id!r} not installed (ollama pull {model_id})")
         r.raise_for_status()
         if not stream:
             data = r.json()
@@ -468,6 +524,9 @@ class LLMProvider:
                     _time.sleep(wait)
                     last_err = f"HTTP {r.status_code}"
                     continue
+                if 400 <= r.status_code < 500:
+                    # Bad key, unknown model, prompt too long: retrying won't help.
+                    raise _NoRetry(f"HTTP {r.status_code}: {r.text[:200]}")
                 r.raise_for_status()
                 if not stream:
                     data = r.json()
@@ -485,6 +544,8 @@ class LLMProvider:
                             except Exception:
                                 pass
                 return _gen()
+            except _NoRetry as e:
+                raise RuntimeError(f"{model_id} failed: {e}") from None
             except Exception as e:
                 last_err = str(e)
                 if attempt < retries - 1:

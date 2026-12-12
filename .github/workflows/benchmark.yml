@@ -1,0 +1,55 @@
+name: Benchmark
+
+# Runs the 30-task benchmark (single agent vs the 9-agent team, same pinned
+# model, scored with no LLM). Needs the GROQ_API_KEY repository secret. Start
+# it by hand from the Actions tab; the summary appears on the run page and the
+# full results as an artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: 'Model to pin for both modes'
+        required: false
+        default: 'groq/llama-3.3-70b'
+      limit:
+        description: 'Number of tasks (max 30)'
+        required: false
+        default: '30'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmark
+  cancel-in-progress: false
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -e ".[eval]"
+      - name: Run the benchmark
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          APEX_MODEL: ${{ github.event.inputs.model }}
+          APEX_SANDBOX: docker
+          LIMIT: ${{ github.event.inputs.limit }}
+        run: |
+          if [ -z "$GROQ_API_KEY" ]; then
+            echo "No GROQ_API_KEY repository secret, so the benchmark did not run." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          apex eval --sandbox --limit "$LIMIT" --run-id ci --out eval-results
+          cat eval-results/ci/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchmark
+          path: eval-results/
+          if-no-files-found: ignore
