@@ -140,8 +140,13 @@ def cmd_list(args: argparse.Namespace):
 
 # ── subcommand: models ─────────────────────────────────────────────────────────
 def cmd_models(args: argparse.Namespace):
+    from apex.ai import router
     from apex.ai.provider import MODELS
-    print(f"\n  {bold('Available Models:')}\n")
+    print(f"\n  {bold('Ready on this machine now:')}\n")
+    for row in router.list_models():
+        mark = green("●") if row["ready"] else muted("○")
+        print(f"    {mark} {teal(row['id']):45} {muted(row.get('description') or row['where'])}")
+    print(f"\n  {bold('Catalogue:')}\n")
     by_provider: dict[str, list] = {}
     for m, info in MODELS.items():
         by_provider.setdefault(info["provider"], []).append((m, info))
@@ -209,6 +214,42 @@ def _lazy(module: str, extra: str):
         sys.exit(1)
 
 
+# ── subcommand: connect ────────────────────────────────────────────────────────
+def connect_snippets(base: str, model: str = "apex/code") -> dict[str, str]:
+    """Config for the editors and tools that can use APEX as their AI."""
+    key = os.getenv("APEX_API_TOKEN") or "apex"
+    return {
+        "Continue (VS Code / JetBrains) — ~/.continue/config.yaml": f"""models:
+  - name: APEX
+    provider: openai
+    model: {model}
+    apiBase: {base}
+    apiKey: {key}
+    roles: [chat, edit, apply]""",
+        "Cursor — Settings > Models > OpenAI API key, then 'Override OpenAI Base URL'": f"""Base URL: {base}
+API key:  {key}
+Model:    {model}   (add it as a custom model)""",
+        "Aider": f"""aider --openai-api-base {base} --openai-api-key {key} --model openai/{model}""",
+        "Any OpenAI client (Python, JS, Open WebUI, LibreChat...)": f"""OPENAI_BASE_URL={base}
+OPENAI_API_KEY={key}
+model = '{model}'""",
+        "curl": f"""curl {base}/chat/completions -H 'Content-Type: application/json' \\
+  -d '{{"model": "{model}", "messages": [{{"role": "user", "content": "hello"}}]}}'""",
+    }
+
+
+def cmd_connect(args: argparse.Namespace):
+    base = f"http://{args.host}:{args.port}/v1"
+    print(f"\n  {bold('Use APEX as the AI in your editor')}  {muted('(start it first with `apex serve`)')}\n")
+    print(f"  {muted('apex/code, apex/auto, apex/reason and apex/fast pick the best model you can reach,')}")
+    print(f"  {muted('online or offline. `apex models` lists every concrete model too.')}\n")
+    for title, snippet in connect_snippets(base, args.model).items():
+        print(f"  {amber(title)}")
+        for line in snippet.splitlines():
+            print(f"    {line}")
+        print()
+
+
 def cmd_serve(args: argparse.Namespace):
     if args.host:
         os.environ["APEX_HOST"] = args.host
@@ -231,7 +272,9 @@ def doctor_report() -> list[tuple[str, bool, str]]:
     found = [n for n, v in keys.items() if os.getenv(v)]
     if os.getenv("OPENAI_BASE_URL") and "OpenAI-compatible" not in found:
         found.append("OpenAI-compatible (local)")
-    if os.getenv("OLLAMA_HOST") or shutil.which("ollama"):
+    from apex.ai import router
+    ollama = router.ollama_models()
+    if ollama:
         found.append("Ollama")
     local_ok = provider.local_available()
     if local_ok:
@@ -240,8 +283,17 @@ def doctor_report() -> list[tuple[str, bool, str]]:
     rows.append(("Local model", local_ok,
                  f"answering at {provider.local_url()}" if local_ok
                  else "not running (optional) — start it with the APEX USB launcher"))
+    rows.append(("Ollama", bool(ollama),
+                 f"{len(ollama)} model(s): {', '.join(ollama[:4])}{'...' if len(ollama) > 4 else ''}" if ollama
+                 else ("installed but not running — start the Ollama app" if shutil.which("ollama")
+                       else "not installed (optional; the USB model works without it)")))
+    net = router.online()
+    rows.append(("Internet", net, "reachable" if net else "offline — local models only"))
     if provider.offline_mode():
         rows.append(("Offline mode", True, "APEX_OFFLINE=1 — cloud providers skipped"))
+    best = router.smart_cascade("coding")[0]
+    reachable = best != provider.LOCAL_MODEL or local_ok
+    rows.append(("apex/code now", reachable, best if reachable else "nothing reachable yet"))
     rows.append(("Pinned model", True, os.getenv("APEX_MODEL") or "not pinned (provider cascade)"))
     rows.append(("Docker sandbox", docker_available(),
                  "ready — enable with APEX_SANDBOX=docker" if docker_available() else "Docker not reachable (optional)"))
@@ -268,14 +320,15 @@ def _build_parser() -> argparse.ArgumentParser:
         epilog="""
 Examples:
   apex generate "SaaS todo app with auth and Stripe" --name taskmaster
-  apex generate "REST API for a blog" --name blog-api --model groq/qwen-qwq-32b
+  apex generate "REST API for a blog" --name blog-api --model groq/gpt-oss-120b
   apex generate "e-commerce store" --name shop --stream
   apex edit --path ./taskmaster --edit "add dark mode"
   apex edit --path ./app/auth.py --debug "AttributeError: 'NoneType'"
   apex audit --path ./my-project
   apex list
   apex models
-  apex serve            # live office dashboard
+  apex serve            # live office dashboard + OpenAI-compatible API at /v1
+  apex connect          # config for Continue, Cursor, Aider... to use APEX
   apex mcp              # MCP server for Claude Desktop / Cursor
   apex eval --self-test # benchmark harness
   apex doctor           # check your setup
@@ -315,6 +368,12 @@ Examples:
     # models
     mdl = sub.add_parser("models", help="List available models")
     mdl.set_defaults(func=cmd_models)
+
+    con = sub.add_parser("connect", help="Show how to plug APEX into your editor (Continue, Cursor, Aider)")
+    con.add_argument("--host", default="127.0.0.1", help="Where `apex serve` runs")
+    con.add_argument("--port", type=int, default=int(os.getenv("APEX_PORT", "8000")), help="Its port")
+    con.add_argument("--model", default="apex/code", help="Model the editor should ask for")
+    con.set_defaults(func=cmd_connect)
 
     # serve / mcp / eval / doctor
     srv = sub.add_parser("serve", help="Start the live office dashboard")

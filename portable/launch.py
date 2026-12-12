@@ -164,6 +164,17 @@ def stop(*procs: subprocess.Popen | None) -> None:
                 p.kill()
 
 
+def ask_plugin_api(port: int, timeout: float = 600) -> str:
+    """One question through the OpenAI-compatible API, the way an editor asks it."""
+    body = json.dumps({"model": "apex/auto", "max_tokens": 12,
+                       "messages": [{"role": "user", "content": "Say hello in one word."}]}).encode()
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", data=body,
+                                 headers={"Content-Type": "application/json", "Authorization": "Bearer apex"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 (loopback only)
+        data = json.loads(r.read().decode())
+    return str(data["choices"][0]["message"]["content"])
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -256,10 +267,13 @@ def main(argv: list[str] | None = None) -> int:
             say("The dashboard did not start.")
             return 1
         say(f"APEX is running at {url}")
+        say(f"Editors and tools can use it as their AI at {url}/v1 (model apex/code).")
         if args.check:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=5) as r:  # noqa: S310
                 say("health: " + r.read().decode()[:200])
-            return 0
+            reply = ask_plugin_api(port)
+            say("plug-in API reply: " + reply[:80])
+            return 0 if reply.strip() else 1
         if not args.no_browser:
             webbrowser.open(url)
         say("Leave this window open while you use APEX. Press Ctrl+C to stop.\n")

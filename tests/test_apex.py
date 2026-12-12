@@ -32,22 +32,24 @@ class TestProvider:
         for m in PAID_MODELS:
             assert MODELS[m]["free"] is False
 
-    def test_default_cascade_resolution(self):
+    def test_default_cascade_resolution(self, monkeypatch):
         from apex.ai.provider import LLMProvider
-        p = LLMProvider("auto")
-        cascade = p._resolve_cascade()
+        monkeypatch.setenv("QWEN_API_KEY", "q" * 30)
+        monkeypatch.setenv("GROQ_API_KEY", "g" * 30)
+        cascade = LLMProvider("auto")._resolve_cascade()
         assert len(cascade) >= 2
         assert cascade[0].startswith("qwen/")
+        assert "local/auto" not in cascade  # no local server running in tests
 
-    def test_coding_cascade_starts_with_groq(self):
+    def test_coding_cascade_starts_with_qwen(self, monkeypatch):
         from apex.ai.provider import LLMProvider
-        p = LLMProvider("coding")
-        assert p._resolve_cascade()[0].startswith("qwen/")
+        monkeypatch.setenv("QWEN_API_KEY", "q" * 30)
+        assert LLMProvider("coding")._resolve_cascade()[0].startswith("qwen/")
 
-    def test_reasoning_cascade_starts_with_groq(self):
+    def test_reasoning_cascade_uses_groq_without_qwen_key(self, monkeypatch):
         from apex.ai.provider import LLMProvider
-        p = LLMProvider("reasoning")
-        assert p._resolve_cascade()[0].startswith("qwen/")
+        monkeypatch.setenv("GROQ_API_KEY", "g" * 30)
+        assert LLMProvider("reasoning")._resolve_cascade()[0] == "groq/gpt-oss-120b"
 
     def test_specific_model_cascade(self):
         from apex.ai.provider import LLMProvider
