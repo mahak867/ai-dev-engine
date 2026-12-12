@@ -165,6 +165,9 @@ def stop(*procs: subprocess.Popen | None) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     ap = argparse.ArgumentParser(description="Start APEX from this folder")
     ap.add_argument("--offline", action="store_true", help="never use cloud models, even with keys")
     ap.add_argument("--no-browser", action="store_true", help="don't open the dashboard")
@@ -177,7 +180,7 @@ def main(argv: list[str] | None = None) -> int:
     plat = platform_key()
     runtime = ROOT / "runtime" / plat
     python = python_in(runtime)
-    print(f"\n  APEX portable · {plat} · {ROOT}\n", flush=True)
+    print(f"\n  APEX portable | {plat} | {ROOT}\n", flush=True)
     if not python.exists():
         say(f"This stick has no runtime for {plat}. On a laptop with internet, run:")
         say(f'  python portable/prepare.py --dest "{ROOT}" --platforms {plat}')
@@ -210,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
         have_local = False
         if model and binary:
             lport = free_port(LOCAL_PORT)
-            say(f"Loading the local model: {model[1]} …")
+            say(f"Loading the local model: {model[1]} ...")
             log = open(data / "logs" / "llama-server.log", "ab")  # noqa: SIM115 (lives as long as the process)
             llama = subprocess.Popen(
                 [str(binary), "-m", str(model[0]), "--host", "127.0.0.1", "--port", str(lport),

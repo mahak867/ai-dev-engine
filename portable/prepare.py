@@ -285,6 +285,9 @@ def add_launchers(dest: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dest", required=True, help="folder to fill, e.g. the root of your USB stick")
     ap.add_argument("--platforms", default="all", help="all (default), host, or a list like win-x64,mac-arm64")
@@ -295,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
 
     dest = Path(args.dest).expanduser().resolve()
     plats = resolve_platforms(args.platforms)
-    print(f"\nAPEX portable → {dest}\n  platforms: {', '.join(plats)}\n  model: {args.model}\n")
+    print(f"\nAPEX portable -> {dest}\n  platforms: {', '.join(plats)}\n  model: {args.model}\n")
     dest.mkdir(parents=True, exist_ok=True)
     manifest: dict = {"python": {}, "llama": {}, "platforms": plats}
 
