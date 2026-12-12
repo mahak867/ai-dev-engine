@@ -146,6 +146,11 @@ def cmd_models(args: argparse.Namespace):
     for row in router.list_models():
         mark = green("●") if row["ready"] else muted("○")
         print(f"    {mark} {teal(row['id']):45} {muted(row.get('description') or row['where'])}")
+    from apex.ai import roles
+    print(f"\n  {bold('Each agent, right now:')}\n")
+    for row in roles.table():
+        first = (router.smart_cascade(row["model"]) or ["-"])[0] if row["model"] in router.KINDS else row["model"]
+        print(f"    {row['agent']:11} {muted(row['kind']):30} {teal(first)}")
     print(f"\n  {bold('Catalogue:')}\n")
     by_provider: dict[str, list] = {}
     for m, info in MODELS.items():

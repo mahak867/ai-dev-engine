@@ -4,15 +4,15 @@ Build a portable APEX folder (for a USB stick) that runs on any laptop.
 
 Run once on a machine with internet and Python 3.10+:
 
-    python portable/prepare.py --dest /Volumes/MYUSB/APEX
-    python portable/prepare.py --dest E:\\APEX --model coder-3b
-    python portable/prepare.py --dest ./APEX --platforms host --model tiny   # just this OS
+    python portable/prepare.py --dest E:\\APEX --tier 32gb        # models for a 32 GB laptop
+    python portable/prepare.py --dest E:\\APEX --tier all         # 8, 16 and 32 GB tiers (~35 GB)
+    python portable/prepare.py --dest ./APEX --platforms host --model tiny   # just this OS, smoke test
 
 For each platform it puts on the stick, with no installer and no admin rights:
   * a standalone CPython 3.12 (astral-sh/python-build-standalone)
   * APEX and its dependencies, as wheels built for that platform
   * llama.cpp's ``llama-server`` (CPU build; Metal on Apple silicon)
-and once for all platforms: a quantized GGUF model, the launchers and a README.
+and once for all platforms: quantized GGUF models (see usb_models.py), the launchers and a README.
 
 Downloads are checked against the SHA-256 the publisher gives (GitHub asset
 digests, Hugging Face LFS hashes) when one is available. Standard library only.
@@ -20,7 +20,6 @@ digests, Hugging Face LFS hashes) when one is available. Standard library only.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import platform
@@ -36,6 +35,9 @@ import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import usb_models  # noqa: E402  (stdlib-only catalogue shared with the launcher)
+
 REPO = HERE.parent
 PY_VERSION = "3.12"
 UA = {"User-Agent": "apex-portable-prepare/1.0"}
@@ -51,20 +53,10 @@ PLATFORMS: dict[str, dict[str, str]] = {
                   "llama": r"llama-b\d+-bin-ubuntu-x64\.(zip|tar\.gz)"},
 }
 
-MODELS: dict[str, dict] = {
-    "tiny":       {"name": "Qwen2.5 0.5B Instruct", "repo": "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
-                   "files": ["qwen2.5-0.5b-instruct-q4_k_m.gguf"], "size": "0.5 GB"},
-    "coder-1.5b": {"name": "Qwen2.5 Coder 1.5B", "repo": "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF",
-                   "files": ["qwen2.5-coder-1.5b-instruct-q4_k_m.gguf"], "size": "1.1 GB"},
-    "coder-3b":   {"name": "Qwen2.5 Coder 3B", "repo": "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF",
-                   "files": ["qwen2.5-coder-3b-instruct-q4_k_m.gguf"], "size": "2.1 GB"},
-    # Split in two so each file stays under FAT32's 4 GB limit; llama.cpp loads the first shard.
-    "coder-7b":   {"name": "Qwen2.5 Coder 7B", "repo": "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF",
-                   "files": ["qwen2.5-coder-7b-instruct-q4_k_m-00001-of-00002.gguf",
-                             "qwen2.5-coder-7b-instruct-q4_k_m-00002-of-00002.gguf"], "size": "4.7 GB"},
-}
+MODELS = usb_models.MODELS
 
-LAUNCHERS = ("Start APEX (Windows).bat", "Start APEX (Mac).command", "start-apex.sh")
+LAUNCHERS = ("Start APEX (Windows).bat", "Start APEX (Mac).command", "start-apex.sh",
+             "Get models for this laptop (Windows).bat")
 
 
 # ── pure helpers (unit-tested) ─────────────────────────────────────────────────
@@ -151,38 +143,8 @@ def recent_releases(repo: str, count: int = 15) -> list[dict]:
     return data
 
 
-def sha256_of(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def download(url: str, dest: Path, sha256: str | None = None) -> Path:
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.exists() and sha256 and sha256_of(dest) == sha256:
-        print(f"    already have {dest.name}")
-        return dest
-    part = dest.with_name(dest.name + ".part")
-    print(f"    downloading {dest.name}")
-    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120) as r, part.open("wb") as out:  # noqa: S310
-        total = int(r.headers.get("Content-Length") or 0)
-        done, last = 0, -1
-        for chunk in iter(lambda: r.read(1 << 20), b""):
-            out.write(chunk)
-            done += len(chunk)
-            pct = done * 100 // total if total else -1
-            if total and pct // 10 != last:
-                last = pct // 10
-                print(f"      {pct:3d}%  {done >> 20} / {total >> 20} MB", flush=True)
-    if sha256:
-        got = sha256_of(part)
-        if got != sha256:
-            part.unlink()
-            raise SystemExit(f"checksum mismatch for {dest.name}: expected {sha256}, got {got}")
-    part.replace(dest)
-    return dest
+sha256_of = usb_models.sha256_of
+download = usb_models.download
 
 
 def _restore_link(path: Path, target: str, root: Path) -> None:
@@ -262,21 +224,22 @@ def add_llama(plat: str, runtime: Path, cache: Path, release: dict) -> str:
     return asset["name"]
 
 
-def add_model(key: str, dest: Path) -> dict:
-    info = MODELS[key]
+def add_models(keys: list[str], dest: Path) -> list[dict]:
     models = dest / "models"
-    tree = _get_json(f"https://huggingface.co/api/models/{info['repo']}/tree/main")
-    shas = {e["path"]: (e.get("lfs") or {}).get("oid") for e in tree if isinstance(e, dict)}
-    for f in info["files"]:
-        download(f"https://huggingface.co/{info['repo']}/resolve/main/{f}", models / f, shas.get(f))
-    (models / "model.json").write_text(json.dumps({"name": info["name"], "file": info["files"][0],
-                                                   "repo": info["repo"]}, indent=2), encoding="utf-8")
-    return info
+    out = []
+    for key in keys:
+        info = MODELS[key]
+        print(f"  [model] {info['name']} ({info['gb']} GB, {info['licence']})")
+        usb_models.fetch(key, models)
+        out.append({"key": key, "name": info["name"], "licence": info["licence"]})
+    usb_models.write_manifest(models, keys)
+    return out
 
 
 def add_launchers(dest: Path) -> None:
     (dest / "app").mkdir(parents=True, exist_ok=True)
     shutil.copy2(HERE / "launch.py", dest / "app" / "launch.py")
+    shutil.copy2(HERE / "usb_models.py", dest / "app" / "usb_models.py")
     for name in (*LAUNCHERS, "README.txt", "keys.env.example"):
         target = dest / name
         shutil.copy2(HERE / "usb" / name, target)
@@ -291,14 +254,23 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dest", required=True, help="folder to fill, e.g. the root of your USB stick")
     ap.add_argument("--platforms", default="all", help="all (default), host, or a list like win-x64,mac-arm64")
-    ap.add_argument("--model", default="coder-1.5b", choices=[*MODELS, "none"],
-                    help=f"local model to include (default coder-1.5b, {MODELS['coder-1.5b']['size']})")
+    ap.add_argument("--tier", default="",
+                    help="models by laptop RAM: 8gb, 16gb, 32gb, all, all+extras, or model keys (comma list). "
+                         + "; ".join(t["label"] for t in usb_models.TIERS))
+    ap.add_argument("--model", default="", choices=["", *MODELS, "none"],
+                    help="one extra model by key (e.g. tiny for a smoke test)")
     ap.add_argument("--cache", help="where to keep downloads between runs (default: a temp folder)")
     args = ap.parse_args(argv)
 
     dest = Path(args.dest).expanduser().resolve()
     plats = resolve_platforms(args.platforms)
-    print(f"\nAPEX portable -> {dest}\n  platforms: {', '.join(plats)}\n  model: {args.model}\n")
+    keys = usb_models.models_for(args.tier) if args.tier else []
+    if args.model and args.model != "none" and args.model not in keys:
+        keys.append(args.model)
+    if not args.tier and not args.model:
+        keys = usb_models.models_for("8gb")
+    print(f"\nAPEX portable -> {dest}\n  platforms: {', '.join(plats)}\n"
+          f"  models: {', '.join(keys) or 'none'} ({usb_models.total_gb(keys)} GB)\n")
     dest.mkdir(parents=True, exist_ok=True)
     manifest: dict = {"python": {}, "llama": {}, "platforms": plats}
 
@@ -317,9 +289,8 @@ def main(argv: list[str] | None = None) -> int:
             add_packages(plat, runtime, wheel)
             manifest["llama"][plat] = add_llama(plat, runtime, cache, llama_rel)
 
-    if args.model != "none":
-        print(f"  [model] {MODELS[args.model]['name']} ({MODELS[args.model]['size']})")
-        manifest["model"] = add_model(args.model, dest)
+    if keys:
+        manifest["models"] = add_models(keys, dest)
     add_launchers(dest)
     (dest / "apex-usb.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     print(f"\nDone. Open {dest} and double-click the launcher for your system.\n")

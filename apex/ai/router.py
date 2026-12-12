@@ -174,6 +174,8 @@ def smart_cascade(kind: str = "auto") -> list[str]:
         if cloud and online():
             chain += cloud
     chain += [f"ollama/{m}" for m in rank_ollama(ollama_models(), kind)]
+    if kind == "fast" and provider.local_fast_available():
+        chain.append(provider.LOCAL_FAST_MODEL)
     if provider.local_available():
         chain.append(provider.LOCAL_MODEL)
     # Nothing reachable yet: still end with the local model so the error says
@@ -195,6 +197,9 @@ def list_models() -> list[dict[str, Any]]:
     if provider.local_available():
         name = os.getenv("APEX_LOCAL_MODEL_NAME", "") or "bundled model"
         rows.append({"id": provider.LOCAL_MODEL, "where": f"this computer ({name})", "ready": True})
+    if provider.local_fast_available():
+        name = os.getenv("APEX_LOCAL_FAST_MODEL_NAME", "") or "small bundled model"
+        rows.append({"id": provider.LOCAL_FAST_MODEL, "where": f"this computer ({name})", "ready": True})
     for m, info in provider.MODELS.items():
         if info["provider"] in ("ollama", "local", "fake"):
             continue

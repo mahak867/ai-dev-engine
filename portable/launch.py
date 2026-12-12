@@ -6,7 +6,10 @@ Run by the launchers next to this folder (``Start APEX (Windows).bat``,
 ``Start APEX (Mac).command``, ``start-apex.sh``) with the Python that lives on
 the stick, so the laptop needs nothing installed and no admin rights.
 
-  1. Starts llama.cpp's ``llama-server`` on 127.0.0.1 with the model in ``models/``.
+  1. Picks local models for this laptop's RAM (see usb_models.py) and starts
+     llama.cpp's ``llama-server`` on 127.0.0.1 for each: a main model for
+     planning, code and review, and a small fast one for docs and notes, with
+     CPU threads tuned for the laptop.
   2. Reads optional cloud keys from ``keys.env``. With keys and a network, APEX
      uses the cloud models first and the local model as the last fallback; with
      no keys or no network it runs fully offline on the local model.
@@ -21,6 +24,7 @@ import argparse
 import json
 import os
 import platform
+import shutil
 import signal
 import socket
 import subprocess
@@ -30,7 +34,11 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+import usb_models  # noqa: E402  (stdlib-only; sits next to this file)
+
 LOCAL_PORT = 8678
 APEX_PORT = 8000
 CLOUD_KEYS = ("GROQ_API_KEY", "QWEN_API_KEY", "HF_TOKEN", "OPENROUTER_API_KEY", "OPENAI_API_KEY")
@@ -89,6 +97,77 @@ def find_model(models_dir: Path, override: str | None = None) -> tuple[Path, str
             continue
         return p, p.stem
     return None
+
+
+def ram_gb() -> float:
+    """Installed RAM in GB, or 0 when it can't be read."""
+    try:
+        if sys.platform.startswith("win"):
+            import ctypes
+
+            class _Mem(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            m = _Mem()
+            m.dwLength = ctypes.sizeof(_Mem)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))  # type: ignore[attr-defined]
+            return m.ullTotalPhys / 2**30
+        if sys.platform == "darwin":
+            out = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=5)
+            return int(out.stdout.strip()) / 2**30
+        return meminfo_gb(Path("/proc/meminfo").read_text())
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        return 0.0
+
+
+def meminfo_gb(text: str) -> float:
+    for line in text.splitlines():
+        if line.startswith("MemTotal:"):
+            return int(line.split()[1]) / 2**20
+    return 0.0
+
+
+def cpu_threads(logical: int | None = None, machine: str | None = None) -> tuple[int, int]:
+    """(generation threads, prompt threads) for llama.cpp on a CPU. Generation is
+    memory-bound and runs best on physical cores; on Intel/AMD laptops with
+    hyper-threading that is half the logical count. Prompt reading uses them all."""
+    logical = logical or os.cpu_count() or 4
+    machine = (machine or platform.machine()).lower()
+    arm = machine in ("arm64", "aarch64")
+    gen = logical if arm else max(1, logical // 2 if logical >= 4 else logical)
+    return gen, logical
+
+
+def llama_args(binary: Path, model: Path, port: int, ctx: int, alias: str, threads: tuple[int, int]) -> list[str]:
+    return [str(binary), "-m", str(model), "--host", "127.0.0.1", "--port", str(port), "-c", str(ctx),
+            "--alias", alias, "-t", str(threads[0]), "-tb", str(threads[1]), "--jinja"]
+
+
+def laptop_cache_dir() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(base) / "APEX" / "models"
+
+
+def cached_copy(files: list[Path], cache: Path) -> Path:
+    """Copy a model's files to the laptop (much faster to load than from a stick)
+    when there is room; return the path to load. Falls back to the stick copy."""
+    need = sum(f.stat().st_size for f in files)
+    try:
+        cache.mkdir(parents=True, exist_ok=True)
+        todo = [f for f in files if not ((cache / f.name).is_file() and (cache / f.name).stat().st_size == f.stat().st_size)]
+        if todo and shutil.disk_usage(cache).free < need + 5 * 2**30:
+            say("Not enough free space on this laptop to cache the model; loading it from the stick.")
+            return files[0]
+        for f in todo:
+            say(f"Copying {f.name} to this laptop (one time) ...")
+            shutil.copyfile(f, cache / (f.name + ".part"))
+            (cache / (f.name + ".part")).replace(cache / f.name)
+        return cache / files[0].name
+    except OSError:
+        return files[0]
 
 
 def find_llama_server(llama_dir: Path) -> Path | None:
@@ -175,6 +254,37 @@ def ask_plugin_api(port: int, timeout: float = 600) -> str:
     return str(data["choices"][0]["message"]["content"])
 
 
+def get_models(spec: str) -> int:
+    """Download models onto the stick (needs internet once; afterwards everything is offline)."""
+    models_dir = ROOT / "models"
+    if spec == "auto":
+        ram = ram_gb()
+        t = usb_models.tier_for_ram(ram)
+        say(f"This laptop has {ram:.0f} GB RAM: {t['label']}")
+        spec = t["key"]
+    try:
+        keys = usb_models.models_for(spec)
+    except KeyError as e:
+        say(f"Unknown tier or model {e}. Choose auto, {', '.join(usb_models.TIER_KEYS)}, all, all+extras "
+            f"or keys from: {', '.join(usb_models.MODELS)}")
+        return 2
+    keys = [k for k in keys if not usb_models.present(models_dir, k)]
+    need = usb_models.total_gb(keys)
+    free = shutil.disk_usage(ROOT).free / 2**30
+    if not keys:
+        say("All of those models are already on the stick.")
+        return 0
+    say(f"Downloading {', '.join(usb_models.MODELS[k]['name'] for k in keys)} ({need} GB; {free:.0f} GB free).")
+    if need + 1 > free:
+        say("Not enough space on the stick for these models.")
+        return 1
+    for k in keys:
+        usb_models.fetch(k, models_dir)
+    usb_models.write_manifest(models_dir, keys)
+    say("Done. Start APEX as usual; it now picks these models offline.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -183,10 +293,21 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--offline", action="store_true", help="never use cloud models, even with keys")
     ap.add_argument("--no-browser", action="store_true", help="don't open the dashboard")
     ap.add_argument("--model", help="GGUF file in models/ to load instead of the default")
-    ap.add_argument("--ctx", type=int, default=8192, help="local model context window (default 8192)")
+    ap.add_argument("--main", help="model key to use as the main model, e.g. qwen3-coder-30b-a3b")
+    ap.add_argument("--no-fast", action="store_true", help="run only the main model (saves RAM)")
+    ap.add_argument("--ctx", type=int, default=0, help="main model context window (default: by RAM tier)")
+    ap.add_argument("--cache-on-laptop", action="store_true",
+                    help="copy the models to this laptop once so they load faster next time")
+    ap.add_argument("--connect", action="store_true", help="print editor settings (Continue, Cursor, Aider) and exit")
+    ap.add_argument("--get-models", metavar="TIER",
+                    help="download models onto the stick and exit: auto (this laptop's RAM), 8gb, 16gb, "
+                         "32gb, all, all+extras, or model keys")
     ap.add_argument("--port", type=int, default=APEX_PORT, help="dashboard port (default 8000)")
     ap.add_argument("--check", action="store_true", help="start everything, ask the model one question, then exit")
     args = ap.parse_args(argv)
+
+    if args.get_models:
+        return get_models(args.get_models)
 
     plat = platform_key()
     runtime = ROOT / "runtime" / plat
@@ -216,28 +337,74 @@ def main(argv: list[str] | None = None) -> int:
         "APEX_HOST": "127.0.0.1",
     })
 
+    if args.connect:
+        return subprocess.run([str(python), "-m", "apex", "connect", "--port", str(args.port)], env=env).returncode
+
     llama: subprocess.Popen | None = None
+    fast: subprocess.Popen | None = None
     server: subprocess.Popen | None = None
     try:
-        model = find_model(ROOT / "models", args.model)
+        models_dir = ROOT / "models"
         binary = find_llama_server(runtime / "llama")
+        ram = ram_gb()
+        plan = usb_models.choose(models_dir, ram, args.main)
+        threads = cpu_threads()
+        main_files: list[Path] = []
+        main_name = ""
+        if args.model:
+            found = find_model(models_dir, args.model)
+            if found:
+                main_files, main_name = [found[0]], found[1]
+            plan["fast"] = None
+        elif plan["main"]:
+            info = usb_models.MODELS[plan["main"]]
+            main_files, main_name = [models_dir / f for f in info["files"]], info["name"]
+        else:
+            found = find_model(models_dir)
+            if found:
+                main_files, main_name = [found[0]], found[1]
+        if args.no_fast:
+            plan["fast"] = None
+        ctx = args.ctx or plan.get("ctx") or 8192
         have_local = False
-        if model and binary:
+        if main_files and binary:
+            if ram:
+                say(f"This laptop: {ram:.0f} GB RAM, {threads[1]} CPU threads.")
+            to_load = cached_copy(main_files, laptop_cache_dir()) if args.cache_on_laptop else main_files[0]
             lport = free_port(LOCAL_PORT)
-            say(f"Loading the local model: {model[1]} ...")
+            say(f"Loading the main model: {main_name} (planning, code, review) ...")
             log = open(data / "logs" / "llama-server.log", "ab")  # noqa: SIM115 (lives as long as the process)
-            llama = subprocess.Popen(
-                [str(binary), "-m", str(model[0]), "--host", "127.0.0.1", "--port", str(lport),
-                 "-c", str(args.ctx), "--alias", "local"],
-                stdout=log, stderr=subprocess.STDOUT, cwd=str(binary.parent),
-            )
-            have_local = wait_http(f"http://127.0.0.1:{lport}/health", 300, llama)
+            llama = subprocess.Popen(llama_args(binary, to_load, lport, ctx, "local", threads),
+                                     stdout=log, stderr=subprocess.STDOUT, cwd=str(binary.parent))
+            have_local = wait_http(f"http://127.0.0.1:{lport}/health", 600, llama)
             if have_local:
                 env["APEX_LOCAL_URL"] = f"http://127.0.0.1:{lport}/v1"
-                env["APEX_LOCAL_MODEL_NAME"] = model[1]
-                say(f"Local model ready on port {lport}.")
+                env["APEX_LOCAL_MODEL_NAME"] = main_name
+                say(f"Main model ready on port {lport}.")
             else:
                 say("The local model did not start; see data/logs/llama-server.log.")
+            if have_local and plan["fast"]:
+                finfo = usb_models.MODELS[plan["fast"]]
+                ffiles = [models_dir / f for f in finfo["files"]]
+                floaded = cached_copy(ffiles, laptop_cache_dir()) if args.cache_on_laptop else ffiles[0]
+                fport = free_port(lport + 1)
+                say(f"Loading the fast model: {finfo['name']} (docs and notes) ...")
+                flog = open(data / "logs" / "llama-server-fast.log", "ab")  # noqa: SIM115
+                fast = subprocess.Popen(llama_args(binary, floaded, fport, 8192, "local-fast", threads),
+                                        stdout=flog, stderr=subprocess.STDOUT, cwd=str(binary.parent))
+                if wait_http(f"http://127.0.0.1:{fport}/health", 300, fast):
+                    env["APEX_LOCAL_FAST_URL"] = f"http://127.0.0.1:{fport}/v1"
+                    env["APEX_LOCAL_FAST_MODEL_NAME"] = finfo["name"]
+                    say(f"Fast model ready on port {fport}.")
+                else:
+                    say("The fast model did not start; docs will use the main model.")
+                    stop(fast)
+                    fast = None
+            if ram and plan["tier"] and plan["tier"] != usb_models.tier_for_ram(ram)["key"] \
+                    and plan["tier"] not in ("custom", "any"):
+                want = usb_models.tier_for_ram(ram)
+                say(f"Tip: this laptop can run bigger models ({want['label']}). With Wi-Fi, run the "
+                    f"launcher with --get-models auto once to put them on the stick.")
         else:
             say("No local model on this stick" + ("" if binary else " (llama-server missing)") + ".")
 
@@ -281,7 +448,7 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         return 0
     finally:
-        stop(server, llama)
+        stop(server, fast, llama)
 
 
 if __name__ == "__main__":

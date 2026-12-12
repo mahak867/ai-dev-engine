@@ -104,22 +104,23 @@ APEX can live on a USB stick with its own Python, its own local model and launch
 
 ```bash
 # once, on a machine with internet (Python 3.10+); fills the stick for all four platforms
-python portable/prepare.py --dest /Volumes/MYUSB/APEX            # macOS
-python portable/prepare.py --dest E:\APEX --model coder-3b        # Windows, bigger model
+python portable/prepare.py --dest E:\APEX --tier 32gb      # models for a 32 GB laptop
+python portable/prepare.py --dest E:\APEX --tier all       # 8, 16 and 32 GB laptops (~33 GB)
 ```
 
-Then on any laptop open the stick and run **Start APEX (Windows).bat**, **Start APEX (Mac).command** or **start-apex.sh**.
+Then on any laptop open the stick and run **Start APEX (Windows).bat**, **Start APEX (Mac).command** or **start-apex.sh**. Step-by-step for Windows, including the Groq key: **[SETUP.md](SETUP.md)**.
 
-- **Offline:** the launcher starts [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server` with a quantized Qwen2.5 Coder model from the stick and points every agent at it. Nothing leaves the laptop.
-- **Online:** put a free Groq key (or `HF_TOKEN`) in `keys.env` on the stick. With a network, cloud models answer first and the local model takes over if the connection drops. `--offline` forces local only.
+- **Offline:** the launcher reads the laptop's RAM, starts [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server` with the best models for it (a main model for planning, code and review, a fast one for docs) and tunes CPU threads. Nothing leaves the laptop and the laptop downloads nothing.
+- **Online:** put a free Groq key (or `HF_TOKEN`) in `keys.env` on the stick. With a network, cloud models answer first and the local models take over if the connection drops. `--offline` forces local only.
 - Runs, agent memory and generated projects are saved in `data/` on the stick, so your work travels with it.
 
-| `--model` | Size | Laptop RAM |
-|---|---|---|
-| `tiny` (Qwen2.5 0.5B) | 0.5 GB | 4 GB |
-| `coder-1.5b` (default) | 1.1 GB | 8 GB |
-| `coder-3b` | 2.1 GB | 8 GB |
-| `coder-7b` | 4.7 GB (two files, FAT32-safe) | 16 GB |
+| Laptop RAM | Main model | Fast model | On the stick |
+|---|---|---|---|
+| 8 GB | Qwen3.5 4B | (main) | 2.7 GB |
+| 16 GB | Qwen3.5 9B | Gemma 4 E2B | 8.8 GB |
+| 32 GB | Gemma 4 26B A4B (MoE, ~4B active) | Gemma 4 E4B | 22 GB |
+
+Extras: Qwen3 Coder 30B A3B and Microsoft Phi-4 mini. All Apache 2.0 or MIT. Which agent uses which, and why: [docs/MODELS.md](docs/MODELS.md).
 
 Every pull request builds the stick for Linux, macOS and Windows and starts it offline in CI ([`portable.yml`](.github/workflows/portable.yml)). Small local models are much weaker than the cloud ones at the full 9-agent pipeline, so use offline mode for drafts and small projects and the cloud when you have Wi-Fi. Without the stick, `APEX_LOCAL_URL=http://127.0.0.1:8080/v1` points APEX at any llama.cpp server you already run.
 
@@ -135,7 +136,7 @@ Every pull request builds the stick for Linux, macOS and Windows and starts it o
 | Ollama (local, found automatically) | `OLLAMA_HOST` (optional) | `ollama/<any installed tag>` |
 | **Any OpenAI-compatible API** | `OPENAI_BASE_URL`, `OPENAI_API_KEY` | `openai/<model id>` |
 
-With no model chosen, the router ([`apex/ai/router.py`](apex/ai/router.py)) tries cloud models that have a key while the internet is reachable, then Ollama's installed models (coding families first for code), then the local model (`APEX_OFFLINE=1` skips the cloud). `apex doctor` shows what it would pick right now; `APEX_OLLAMA_MODEL` puts one Ollama model first. Pin one for every agent with `APEX_MODEL=groq/llama-3.3-70b` or `apex.generate(..., model=...)`.
+Each agent asks for the kind of model its job needs ([`apex/ai/roles.py`](apex/ai/roles.py)): Planner, Architect and Reviewer get the strongest reasoning model, Coder, SelfHealer and Debugger the best coding model, DocWriter and Memory a fast small one. `APEX_MODEL_CODER=...` (or any agent's name) overrides one. For each kind the router ([`apex/ai/router.py`](apex/ai/router.py)) tries cloud models that have a key while the internet is reachable, then Ollama's installed models (coding families first for code), then the local model (`APEX_OFFLINE=1` skips the cloud). `apex doctor` shows what it would pick right now; `APEX_OLLAMA_MODEL` puts one Ollama model first. Pin one for every agent with `APEX_MODEL=groq/llama-3.3-70b` or `apex.generate(..., model=...)`.
 
 ## The 9 agents
 
@@ -240,7 +241,7 @@ apex/
   server.py · web/       FastAPI + WebSocket backend and the live office dashboard
   mcp_sdk.py             MCP server (official SDK; stdio and Streamable HTTP)
   evals/                 30-task benchmark, independent scoring, bootstrap statistics
-portable/                USB build script, launchers and the stdlib launcher (launch.py)
+portable/                USB build script, launchers, the stdlib launcher (launch.py) and model line-up (usb_models.py)
 examples/                runnable usage examples
 tests/                   unit, pipeline, security-boundary, sandbox (real Docker), MCP and demo tests
 ```

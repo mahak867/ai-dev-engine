@@ -1,0 +1,133 @@
+# Set up APEX on your USB stick
+
+This guide puts APEX on a USB stick and runs it on a Windows laptop. It was
+written for a 128 GB SanDisk Ultra and a Lenovo Yoga with an 11th gen Core i7
+and 32 GB of RAM, but works on any laptop.
+
+You'll end up with a stick you can plug into any laptop: double-click, and
+APEX opens in the browser. With Wi-Fi it uses Groq's cloud models; without
+Wi-Fi it runs local models from the stick, and the laptop installs nothing.
+
+## 1. Check the stick is exFAT
+
+The big offline models are single files over 4 GB, which FAT32 can't hold.
+
+1. Plug in the stick and open **File Explorer > This PC**.
+2. Right-click the stick and choose **Properties**.
+3. **File system** should say **exFAT**. A new 128 GB SanDisk Ultra usually
+   does.
+
+If it says FAT32, copy anything you need off it, then right-click the stick,
+choose **Format**, pick **exFAT** and press **Start**. This erases the stick.
+
+## 2. Download the APEX folder
+
+1. Open the latest **Portable (USB)** run that built the full folder, on the
+   repository's Actions page.
+2. Under **Artifacts**, download **APEX-usb** (about 4 GB, a zip).
+3. Unzip it and copy the **APEX** folder's contents onto the stick, for example
+   to `E:\APEX`.
+
+The folder has Python, APEX and llama.cpp for Windows, macOS and Linux, plus
+Qwen3.5 4B, the model for 8 GB laptops, so it already works offline anywhere.
+
+To build the folder yourself instead (needs Python 3.10+ and internet):
+
+```
+python portable\prepare.py --dest E:\APEX --tier 32gb
+```
+
+## 3. Add your Groq key (for online mode)
+
+1. Get a free key at console.groq.com/keys.
+2. On the stick, copy `keys.env.example` and name the copy `keys.env`.
+3. Open `keys.env` in Notepad and paste the key after `GROQ_API_KEY=`, with no
+   spaces or quotes:
+
+   ```
+   GROQ_API_KEY=gsk_your_key_here
+   ```
+
+4. Save.
+
+`keys.env` stays on the stick and is never part of the repository. Anyone who
+has the stick can read it, so revoke the key at console.groq.com if you lose
+the stick.
+
+## 4. Put the best offline models on the stick (one time)
+
+On the Yoga, with Wi-Fi, double-click **Get models for this laptop
+(Windows).bat** on the stick. It reads the laptop's RAM and downloads the
+models for it. For 32 GB that's Gemma 4 26B A4B and Gemma 4 E4B, about 22 GB,
+which takes a while.
+
+To fill the stick for every kind of laptop (8, 16 and 32 GB, about 33 GB),
+run it from a terminal in the stick's folder:
+
+```
+"Get models for this laptop (Windows).bat" all
+```
+
+Use `all+extras` to add Qwen3 Coder 30B and Phi-4 mini too (about 55 GB).
+
+## 5. Start APEX
+
+Double-click **Start APEX (Windows).bat** on the stick.
+
+- A window opens and loads the models. From a stick the big model takes about
+  a minute; add `--cache-on-laptop` once to copy it to the laptop so later
+  starts take seconds.
+- The APEX dashboard opens in the browser at http://localhost:8000.
+- Leave the window open while you work. Close it to stop APEX.
+
+The window says which models it loaded, whether it's online or offline, and
+how many CPU threads it uses. Force offline with Wi-Fi on:
+
+```
+"Start APEX (Windows).bat" --offline
+```
+
+If Windows SmartScreen warns about the file, choose **More info > Run anyway**.
+
+## 6. Use it from your editor
+
+While APEX is running it is also an AI your editor can use, at
+`http://localhost:8000/v1` with model `apex/code`. In a terminal in the
+stick's folder:
+
+```
+"Start APEX (Windows).bat" --connect
+```
+
+prints ready-made settings for Continue, Cursor, Aider and any OpenAI-style
+tool. The same setting keeps working when the Wi-Fi drops, on the local
+models.
+
+## Which model answers
+
+| Laptop RAM | Main model (planning, code, review) | Fast model (docs, notes) |
+|---|---|---|
+| 8 GB | Qwen3.5 4B | Qwen3.5 4B |
+| 16 GB | Qwen3.5 9B | Gemma 4 E2B |
+| 32 GB | Gemma 4 26B A4B | Gemma 4 E4B |
+| Online | Groq: gpt-oss-120b for planning and review, gpt-oss-120b and MiniMax M2.7 for code | Llama 3.1 8B |
+
+More detail, and why these models, in [docs/MODELS.md](docs/MODELS.md).
+
+## For the repository's benchmark (optional)
+
+The **Benchmark** workflow scores APEX on 30 coding tasks with Groq. It needs
+the key as a repository secret on this repository: **Settings > Secrets and
+variables > Actions > New repository secret**, name `GROQ_API_KEY` (or
+`GROQ_API_KEY_2`), value your key. Then run **Actions > Benchmark > Run
+workflow**.
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| "could not save ... reformat it as exFAT" | The stick is FAT32; see step 1 |
+| "The local model did not start" | Open `data\logs\llama-server.log` on the stick |
+| Answers are slow offline | Normal for big models on a CPU; use `--main qwen3.5-9b` for quicker drafts |
+| "No model available" | Run step 4, or add a Groq key in step 3 |
+| The dashboard didn't open | Go to http://localhost:8000 yourself |
