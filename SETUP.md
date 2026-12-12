@@ -160,6 +160,25 @@ variables > Actions > New repository secret**, name `GROQ_API_KEY`,
 those names and the run switches keys when one is rate-limited. Then run **Actions > Benchmark > Run
 workflow**.
 
+## Update APEX later (keeps your models, keys and files)
+
+New APEX features come as a smaller download with no models in it, so the
+models you already put on the stick, your `keys.env` and everything in `data`
+(memory, allowed folders, projects) stay as they are.
+
+1. Close the APEX window if it's open.
+2. Open the latest **Portable (USB)** run on the Actions page and download
+   **APEX-update** (or **APEX-usb** if that's the only one; see the note below).
+3. On the stick, delete only the **runtime** and **app** folders. Leave
+   `models`, `data` and `keys.env` alone.
+4. Unzip the download and copy everything in it onto the stick, choosing
+   **Replace the files in the destination** when Windows asks.
+5. Start APEX as usual.
+
+If you only have **APEX-usb**, do the same but don't copy its `models` folder:
+it holds only the 8 GB model, and its `models.json` would hide the bigger models
+you downloaded.
+
 ## If something goes wrong
 
 | What you see | What to do |

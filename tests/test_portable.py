@@ -335,3 +335,18 @@ class TestPrepare:
         with pytest.raises(SystemExit, match="checksum"):
             prepare.download("https://example.invalid/g", tmp_path / "g.bin", "0" * 64)
         assert not (tmp_path / "g.bin").exists()
+
+
+def test_update_build_has_no_models(tmp_path, monkeypatch):
+    """`--model none` (the APEX-update artifact) must not ship a models folder that would hide yours."""
+    called = {}
+    monkeypatch.setattr(prepare, "build_apex_wheel", lambda work: work / "apex.whl")
+    monkeypatch.setattr(prepare, "recent_releases", lambda *a, **k: [])
+    monkeypatch.setattr(prepare, "pick_release", lambda rels, pats: {"tag_name": "t"})
+    monkeypatch.setattr(prepare, "add_python", lambda *a: "py")
+    monkeypatch.setattr(prepare, "add_packages", lambda *a: None)
+    monkeypatch.setattr(prepare, "add_llama", lambda *a: "llama")
+    monkeypatch.setattr(prepare, "add_models", lambda keys, dest: called.setdefault("models", keys))
+    assert prepare.main(["--dest", str(tmp_path / "APEX"), "--platforms", "win-x64", "--model", "none"]) == 0
+    assert "models" not in called and not (tmp_path / "APEX" / "models").exists()
+    assert (tmp_path / "APEX" / "app" / "launch.py").is_file()

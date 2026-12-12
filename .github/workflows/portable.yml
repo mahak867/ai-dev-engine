@@ -18,9 +18,9 @@ on:
         type: boolean
         default: false
       tier:
-        description: "Models in the folder: 8gb (2.7 GB, fits the artifact), or 16gb. Bigger tiers: run 'Get models for this laptop' on the stick"
+        description: "Models in the folder: 8gb (2.7 GB, fits the artifact), 16gb, or none (an update: APEX without models, to copy over a stick you already have)"
         type: choice
-        options: [8gb, 16gb]
+        options: [8gb, 16gb, none]
         default: 8gb
 
 permissions:
@@ -120,12 +120,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           TIER: ${{ inputs.tier }}
-        run: python portable/prepare.py --dest APEX --platforms all --tier "$TIER"
+        run: |
+          if [ "$TIER" = none ]; then
+            python portable/prepare.py --dest APEX --platforms all --model none
+          else
+            python portable/prepare.py --dest APEX --platforms all --tier "$TIER"
+          fi
       - name: Size of the folder
-        run: du -sh APEX APEX/runtime/* APEX/models
+        run: du -sh APEX APEX/runtime/* APEX/models 2>/dev/null || du -sh APEX APEX/runtime/*
       - uses: actions/upload-artifact@v4
         with:
-          name: APEX-usb
+          name: ${{ inputs.tier == 'none' && 'APEX-update' || 'APEX-usb' }}
           path: APEX/
           retention-days: 14
           compression-level: 0
