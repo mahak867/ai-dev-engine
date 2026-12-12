@@ -481,6 +481,42 @@ async def list_sessions():
     ]}
 
 
+@app.post("/api/runs")
+async def start_run(body: dict = Body(...)):
+    """Start the full nine-agent pipeline (what the dashboard's Run does), for editors and scripts.
+    Follow it with GET /api/sessions/{id}; the files are at /api/sessions/{id}/files when it's done."""
+    settings = get_settings()
+    if settings.public_demo:
+        return _demo_forbidden()
+    task = body.get("task")
+    if not isinstance(task, str) or not task.strip():
+        return JSONResponse({"error": "task must be a non-empty string"}, status_code=400)
+    task = task.strip()[: settings.max_task_chars]
+    session_id = _new_session(task, "run")
+    if not _start_job(_run_society, session_id, task, None):
+        _set_status(session_id, "rejected")
+        return JSONResponse({"error": "busy — too many jobs running", "session_id": session_id}, status_code=429)
+    return JSONResponse({"session_id": session_id, "task": task}, status_code=202)
+
+
+@app.get("/api/sessions/{session_id}/file")
+async def get_session_file(session_id: str, path: str = ""):
+    """The text of one generated file, so an editor can write the project where you choose."""
+    d = _session_dir(session_id)
+    if d is None or not path:
+        return _not_found()
+    try:
+        from apex.security import UnsafePathError, safe_join
+        f = safe_join(d, path)
+    except (UnsafePathError, ValueError):
+        return JSONResponse({"error": "bad path"}, status_code=400)
+    if f.is_symlink() or not f.is_file() or not f.resolve().is_relative_to(d):
+        return _not_found()
+    if f.stat().st_size > 2_000_000:
+        return JSONResponse({"error": "file too large"}, status_code=413)
+    return {"path": path, "content": f.read_text(encoding="utf-8", errors="replace")}
+
+
 @app.get("/api/sessions/{session_id}")
 async def get_session(session_id: str):
     s = sessions.get(session_id)

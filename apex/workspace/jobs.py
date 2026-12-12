@@ -73,6 +73,7 @@ class JobResult:
     held: list[str] = field(default_factory=list)
     models: dict[str, str] = field(default_factory=dict)
     note: str = ""
+    contents: dict[str, str] = field(default_factory=dict)   # proposed text of each changed file
 
     def to_dict(self) -> dict:
         return dict(self.__dict__)
@@ -248,7 +249,7 @@ def run_job(instruction: str, repo: str | os.PathLike = ".", *, apply: bool = Fa
             notes = [f"Reviewer: {c}" for c in critical] + notes
     created = sorted(k for k in patch if k not in originals)
     result = JobResult("proposed", instruction, summary, steps, sorted(patch), created, diff, notes,
-                       held=held, models=models)
+                       held=held, models=models, contents=dict(sorted(patch.items())))
     if not apply:
         result.note = "Nothing was changed. Run again with --apply to write it and run your tests."
         return result

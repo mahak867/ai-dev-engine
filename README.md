@@ -22,7 +22,7 @@ apex generate "todo API with auth and tests" --name todo
 - **Safe to point at untrusted output.** Model-chosen file paths can't escape the project folder, generated code never runs on your machine outside the sandbox, and the server is locked down by default. There are tests for each of these.
 - **You can see what it costs.** Every run reports tokens, seconds and cost per agent, so you know which agent is expensive.
 - **Any model.** Groq, Qwen, OpenRouter, Ollama, or any OpenAI-compatible endpoint (OpenAI, LM Studio, vLLM, LiteLLM) with one environment variable.
-- **A plug-in AI for your editor.** `apex serve` speaks the OpenAI API at `/v1`, so Continue, Cursor, Aider or any OpenAI client can use APEX. The model `apex/code` routes to the best model you can reach right now: cloud when online, Ollama when it's installed, the bundled model when you're offline.
+- **A plug-in AI for your editor.** A VS Code extension runs the agents from the editor (see below), and `apex serve` speaks the OpenAI API at `/v1`, so Continue, Cursor, Aider or any OpenAI client can use APEX. The model `apex/code` routes to the best model you can reach right now: cloud when online, Ollama when it's installed, the bundled model when you're offline.
 - **Four ways in.** A Python function, a CLI, an MCP server for Claude Desktop and Cursor, and a live dashboard.
 - **Measurable.** A built-in benchmark compares the team against a single agent on 30 tasks using standard tools, not an LLM judge.
 - **Small and readable.** About 3,000 lines of typed Python, one method per pipeline stage, 80% test coverage, no framework.
@@ -110,6 +110,12 @@ apex forget 1
 Rules are what you told APEX; habits are what it noticed, and they're passed on only when most of your files agree, labelled as observed. The stacks of the projects you generate are counted too. Everything goes into each agent's system prompt, so new code matches yours. Only the terminal can add a rule: the HTTP API (`GET /api/workspace/profile`) and the MCP resource `apex://profile` read it, so a web page or a file can't plant an instruction. `APEX_PROFILE=0` leaves it out, and the benchmark always does, so both arms see the same prompts.
 
 Apart from these, APEX reads and never writes here. It always skips system and app folders (`C:\Windows`, `Program Files`, `AppData`, `/usr`, `~/Library`), secrets (`.env`, keys, `.ssh`, `.aws`, password stores, browser profiles), git-ignored files, dependencies such as `node_modules`, and binaries. Secrets in a diff are masked before it goes to any model. The folder list and the index live in `APEX_WORKSPACE_DIR`, which the USB launcher points at the stick, so nothing about your files stays on a borrowed laptop. The same commands are on the HTTP API (`/api/workspace/...`) and as MCP tools, but the folder list can only be changed from the terminal, so no web page can widen what APEX reads.
+
+### The APEX extension for VS Code
+
+[`editors/vscode`](editors/vscode) puts the agents in the editor, not just a chat model: ask about the selection, explain a file, review your uncommitted changes, fill the commit message, change the whole project with Planner, Coder and Reviewer (each file shown as a diff, applied only when you choose), or build a new project with all nine agents while each agent's step and model stream into a progress bar. It talks to `apex serve` or the USB stick, so it works offline too. CI tests it and builds the `.vsix` on every change.
+
+New endpoints behind it: `POST /api/workspace/job` (propose only: the diff plus each file's new text, never written by the server), `POST /api/runs` (start the nine-agent pipeline; follow `GET /api/sessions/{id}`) and `GET /api/sessions/{id}/file?path=` (one generated file).
 
 ### In your editor (Continue, Cursor, Aider, any OpenAI client)
 

@@ -141,3 +141,29 @@ jobs:
           /tmp/v/bin/python -c "import apex; print(apex.__version__); assert callable(apex.generate)"
           HOME=/tmp/h APEX_MEMORY_DIR=/tmp/h/mem /tmp/v/bin/apex generate "smoke test" --name smoke --output /tmp/out --dry-run
           test -f /tmp/out/smoke/README.md
+
+  vscode:
+    name: VS Code extension (test + package)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Syntax and unit tests
+        run: |
+          for f in extension.js lib/*.js; do node --check "$f"; done
+          npm test
+      - name: Package the .vsix
+        run: npx --yes @vscode/vsce@3 package --no-dependencies -o apex-vscode.vsix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apex-vscode
+          path: editors/vscode/apex-vscode.vsix
+          retention-days: 30

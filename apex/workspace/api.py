@@ -1,6 +1,7 @@
 """HTTP API for your own code, mounted at /api/workspace by ``apex serve``.
 
-Read-only, and the folder list itself can only be changed from the terminal
+Read-only (``/job`` only proposes: it returns a diff and the new file text for the
+editor to apply, and never writes), and the folder list itself can only be changed from the terminal
 (``apex folders``), so a web page can never widen what APEX may read. Off in the
 public demo.
 """
@@ -128,6 +129,20 @@ async def dependencies(body: dict = Body(...)):
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
     out = await _call(deps.audit, repo)
+    return out if isinstance(out, JSONResponse) else out.to_dict()
+
+
+@router.post("/job")
+async def job(body: dict = Body(...)):
+    """One instruction across a repo: Planner, Coder, Reviewer. Proposes only; nothing is written."""
+    if (off := _off()) is not None:
+        return off
+    from apex.workspace import jobs
+    try:
+        instruction, repo = _text(body, "instruction"), _text(body, "repo")
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    out = await _call(jobs.run_job, instruction, repo, apply=False, model=str(body.get("model") or "auto")[:200])
     return out if isinstance(out, JSONResponse) else out.to_dict()
 
 

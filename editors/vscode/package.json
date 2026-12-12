@@ -1,0 +1,60 @@
+{
+  "name": "apex-vscode",
+  "displayName": "APEX: nine-agent coding assistant",
+  "description": "Ask about your code, review changes, change a whole repo with Planner, Coder and Reviewer, or build a project with all nine APEX agents. Works online or offline from the APEX USB stick.",
+  "version": "0.1.0",
+  "publisher": "mahak867",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/mahak867/ai-dev-engine" },
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["AI", "Programming Languages", "Other"],
+  "keywords": ["ai", "agents", "offline", "llm", "code review"],
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "commands": [
+      { "command": "apex.ask", "title": "Ask about this code", "category": "APEX" },
+      { "command": "apex.explainFile", "title": "Explain this file", "category": "APEX" },
+      { "command": "apex.reviewChanges", "title": "Review my uncommitted changes", "category": "APEX" },
+      { "command": "apex.commitMessage", "title": "Write the commit message", "category": "APEX" },
+      { "command": "apex.proposeChange", "title": "Change this project (Planner, Coder, Reviewer)", "category": "APEX" },
+      { "command": "apex.buildProject", "title": "Build a new project (all nine agents)", "category": "APEX" },
+      { "command": "apex.openDashboard", "title": "Open the live dashboard", "category": "APEX" },
+      { "command": "apex.setToken", "title": "Set API token", "category": "APEX" }
+    ],
+    "menus": {
+      "editor/context": [
+        { "command": "apex.ask", "group": "apex@1" },
+        { "command": "apex.explainFile", "group": "apex@2", "when": "resourceScheme == file" }
+      ],
+      "explorer/context": [
+        { "command": "apex.explainFile", "group": "apex@1", "when": "!explorerResourceIsFolder" }
+      ],
+      "scm/title": [
+        { "command": "apex.commitMessage", "group": "navigation" }
+      ]
+    },
+    "keybindings": [
+      { "command": "apex.ask", "key": "ctrl+alt+a", "mac": "cmd+alt+a" },
+      { "command": "apex.proposeChange", "key": "ctrl+alt+j", "mac": "cmd+alt+j" }
+    ],
+    "configuration": {
+      "title": "APEX",
+      "properties": {
+        "apex.serverUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:8000",
+          "description": "Where `apex serve` (or the USB launcher) is running."
+        },
+        "apex.askModel": {
+          "type": "string",
+          "default": "apex/ask",
+          "description": "Model for questions. apex/ask also searches the folders you allowed; apex/code, apex/reason and apex/fast pick the best model you can reach."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  }
+}
