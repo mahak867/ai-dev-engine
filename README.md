@@ -250,6 +250,25 @@ apex eval --self-test --limit 3                                         # offlin
 
 > **Results: not yet published for this version.** An earlier hackathon comparison (91 vs 100) was one task scored by the Reviewer agent itself, so it isn't evidence; this harness replaces it.
 
+### Speed on your own machine
+
+```bash
+apex speed                       # times the coding, reasoning and fast models the router picks right now
+apex speed --models coding --runs 5 --json
+"Start APEX (Windows).bat" --speed --offline    # on the stick: starts the local model, then times it
+```
+
+Each model answers the same short coding prompt; the first answer (which includes loading the model) is shown apart from the typical one, and output speed is tokens per second from the server's own counts. The table is ready to paste. The Portable (USB) workflow runs it on a GitHub-hosted runner, CPU only, for the small models in the line-up, so every change to the stick shows its offline speed in the run summary.
+
+The latest run, on a GitHub-hosted runner (Linux x86_64, 4 CPU threads, 16 GB RAM, no GPU), offline, 256-token answers:
+
+| Model on the stick | First answer (includes loading) | Typical answer | Output speed |
+|---|---|---|---|
+| Qwen3.5 2B (Q4_K_M) | 16.9s | 17.4s | 11.8 tok/s |
+| Gemma 4 E2B (Q4_K_M) | 18.1s | 18.6s | 11.6 tok/s |
+
+A shared CI runner is slower than most laptops, so treat these as a floor; `--speed` on your own machine gives its real numbers.
+
 ## Security model
 
 Generated code and model output are untrusted (OWASP LLM05 / LLM06).
