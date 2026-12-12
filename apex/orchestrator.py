@@ -94,6 +94,7 @@ class Orchestrator:
         memory_store: MemoryStore | None = None,
     ):
         self.dry_run    = dry_run
+        self.model      = model
         # None: follow APEX_SANDBOX. True/False: force the Docker sandbox on/off.
         self.use_sandbox = sandbox
         self.last_run: _Run | None = None
@@ -562,10 +563,27 @@ class Orchestrator:
         return result.output
 
     # ── Helpers ────────────────────────────────────────────────────────────────
+    def _model_info(self, agent: str, status: str) -> dict:
+        """Which model an agent is using, for the live dashboard. While it works: the model or
+        kind it asked the router for. Once done: the model that actually answered (from the
+        usage tracker) and the seconds it spent waiting on models this run."""
+        kind = roles.AGENT_KIND.get(agent)
+        if agent not in roles.AGENT_KIND or kind is None:
+            return {}
+        info: dict = {"model": roles.model_for(agent, self.model)}
+        tracker = telemetry.current_tracker()
+        if status != "running" and tracker is not None:
+            recs = [r for r in list(tracker.records) if r.agent == agent]
+            if recs:
+                info["model"] = recs[-1].model
+                info["llm_seconds"] = round(sum(r.seconds for r in recs), 1)
+        return info
+
     def _emit(self, agent: str, status: str, msg: str, extra: dict | None = None):
         log.info(f"[{agent}] {status}: {msg}")
+        extra = {**self._model_info(agent, status), **(extra or {})}
         try:
-            self.on_event(agent, status, msg, extra or {})
+            self.on_event(agent, status, msg, extra)
         except TypeError:  # callbacks that only take (agent, status, msg)
             self.on_event(agent, status, msg)
 

@@ -666,10 +666,12 @@ function frame(now){
 }
 
 // ── UI panels ─────────────────────────────────────────────────────────────────
+// "groq/gpt-oss-120b" -> "gpt-oss-120b (groq)"; a kind such as "coding" stays as asked.
+function shortModel(m){const i=String(m).indexOf('/');return i>0?m.slice(i+1)+' ('+m.slice(0,i)+')':String(m)}
 function renderRoster(){
   const now=performance.now();
   $('roster').innerHTML=AG.map(a=>{const s=statusOf(a,now);const dc={working:'busy',done:'on',error:'err',talk:'talk'}[s]||'';
-    return `<div class="chip${a===selected?' sel':''}" data-id="${esc(a.id)}"><div class="n"><span class="sw" style="background:${a.shirt}"></span>${esc(a.id)}<span class="r"><i class="dot ${dc}"></i></span></div><div class="act">${esc(a.act)}</div></div>`}).join('');
+    return `<div class="chip${a===selected?' sel':''}" data-id="${esc(a.id)}"><div class="n"><span class="sw" style="background:${a.shirt}"></span>${esc(a.id)}<span class="r"><i class="dot ${dc}"></i></span></div><div class="act">${esc(a.act)}</div>${a.model?`<div class="act mdl">${esc(shortModel(a.model))}${a.secs!=null?' · '+esc(a.secs)+'s':''}</div>`:''}</div>`}).join('');
   $('pWork').textContent=AG.filter(a=>a.status==='working'||statusOf(a,now)==='talk').length;
 }
 $('roster').addEventListener('click',e=>{const el=e.target.closest('.chip');if(el)select(AGM[el.dataset.id])});
@@ -679,6 +681,7 @@ function renderInfo(){
   $('info').innerHTML=`<h3><span class="sw" style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${a.shirt};margin-right:6px"></span>${esc(a.id)}</h3>
   <div class="muted">${esc(a.role)} · ${esc(ROOMS.find(r=>r.id===a.room).name.toLowerCase())}</div>
   <div style="margin-top:6px">Status: <b>${esc(statusOf(a,performance.now()))}</b></div>
+  ${a.model?`<div class="muted" style="margin-top:2px">Model: ${esc(shortModel(a.model))}${a.secs!=null?' · '+esc(a.secs)+'s on models':''}</div>`:''}
   ${s?`<div class="muted" style="margin-top:4px">${(s.total_tokens||0).toLocaleString()} tokens · ${esc(s.calls||0)} calls · ${esc(s.seconds||0)}s${s.cost_usd!=null?' · $'+Number(s.cost_usd).toFixed(4):''}</div>`:''}
   <ul class="log">${a.log.slice(-7).reverse().map(l=>`<li>${new Date(l.t).toLocaleTimeString()} · ${esc(l.st)} · ${esc(l.msg.slice(0,140))}</li>`).join('')||'<li>No activity yet this run.</li>'}</ul>`;
 }
@@ -735,13 +738,13 @@ function showUsage(u,sbx,demo){
   const fmt=n=>(n||0).toLocaleString();
   const maxTok=Math.max(1,...Object.values(u.by_agent).map(d=>d.total_tokens||0));
   const rows=Object.entries(u.by_agent).sort((p,q)=>(q[1].total_tokens||0)-(p[1].total_tokens||0)).map(([n,d])=>
-    `<tr><td>${esc(n)}</td><td>${esc(d.calls)}</td><td>${fmt(d.total_tokens)}<span class="ubar" aria-hidden="true" style="width:${Math.round(100*(d.total_tokens||0)/maxTok)}%;background:${(AGM[n]&&AGM[n].shirt)||'var(--violet)'}"></span></td><td>${esc(d.seconds)}s</td><td>${d.cost_usd==null?'—':'$'+Number(d.cost_usd).toFixed(4)}</td></tr>`).join('');
+    `<tr><td>${esc(n)}</td><td>${esc(d.calls)}</td><td>${fmt(d.total_tokens)}<span class="ubar" aria-hidden="true" style="width:${Math.round(100*(d.total_tokens||0)/maxTok)}%;background:${(AGM[n]&&AGM[n].shirt)||'var(--violet)'}"></span></td><td>${esc((d.models||[]).map(shortModel).join(', ')||'—')}</td><td>${esc(d.seconds)}s</td><td>${d.cost_usd==null?'—':'$'+Number(d.cost_usd).toFixed(4)}</td></tr>`).join('');
   const cost=u.cost_usd==null?'unknown (set APEX_PRICES)':'$'+Number(u.cost_usd).toFixed(4);
   $('usage').style.display='block';
   $('usage').innerHTML=`<h3>Cost and tokens${demo?' (offline demo)':''}</h3>
    <div class="muted">${fmt(u.total_tokens)} tokens · ${esc(u.calls)} LLM calls · ${esc(u.wall_seconds)}s · ${esc(cost)}${u.estimated_tokens?' · partly estimated':''}</div>
    ${sbx?`<div class="muted" style="margin-top:4px">Sandbox ${sbx.passed?'passed':'failed'} after ${esc(sbx.attempts)} attempt(s)</div>`:''}
-   <table class="ut"><tr><th>agent</th><th>calls</th><th>tokens</th><th>time</th><th>cost</th></tr>${rows}</table>`;
+   <table class="ut"><tr><th>agent</th><th>calls</th><th>tokens</th><th>model</th><th>time</th><th>cost</th></tr>${rows}</table>`;
   office.tokens=u.total_tokens;$('pTok').textContent=fmt(u.total_tokens);
   renderInfo();
 }
@@ -844,6 +847,7 @@ function onAgentEvent(m){
   a.log.push({t:Date.now(),st,msg});if(a.log.length>40)a.log.shift();
   if(STAGE_OF[name]!=null&&st==='running'){office.stage=STAGE_OF[name];office.stageCount[office.stage]++;$('pStage').textContent=STAGES[office.stage]}
   clearIdle(a);a.act=msg||st;
+  if(m.model){a.model=m.model;if(m.llm_seconds!=null)a.secs=m.llm_seconds}
   const fm=msg.match(/(\d+) files?/);if(fm){office.files=+fm[1];$('pFiles').textContent=fm[1]}
   const qm=msg.match(/score (\d+)\/100/);if(qm){office.quality=+qm[1];$('pQ').textContent=qm[1]+'/100'}
   if(st==='running'){a.status='working';if(dist(a,a.seat)>.05&&!a.queue.length)enqueue(a,[{t:'goto',to:a.seat}]);bubble(a,msg,4000,'work');
@@ -920,9 +924,9 @@ function offlineDemo(task){
     [600,E('System','done','complete · 10 files generated',{quality_score:94,files:10,
       sandbox:{attempts:2,passed:true,first_attempt_passed:false},
       usage:{calls:11,total_tokens:41820,cost_usd:null,wall_seconds:62,estimated_tokens:true,by_agent:{
-        Coder:{calls:2,total_tokens:16400,seconds:21},Reviewer:{calls:2,total_tokens:8200,seconds:9},SelfHealer:{calls:2,total_tokens:6100,seconds:8},
-        Planner:{calls:1,total_tokens:3300,seconds:4},Architect:{calls:1,total_tokens:2900,seconds:4},Debugger:{calls:1,total_tokens:2800,seconds:4},
-        DocWriter:{calls:1,total_tokens:2120,seconds:3},Executor:{calls:0,total_tokens:0,seconds:8.4}}}})],
+        Coder:{calls:2,total_tokens:16400,seconds:21,models:["groq/qwen3.8-27b"]},Reviewer:{calls:2,total_tokens:8200,seconds:9,models:["groq/gpt-oss-120b"]},SelfHealer:{calls:2,total_tokens:6100,seconds:8,models:["groq/qwen3.8-27b"]},
+        Planner:{calls:1,total_tokens:3300,seconds:4,models:["groq/gpt-oss-120b"]},Architect:{calls:1,total_tokens:2900,seconds:4,models:["groq/gpt-oss-120b"]},Debugger:{calls:1,total_tokens:2800,seconds:4,models:["groq/qwen3.8-27b"]},
+        DocWriter:{calls:1,total_tokens:2120,seconds:3,models:["groq/gpt-oss-20b"]},Executor:{calls:0,total_tokens:0,seconds:8.4}}}})],
   ];
   let tsum=0;script.forEach(([d,m])=>{tsum+=d;setTimeout(()=>handleMsg(m),tsum)});
 }
