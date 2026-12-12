@@ -224,6 +224,8 @@ def render_md(s: dict) -> str:
 
 # ── main ──────────────────────────────────────────────────────────────────────
 def main(argv=None) -> int:
+    # Both arms must see the same prompts: a personal profile would help only the society.
+    os.environ["APEX_PROFILE"] = "0"
     ap = argparse.ArgumentParser(prog="apex eval", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tasks", default=str(HERE / "tasks.json"))
     ap.add_argument("--limit", type=int, default=None)

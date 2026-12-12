@@ -252,6 +252,14 @@ def build_server(host: str = "127.0.0.1", port: int = 8002) -> FastMCP:
         from apex.workspace import deps
         return (await _ws(deps.audit, repo[:1000])).to_dict()
 
+    @mcp.resource("apex://profile")
+    def user_profile() -> str:
+        """The user's rules and observed coding habits (read-only; only the terminal changes it)."""
+        from apex.memory import profile
+        info = profile.summary()
+        info.pop("path", None)
+        return json.dumps(info, indent=2)
+
     @mcp.resource("apex://agents")
     def agent_roster() -> str:
         """The 9 agents and what each one does."""

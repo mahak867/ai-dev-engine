@@ -115,7 +115,8 @@ def ground_in_workspace(messages: list[dict], k: int = 8) -> list[dict]:
         note = "No excerpts from the user's indexed folders matched this question."
     else:
         note = "Excerpts from the user's own files (cite them as path:line):\n" + assist.context_for(hits)
-    return [{"role": "system", "content": assist.ASK_SYSTEM + "\n\n" + note}] + messages
+    from apex.memory.profile import with_profile
+    return [{"role": "system", "content": with_profile(assist.ASK_SYSTEM) + "\n\n" + note}] + messages
 
 
 def _provider(model: str, temperature: float):

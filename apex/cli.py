@@ -406,6 +406,57 @@ def cmd_deps(args: argparse.Namespace):
     sys.exit(1 if out.advisories else 0)
 
 
+def cmd_remember(args: argparse.Namespace):
+    from apex.memory import profile
+    try:
+        rules = profile.remember(" ".join(args.text))
+    except ValueError as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    print(f"  Got it. Every agent now follows {len(rules)} rule(s) of yours. See them with apex profile.")
+
+
+def cmd_forget(args: argparse.Namespace):
+    from apex.memory import profile
+    removed = profile.forget(" ".join(args.which))
+    if removed is None:
+        print(f"  {red('No such rule.')} apex profile lists them with numbers.")
+        sys.exit(2)
+    print(f"  Removed: {removed}")
+
+
+def cmd_profile(args: argparse.Namespace):
+    from apex.memory import profile
+    if args.clear:
+        profile.clear()
+        print("  Profile cleared: no rules, no observed habits.")
+        return
+    if args.learn:
+        out = profile.learn_from_code()
+        if not out["files"]:
+            print("  No code found in your allowed folders. Add one with apex folders add PATH.")
+        else:
+            print(f"  Read {out['files']} code files (read-only).")
+    info = profile.summary()
+    print(f"  Profile: {info['path']}")
+    if info["rules"]:
+        print("  Your rules:")
+        for i, r in enumerate(info["rules"], 1):
+            print(f"    {i}. {r}")
+    else:
+        print('  No rules yet. Add one: apex remember "use pytest, not unittest"')
+    if info["languages"]:
+        print("  Languages: " + ", ".join(f"{k} ({v})" for k, v in info["languages"].items()))
+    if info["habits"]:
+        print("  Habits most of your files agree on:")
+        for k, v in sorted(info["habits"].items()):
+            print(f"    {k.replace(':', ' ')}: {v}")
+    elif not args.learn and not info["learned_at"]:
+        print("  No habits learned yet. apex profile --learn reads your allowed folders for them.")
+    if info["stacks"]:
+        print("  Stacks you use most: " + "; ".join(info["stacks"]))
+
+
 def cmd_document(args: argparse.Namespace):
     from apex.workspace import fixer, folders
     try:
@@ -611,6 +662,19 @@ Examples:
     dp.add_argument("repo", nargs="?", default=".")
     dp.add_argument("--json", action="store_true", help="Print the full result as JSON")
     dp.set_defaults(func=cmd_deps)
+
+    rem = sub.add_parser("remember", help="Give every agent a standing rule (kept on the stick)")
+    rem.add_argument("text", nargs="+")
+    rem.set_defaults(func=cmd_remember)
+
+    fg = sub.add_parser("forget", help="Remove a rule by its number or text")
+    fg.add_argument("which", nargs="+")
+    fg.set_defaults(func=cmd_forget)
+
+    pf = sub.add_parser("profile", help="Show what APEX knows about you; --learn reads your code style")
+    pf.add_argument("--learn", action="store_true", help="Learn languages and style from the allowed folders")
+    pf.add_argument("--clear", action="store_true", help="Forget all rules and habits")
+    pf.set_defaults(func=cmd_profile)
 
     con = sub.add_parser("connect", help="Show how to plug APEX into your editor (Continue, Cursor, Aider)")
     con.add_argument("--host", default="127.0.0.1", help="Where `apex serve` runs")

@@ -89,6 +89,17 @@ apex deps . --json               # exits 1 when something is found, for CI
 
 `deps` sends only package names and exact versions to [OSV](https://osv.dev), never code, and says which version fixes each advisory. Answers are saved next to APEX's memory (on the stick), so a project checked once can be checked again without Wi-Fi. Ranges such as `flask>=2` are listed as not pinned rather than guessed. The same check runs inside `apex generate` after the Executor: a pinned package with an advisory shows up on the dashboard and becomes a lesson in memory, so the next project avoids it. `APEX_DEPS_AUDIT=0` turns that off.
 
+APEX also learns how you work, and keeps it on the stick:
+
+```bash
+apex remember "use pytest, not unittest"   # a rule every agent follows, every run
+apex profile --learn                       # reads your allowed folders for indentation, quotes, test framework
+apex profile                               # shows your rules (numbered), languages and habits
+apex forget 1
+```
+
+Rules are what you told APEX; habits are what it noticed, and they're passed on only when most of your files agree, labelled as observed. The stacks of the projects you generate are counted too. Everything goes into each agent's system prompt, so new code matches yours. Only the terminal can add a rule: the HTTP API (`GET /api/workspace/profile`) and the MCP resource `apex://profile` read it, so a web page or a file can't plant an instruction. `APEX_PROFILE=0` leaves it out, and the benchmark always does, so both arms see the same prompts.
+
 Apart from these, APEX reads and never writes here. It always skips system and app folders (`C:\Windows`, `Program Files`, `AppData`, `/usr`, `~/Library`), secrets (`.env`, keys, `.ssh`, `.aws`, password stores, browser profiles), git-ignored files, dependencies such as `node_modules`, and binaries. Secrets in a diff are masked before it goes to any model. The folder list and the index live in `APEX_WORKSPACE_DIR`, which the USB launcher points at the stick, so nothing about your files stays on a borrowed laptop. The same commands are on the HTTP API (`/api/workspace/...`) and as MCP tools, but the folder list can only be changed from the terminal, so no web page can widen what APEX reads.
 
 ### In your editor (Continue, Cursor, Aider, any OpenAI client)

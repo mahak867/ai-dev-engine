@@ -26,6 +26,7 @@ from apex import security
 from apex.agents.debugger import DebuggerAgent
 from apex.agents.healer import SelfHealerAgent
 from apex.ai import roles
+from apex.memory.profile import with_profile
 from apex.workspace import folders as folder_list
 from apex.workspace import rules
 
@@ -287,7 +288,7 @@ def write_tests(path: str | os.PathLike, *, save: bool = False, model: str = "au
     coder = DebuggerAgent(roles.provider_for("Coder", model))   # reuse its file-block parser
     llm = coder.llm
     shown = str(src.relative_to(root)) if root and src.is_relative_to(root) else src.name
-    raw = llm.complete([{"role": "system", "content": WRITE_TESTS_SYSTEM},
+    raw = llm.complete([{"role": "system", "content": with_profile(WRITE_TESTS_SYSTEM)},
                         {"role": "user", "content": f"File: {shown}\n\n```\n{text}\n```"}], max_tokens=4000)
     blocks = coder._parse_files(raw)
     content = next(iter(blocks.values()), "") if blocks else ""
@@ -327,7 +328,7 @@ def document(path: str | os.PathLike, *, model: str = "auto", check_allowed: boo
     if not body.strip():
         raise ValueError("Nothing readable to document there.")
     llm = roles.provider_for("DocWriter", model)
-    text = llm.complete([{"role": "system", "content": DOC_SYSTEM},
+    text = llm.complete([{"role": "system", "content": with_profile(DOC_SYSTEM)},
                          {"role": "user", "content": f"{p.name}:\n\n{body}"}], max_tokens=2000)
     return {"path": str(p), "markdown": text.strip() + "\n",
             "model": llm.last_model or roles.model_for("DocWriter", model)}
