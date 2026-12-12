@@ -6,7 +6,7 @@
 
 One sentence in, a working project out. Nine agents plan, write, review, **run** and repair the code. The Reviewer can reject the Coder's work and force revisions, and the Executor runs the result in a network-isolated Docker sandbox and sends real test failures back to be fixed.
 
-The run-and-repair loop needs Docker and `APEX_SANDBOX=docker`. It is off by default, and without it the Executor only checks that the generated code parses, so nothing is installed, imported or tested. `apex doctor` tells you whether Docker is ready.
+The full run-and-repair loop needs Docker and `APEX_SANDBOX=docker`. It is off by default. Without it the Executor still parses every Python and JS file and sends any that fail back to the SelfHealer with the parser's error, keeping a patch only if it parses. Nothing is installed, imported or tested in that mode. `apex doctor` tells you whether Docker is ready.
 
 ![APEX Society office: nine pixel-art agents working in an isometric office](docs/demo.gif)
 
@@ -77,7 +77,7 @@ Tools: `generate_project` (the full pipeline, writes to `~/apex-projects`) plus 
 apex serve                    # or: GROQ_API_KEY=gsk_... docker compose up
 ```
 
-A live isometric office: each agent is a tiny worker who walks over to hand off work, talks in speech bubbles, and lights up the server racks when the sandbox runs. Click a worker to inspect their activity and token usage; click the floor to send them somewhere. Tick **demo replay** to watch a run with no API key.
+A live isometric office: each agent is a tiny worker who walks over to hand off work, talks in speech bubbles, and lights up the server racks when the sandbox runs. Click a worker to inspect their activity and token usage; click the floor to send them somewhere. After a run, a timeline shows who worked when (rejections outlined in red) with a scrubber to step through every event, and each agent's share of tokens is drawn as a bar. Tick **demo replay** to watch a run with no API key.
 
 ## Models
 
@@ -161,7 +161,8 @@ Generated code and model output are untrusted (OWASP LLM05 / LLM06).
 | `APEX_PRICES` | JSON USD per 1M tokens, e.g. `{"groq/llama-3.3-70b":{"input":0.59,"output":0.79}}`; cost is reported as unknown without it |
 | `APEX_SANDBOX=docker` | Executor runs projects in Docker and heals from real failures |
 | `APEX_SANDBOX_IMAGE` / `_MEMORY` / `_CPUS` / `_TIMEOUT` | Sandbox limits (default `python:3.12-slim`, 512m, 1 CPU, 120s) |
-| `APEX_SANDBOX_HEAL_ROUNDS` | Sandbox → SelfHealer retries (default 2) |
+| `APEX_SANDBOX_HEAL_ROUNDS` | Sandbox → SelfHealer retries (default 2). If a later round gets less far than an earlier one, the earlier files are kept |
+| `APEX_SYNTAX_REPAIR_ROUNDS` | Parser → SelfHealer retries for files that do not parse (default 1, `0` turns it off) |
 | `APEX_MEMORY_DIR` | Where lessons are stored (default `~/.apex/memory`) |
 | `APEX_HOST` / `APEX_PORT` / `APEX_API_TOKEN` | Server bind address and bearer token |
 | `APEX_ALLOWED_HOSTS` / `APEX_ALLOWED_ORIGINS` | Host and Origin allowlists (`.hf.space` and `https://*.hf.space` wildcards) |
@@ -177,7 +178,7 @@ apex/
   api.py                 public API: generate(), GenerationResult
   cli.py                 the `apex` command
   orchestrator.py        the pipeline, one method per stage
-  agents/base.py         the 7 LLM agents
+  agents/                the 7 LLM agents, one module each (base.py re-exports them)
   execution/sandbox.py   Executor's Docker sandbox
   memory/store.py        Memory agent's store (redacted, pruned)
   ai/provider.py         multi-provider router, per-run keys
