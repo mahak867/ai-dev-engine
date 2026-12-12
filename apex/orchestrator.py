@@ -155,6 +155,7 @@ class Orchestrator:
             self._stage_heal(run)
             self._stage_debug(run)
             self._stage_execute(run)
+            self._stage_dependencies(run)
         self._stage_document(run)
         return self._finish(run)
 
@@ -404,6 +405,28 @@ class Orchestrator:
                        f"After repair: {report.passed}/{report.total} files pass syntax validation")
             if report.ok:
                 return
+
+    def _stage_dependencies(self, run: _Run) -> None:
+        """Security pass on the packages the Coder pinned: known vulnerabilities from OSV.
+        On by default; APEX_DEPS_AUDIT=0 turns it off (only names and versions are sent)."""
+        if self.dry_run or os.getenv("APEX_DEPS_AUDIT", "1").strip().lower() in ("0", "false", "no", "off"):
+            return
+        from apex.workspace import deps
+        try:
+            result = deps.audit_files(run.files)
+        except Exception as e:  # never let the check break a run
+            log.warning("dependency check failed: %s", e)
+            return
+        if result.status == "nothing":
+            return
+        line = deps.summary_line(result)
+        run.ctx["dependency_audit"] = result.to_dict()
+        self._emit("Reviewer", "error" if result.advisories else "done", line,
+                   {"advisories": [f"{a.package} {a.version}: {a.id}" + (f" (fixed in {a.fixed[0]})" if a.fixed else "")
+                                   for a in result.advisories[:10]]})
+        for a in result.advisories[:3]:
+            fix = f"; upgrade to {a.fixed[0]}" if a.fixed else ""
+            run.mem.add_lesson(f"Avoid {a.package} {a.version} ({a.id}{fix})")
 
     def _stage_document(self, run: _Run) -> None:
         self._emit("DocWriter", "running", "Writing documentation...")

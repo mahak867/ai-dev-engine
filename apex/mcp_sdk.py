@@ -244,6 +244,14 @@ def build_server(host: str = "127.0.0.1", port: int = 8002) -> FastMCP:
         from apex.workspace import assist
         return await _ws(assist.commit_message, repo[:1000])
 
+    @mcp.tool()
+    async def audit_dependencies(repo: str) -> dict:
+        """Security pass: check the pinned dependencies (lock files, requirements) of a repo in the
+        allowed folders against the OSV vulnerability database, with the version that fixes each
+        advisory. Sends only package names and versions; works offline from saved results."""
+        from apex.workspace import deps
+        return (await _ws(deps.audit, repo[:1000])).to_dict()
+
     @mcp.resource("apex://agents")
     def agent_roster() -> str:
         """The 9 agents and what each one does."""

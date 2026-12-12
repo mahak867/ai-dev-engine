@@ -80,6 +80,15 @@ apex document src/payments/ --out docs/payments.md   # DocWriter writes a short 
 
 `fix-tests` shows the Debugger the failure and the files the failing tests touch, follows their imports, and accepts changes only to those files. A file with a secret in it is left out, so a masked copy can never be written back over the real value. If the first patch is not enough, the SelfHealer gets one more try from the new output.
 
+Before you ship, check the packages a project pins:
+
+```bash
+apex deps .                      # known vulnerabilities in requirements, package-lock, poetry.lock, Pipfile.lock
+apex deps . --json               # exits 1 when something is found, for CI
+```
+
+`deps` sends only package names and exact versions to [OSV](https://osv.dev), never code, and says which version fixes each advisory. Answers are saved next to APEX's memory (on the stick), so a project checked once can be checked again without Wi-Fi. Ranges such as `flask>=2` are listed as not pinned rather than guessed. The same check runs inside `apex generate` after the Executor: a pinned package with an advisory shows up on the dashboard and becomes a lesson in memory, so the next project avoids it. `APEX_DEPS_AUDIT=0` turns that off.
+
 Apart from these, APEX reads and never writes here. It always skips system and app folders (`C:\Windows`, `Program Files`, `AppData`, `/usr`, `~/Library`), secrets (`.env`, keys, `.ssh`, `.aws`, password stores, browser profiles), git-ignored files, dependencies such as `node_modules`, and binaries. Secrets in a diff are masked before it goes to any model. The folder list and the index live in `APEX_WORKSPACE_DIR`, which the USB launcher points at the stick, so nothing about your files stays on a borrowed laptop. The same commands are on the HTTP API (`/api/workspace/...`) and as MCP tools, but the folder list can only be changed from the terminal, so no web page can widen what APEX reads.
 
 ### In your editor (Continue, Cursor, Aider, any OpenAI client)
