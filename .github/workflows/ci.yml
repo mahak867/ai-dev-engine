@@ -155,7 +155,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
       - name: Syntax and unit tests
         run: |
           for f in extension.js lib/*.js; do node --check "$f"; done
