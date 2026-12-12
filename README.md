@@ -80,6 +80,15 @@ apex document src/payments/ --out docs/payments.md   # DocWriter writes a short 
 
 `fix-tests` shows the Debugger the failure and the files the failing tests touch, follows their imports, and accepts changes only to those files. A file with a secret in it is left out, so a masked copy can never be written back over the real value. If the first patch is not enough, the SelfHealer gets one more try from the new output.
 
+For a change that spans files, hand APEX the whole job:
+
+```bash
+apex job "add rate limiting to the login route" --repo .           # plan + diff, nothing written
+apex job "add rate limiting to the login route" --repo . --apply   # write it, run your tests
+```
+
+APEX ranks your files against the instruction offline, the Planner picks which to change and which few to create, the Coder writes them, and the Reviewer reads the diff (a critical finding goes back to the Coder once). Only planned files are accepted, at most 8, and new files can't land outside the repo or in skipped places like `node_modules` or `.env`. With `--apply` your tests run; a failure gets one SelfHealer round, and if they still fail your files go back byte for byte and new files are removed. Editors get it as the `propose_repo_change` MCP tool, which only ever returns the diff.
+
 Before you ship, check the packages a project pins:
 
 ```bash
