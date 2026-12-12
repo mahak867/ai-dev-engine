@@ -285,3 +285,15 @@ def redact(text: str) -> str:
     for pat in _SECRET_PATTERNS:
         text = pat.sub(lambda m: m.group(1) + "[REDACTED]", text) if pat.groups else pat.sub("[REDACTED]", text)
     return text
+
+
+_PRIVATE_KEY_LINE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
+
+
+def find_secrets(text: str) -> list[int]:
+    """Line numbers (1-based) that look like they hold a credential."""
+    found: list[int] = []
+    for i, line in enumerate((text or "").splitlines(), 1):
+        if _PRIVATE_KEY_LINE.search(line) or any(p.search(line) for p in _SECRET_PATTERNS):
+            found.append(i)
+    return found

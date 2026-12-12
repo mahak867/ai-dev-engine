@@ -305,6 +305,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--get-models", metavar="TIER",
                     help="download models onto the stick and exit: auto (this laptop's RAM), 8gb, 16gb, "
                          "32gb, all, all+extras, or model keys")
+    ap.add_argument("--apex", nargs=argparse.REMAINDER, metavar="ARGS",
+                    help="run an apex command with the stick's settings, e.g. --apex folders home")
     ap.add_argument("--port", type=int, default=APEX_PORT, help="dashboard port (default 8000)")
     ap.add_argument("--check", action="store_true", help="start everything, ask the model one question, then exit")
     args = ap.parse_args(argv)
@@ -322,7 +324,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     data = ROOT / "data"
-    for sub in ("runs", "memory", "projects", "logs"):
+    for sub in ("runs", "memory", "projects", "logs", "workspace"):
         (data / sub).mkdir(parents=True, exist_ok=True)
 
     env = os.environ.copy()
@@ -336,12 +338,16 @@ def main(argv: list[str] | None = None) -> int:
         "PYTHONUTF8": "1",
         "APEX_RUNS_DIR": str(data / "runs"),
         "APEX_MEMORY_DIR": str(data / "memory"),
+        # The folders you allow and their search index live on the stick, not the laptop.
+        "APEX_WORKSPACE_DIR": str(data / "workspace"),
         "APEX_MCP_OUTPUT_DIR": str(data / "projects"),
         "APEX_HOST": "127.0.0.1",
     })
 
     if args.connect:
         return subprocess.run([str(python), "-m", "apex", "connect", "--port", str(args.port)], env=env).returncode
+    if args.apex is not None:
+        return subprocess.run([str(python), "-m", "apex", *args.apex], env=env).returncode
 
     llama: subprocess.Popen | None = None
     fast: subprocess.Popen | None = None

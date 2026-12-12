@@ -243,6 +243,104 @@ model = '{model}'""",
     }
 
 
+# ── your own code (read-only) ─────────────────────────────────────────────────
+def cmd_folders(args: argparse.Namespace):
+    from apex.workspace import folders
+    try:
+        if args.action == "add":
+            for p in args.paths or ["."]:
+                print(f"  {green('+')} {folders.add(p)}")
+        elif args.action == "home":
+            print(f"  {green('+')} {folders.home()}  (system, app, secret and git-ignored files are still skipped)")
+        elif args.action == "remove":
+            for p in args.paths:
+                print(f"  {'-' if folders.remove(p) else '?'} {p}")
+    except ValueError as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    current = folders.load()
+    print(f"\n  APEX may read {len(current)} folder(s), read-only:" if current else
+          "\n  No folders yet. Try: apex folders add ~/code   (or: apex folders home)")
+    for f in current:
+        print(f"    {f}")
+    if args.action in ("add", "home"):
+        print("\n  Next: apex index")
+
+
+def cmd_index(args: argparse.Namespace):
+    from apex.workspace import folders, index
+    if not folders.load():
+        print("  No folders yet. Run: apex folders add <folder>")
+        sys.exit(2)
+
+    def progress(n: int, path: str):
+        print(f"  ... {n} files ({os.path.basename(path)})", flush=True)
+
+    st = index.build(rebuild=args.rebuild, progress=progress)
+    print(f"  {green('Indexed')} {st['indexed']} new or changed, {st['unchanged']} unchanged, "
+          f"{st['removed']} removed, {st['skipped']} skipped. {st['files']} files in {st['seconds']}s.")
+    print(f"  Index: {index.db_path()}")
+
+
+def cmd_search(args: argparse.Namespace):
+    from apex.workspace import index
+    hits = index.search(" ".join(args.query), k=args.k)
+    if not hits:
+        print("  No matches. (Is the folder added and indexed? apex folders, apex index)")
+    for h in hits:
+        first = next((ln.strip() for ln in h.text.splitlines() if ln.strip()), "")[:100]
+        print(f"  {teal(f'{h.path}:{h.line}')}  {first}")
+
+
+def _print_model(used):
+    if used:
+        print("\n  " + dim(f"answered by {used}"))
+
+
+def cmd_ask(args: argparse.Namespace):
+    from apex.workspace import assist
+    out = assist.ask(" ".join(args.question), k=args.k, model=args.model)
+    print(out["answer"])
+    if out["sources"]:
+        print("\n  " + dim("sources: " + ", ".join(f"{os.path.basename(s['path'])}:{s['line']}" for s in out["sources"])))
+    _print_model(out["model"])
+
+
+def cmd_explain(args: argparse.Namespace):
+    from apex.workspace import assist, folders
+    try:
+        out = assist.explain(args.file, model=args.model, check_allowed=False)
+    except (folders.NotAllowedError, ValueError) as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    print(out["explanation"])
+    _print_model(out["model"])
+
+
+def cmd_review(args: argparse.Namespace):
+    from apex.workspace import assist
+    try:
+        out = assist.review(args.repo, staged=args.staged, model=args.model, check_allowed=False)
+    except ValueError as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    for s in out["secrets"]:
+        print(f"  {red('Looks like a secret:')} {s['file']}:{s['line']}. Remove it before you commit.")
+    print(out["review"])
+    _print_model(out["model"])
+
+
+def cmd_commit_msg(args: argparse.Namespace):
+    from apex.workspace import assist
+    try:
+        out = assist.commit_message(args.repo, model=args.model, check_allowed=False)
+    except ValueError as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    print(out["message"] or out.get("note", ""))
+    _print_model(out["model"])
+
+
 def cmd_connect(args: argparse.Namespace):
     base = f"http://{args.host}:{args.port}/v1"
     print(f"\n  {bold('Use APEX as the AI in your editor')}  {muted('(start it first with `apex serve`)')}\n")
@@ -373,6 +471,37 @@ Examples:
     # models
     mdl = sub.add_parser("models", help="List available models")
     mdl.set_defaults(func=cmd_models)
+
+    # your own code
+    fol = sub.add_parser("folders", help="Choose which folders APEX may read (read-only)")
+    fol.add_argument("action", nargs="?", choices=["list", "add", "remove", "home"], default="list")
+    fol.add_argument("paths", nargs="*", help="Folders to add or remove")
+    fol.set_defaults(func=cmd_folders)
+    idx = sub.add_parser("index", help="Index the allowed folders for offline search")
+    idx.add_argument("--rebuild", action="store_true", help="Start the index over")
+    idx.set_defaults(func=cmd_index)
+    se = sub.add_parser("search", help="Search your indexed code (no AI, works offline)")
+    se.add_argument("query", nargs="+")
+    se.add_argument("-k", type=int, default=10)
+    se.set_defaults(func=cmd_search)
+    ask = sub.add_parser("ask", help="Ask a question about your own code; answers cite path:line")
+    ask.add_argument("question", nargs="+")
+    ask.add_argument("-k", type=int, default=8, help="How many excerpts to read")
+    ask.add_argument("--model", default="auto")
+    ask.set_defaults(func=cmd_ask)
+    ex = sub.add_parser("explain", help="Explain a file")
+    ex.add_argument("file")
+    ex.add_argument("--model", default="auto")
+    ex.set_defaults(func=cmd_explain)
+    rv = sub.add_parser("review", help="Review your uncommitted changes (secret scan + Reviewer agent)")
+    rv.add_argument("repo", nargs="?", default=".")
+    rv.add_argument("--staged", action="store_true", help="Only the staged changes")
+    rv.add_argument("--model", default="auto")
+    rv.set_defaults(func=cmd_review)
+    cm = sub.add_parser("commit-msg", help="Write a commit message for the staged changes")
+    cm.add_argument("repo", nargs="?", default=".")
+    cm.add_argument("--model", default="auto")
+    cm.set_defaults(func=cmd_commit_msg)
 
     con = sub.add_parser("connect", help="Show how to plug APEX into your editor (Continue, Cursor, Aider)")
     con.add_argument("--host", default="127.0.0.1", help="Where `apex serve` runs")
