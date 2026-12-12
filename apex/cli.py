@@ -472,6 +472,30 @@ def cmd_speed(args: argparse.Namespace):
     sys.exit(0 if any(r.seconds is not None for r in rows) else 1)
 
 
+def cmd_job(args: argparse.Namespace):
+    from apex.workspace import jobs
+    try:
+        out = jobs.run_job(" ".join(args.instruction), args.repo, apply=args.apply, model=args.model,
+                           test_command=args.cmd, check_allowed=False)
+    except ValueError as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    if out.summary:
+        print(f"  Plan: {out.summary}")
+    for s in out.steps:
+        print(f"    - {s}")
+    if out.diff:
+        print(out.diff)
+    for n in out.review:
+        print(f"  {n}")
+    if out.held:
+        print(f"  Left out because they hold a secret: {', '.join(out.held)}")
+    if out.test_output and out.tests == "failed":
+        print(out.test_output)
+    print(f"  {out.note}")
+    sys.exit(0 if out.status in ("proposed", "applied") else 1)
+
+
 def cmd_document(args: argparse.Namespace):
     from apex.workspace import fixer, folders
     try:
@@ -680,6 +704,14 @@ Examples:
     sp.add_argument("--summary", help="Also append the table to this file (e.g. $GITHUB_STEP_SUMMARY)")
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(func=cmd_speed)
+
+    jb = sub.add_parser("job", help="Carry out one instruction across a repo (Planner, Coder, Reviewer; diff first)")
+    jb.add_argument("instruction", nargs="+")
+    jb.add_argument("--repo", default=".")
+    jb.add_argument("--apply", action="store_true", help="Write it and run the tests; put files back if they fail")
+    jb.add_argument("--cmd", help="Test command, if APEX can't find one")
+    jb.add_argument("--model", default="auto")
+    jb.set_defaults(func=cmd_job)
 
     dp = sub.add_parser("deps", help="Check pinned dependencies for known vulnerabilities (OSV, cached for offline)")
     dp.add_argument("repo", nargs="?", default=".")
