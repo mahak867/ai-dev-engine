@@ -28,6 +28,7 @@ import json
 import os
 import platform
 import random
+import shutil
 import statistics
 import tempfile
 import time
@@ -110,6 +111,36 @@ def run_society(task: str, out: Path, *, with_memory: bool, mem_dir: Path) -> di
     return {"path": path, "sandbox_in_pipeline": orch.last_sandbox}
 
 
+def provider_refused(row: dict) -> bool:
+    """True when the model provider turned calls away during this run (rate limit,
+    quota, outage). The society keeps going when an agent's call fails, so a run
+    can finish "successfully" with nothing in it; such a run says nothing about APEX."""
+    if "exhausted" in (row.get("error") or ""):
+        return True
+    return bool((row.get("usage") or {}).get("failed_calls"))
+
+
+def _generate(t: dict, mode: str, out: Path, args, mem_dir: Path) -> dict:
+    tracker = telemetry.UsageTracker()
+    row: dict = {"task_id": t["id"], "mode": mode, "task": t["task"]}
+    t0 = time.time()
+    try:
+        with telemetry.track(tracker):
+            if mode == "single":
+                row["gen"] = run_single(t["task"], out)
+            elif mode == "society":
+                row["gen"] = run_society(t["task"], out, with_memory=args.with_memory, mem_dir=mem_dir)
+            else:
+                raise ValueError(f"unknown mode {mode}")
+    except Exception as e:
+        row["error"] = f"{type(e).__name__}: {e}"
+        row["traceback"] = traceback.format_exc()[-2000:]
+    row["gen_seconds"] = round(time.time() - t0, 2)
+    row["usage"] = tracker.summary()
+    row["provider_refused"] = provider_refused(row)
+    return row
+
+
 # ── stats ─────────────────────────────────────────────────────────────────────
 def _get(row: dict, key: str):
     cur = row
@@ -138,7 +169,13 @@ def summarize(rows: list[dict], meta: dict) -> dict:
     for r in rows:
         by_task.setdefault(r["task_id"], {})[r["mode"]] = r
     modes = sorted({r["mode"] for r in rows})
-    out: dict[str, Any] = {"meta": meta, "n_tasks": len(by_task), "modes": modes, "metrics": {}}
+    # A task where the provider turned calls away in either mode is left out of every
+    # metric, so the comparison only covers runs that actually got their model.
+    refused = sorted(tid for tid, t in by_task.items()
+                     if any(r.get("provider_refused", provider_refused(r)) for r in t.values()))
+    by_task = {tid: t for tid, t in by_task.items() if tid not in refused}
+    out: dict[str, Any] = {"meta": meta, "n_tasks": len(by_task) + len(refused), "n_scored": len(by_task),
+                           "left_out": refused, "modes": modes, "metrics": {}}
     for key, label, higher in METRICS:
         m: dict[str, Any] = {"label": label, "higher_is_better": higher}
         for mode in modes:
@@ -196,10 +233,15 @@ def render_md(s: dict) -> str:
     if meta.get("self_test"):
         lines += ["> **SELF-TEST RUN** — canned fake-LLM outputs. Proves the harness works; "
                   "these numbers say nothing about model quality.", ""]
-    lines += [f"- Tasks: **{s['n_tasks']}**  ·  modes: {', '.join(s['modes'])}  ·  errors: {s['errors']}",
+    lines += [f"- Tasks: **{s['n_tasks']}**  ·  scored: **{s.get('n_scored', s['n_tasks'])}**  ·  "
+              f"modes: {', '.join(s['modes'])}  ·  errors: {s['errors']}",
               f"- Model: `{meta.get('model') or 'provider cascade (not pinned)'}`  ·  sandbox: {meta['sandbox']}  ·  "
               f"memory between tasks: {meta['with_memory']}",
-              f"- Tools: {meta['tools']}  ·  Python {meta['python']}  ·  {meta['started']}", "",
+              f"- Tools: {meta['tools']}  ·  Python {meta['python']}  ·  {meta['started']}"]
+    if s.get("left_out"):
+        lines.append(f"- Left out: {len(s['left_out'])} task(s) where the model provider refused calls "
+                     f"(rate limit or quota), so the run says nothing about APEX: {', '.join(s['left_out'])}")
+    lines += ["",
               "| Metric | Single agent (mean) | Society (mean) | Δ society−single [95% CI] | W/T/L (society) |",
               "|---|---|---|---|---|"]
     for key, m in s["metrics"].items():
@@ -237,6 +279,10 @@ def main(argv=None) -> int:
     ap.add_argument("--with-memory", action="store_true", help="let the society learn across tasks")
     ap.add_argument("--self-test", action="store_true", help="fake LLM, no key/network needed")
     ap.add_argument("--summarize-only", action="store_true")
+    ap.add_argument("--pause", type=float, default=0.0,
+                    help="seconds to wait between runs, to stay under a provider's per-minute limit")
+    ap.add_argument("--retry-wait", type=float, default=0.0,
+                    help="if the provider refused calls during a run, wait this long and run it once more")
     args = ap.parse_args(argv)
 
     if args.self_test:
@@ -276,32 +322,29 @@ def main(argv=None) -> int:
     if not args.summarize_only:
         gen_root = run_dir / "projects"
         mem_dir = run_dir / "memory"
+        first = True
         for i, t in enumerate(tasks, 1):
             for mode in modes:
                 if (t["id"], mode) in done:
                     continue
+                if args.pause and not first:
+                    time.sleep(args.pause)
+                first = False
                 out = gen_root / mode / t["id"]
-                tracker = telemetry.UsageTracker()
-                row = {"task_id": t["id"], "mode": mode, "task": t["task"]}
-                t0 = time.time()
-                try:
-                    with telemetry.track(tracker):
-                        if mode == "single":
-                            row["gen"] = run_single(t["task"], out)
-                        elif mode == "society":
-                            row["gen"] = run_society(t["task"], out, with_memory=args.with_memory, mem_dir=mem_dir)
-                        else:
-                            raise ValueError(f"unknown mode {mode}")
-                except Exception as e:
-                    row["error"] = f"{type(e).__name__}: {e}"
-                    row["traceback"] = traceback.format_exc()[-2000:]
-                row["gen_seconds"] = round(time.time() - t0, 2)
-                row["usage"] = tracker.summary()
+                row = _generate(t, mode, out, args, mem_dir)
+                if provider_refused(row) and args.retry_wait:
+                    print(f"[{i}/{len(tasks)}] {mode:7s} {t['id']:20s} provider refused calls, "
+                          f"retrying in {args.retry_wait:g}s", flush=True)
+                    time.sleep(args.retry_wait)
+                    shutil.rmtree(out, ignore_errors=True)
+                    row = _generate(t, mode, out, args, mem_dir)
+                    row["retried"] = True
                 row.update(score_project(out, sandbox=args.sandbox))
                 with results_path.open("a", encoding="utf-8") as f:
                     f.write(json.dumps(row) + "\n")
                 rows.append(row)
                 status = "ERR " + row["error"][:60] if row.get("error") else (
+                    "LEFT OUT (provider refused calls) " if row.get("provider_refused") else "") + (
                     f"files={row.get('files')} bandit_hi={row.get('bandit_high')} "
                     f"secrets={row.get('secrets')} tokens={row['usage']['total_tokens']}")
                 print(f"[{i}/{len(tasks)}] {mode:7s} {t['id']:20s} {status}", flush=True)
