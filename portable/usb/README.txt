@@ -44,6 +44,11 @@ Let APEX read your files (read-only)
   data/workspace on this stick. In your editor, the model apex/ask answers
   from these files.
 
+Update APEX (keeps models, keys.env and data)
+  Download APEX-update from the latest Portable (USB) run, delete the runtime
+  and app folders here, then copy the update's contents onto the stick.
+  Never copy a models folder over this one: its models.json lists what you have.
+
 Useful options (add after the launcher name)
   --offline            never use the cloud
   --cache-on-laptop    copy the models to this laptop once; later starts are fast
