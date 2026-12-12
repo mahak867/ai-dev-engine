@@ -560,6 +560,8 @@ def doctor_report() -> list[tuple[str, bool, str]]:
     rows.append(("Pinned model", True, os.getenv("APEX_MODEL") or "not pinned (provider cascade)"))
     rows.append(("Docker sandbox", docker_available(),
                  "ready — enable with APEX_SANDBOX=docker" if docker_available() else "Docker not reachable (optional)"))
+    if os.getenv("APEX_SANDBOX", "").strip().lower() == "local":
+        rows.append(("Local test run", True, "APEX_SANDBOX=local — generated projects run on this machine"))
     for label, mod, extra in (("Dashboard server", "fastapi", "server"), ("MCP server", "mcp", "mcp"),
                               ("Eval scorers", "bandit", "eval")):
         ok = importlib.util.find_spec(mod) is not None

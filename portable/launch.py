@@ -308,6 +308,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--apex", nargs=argparse.REMAINDER, metavar="ARGS",
                     help="run an apex command with the stick's settings, e.g. --apex folders home")
     ap.add_argument("--port", type=int, default=APEX_PORT, help="dashboard port (default 8000)")
+    ap.add_argument("--run-tests", action="store_true",
+                    help="let the Executor install, run and test generated projects on this laptop (no Docker)")
     ap.add_argument("--check", action="store_true", help="start everything, ask the model one question, then exit")
     args = ap.parse_args(argv)
 
@@ -343,6 +345,9 @@ def main(argv: list[str] | None = None) -> int:
         "APEX_MCP_OUTPUT_DIR": str(data / "projects"),
         "APEX_HOST": "127.0.0.1",
     })
+    if args.run_tests:
+        env["APEX_SANDBOX"] = "local"
+        say("Generated projects will be run and tested on this laptop (temp folder, no keys, time limits).")
 
     if args.connect:
         return subprocess.run([str(python), "-m", "apex", "connect", "--port", str(args.port)], env=env).returncode
