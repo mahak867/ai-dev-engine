@@ -108,6 +108,13 @@ Then, in the dashboard or your editor, ask things like "where do I handle
 login errors?" and the answer points to the file and line. Run the same file
 again to add a folder or refresh the index.
 
+To see how fast the models on the stick are on this laptop, run this in
+the stick's folder (it starts the local model, times it and prints a table):
+
+```
+"Start APEX (Windows).bat" --speed --offline
+```
+
 ## 7. Use it from your editor
 
 While APEX is running it is also an AI your editor can use, at
