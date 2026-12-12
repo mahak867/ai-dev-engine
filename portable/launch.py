@@ -311,6 +311,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--run-tests", action="store_true",
                     help="let the Executor install, run and test generated projects on this laptop (no Docker)")
     ap.add_argument("--check", action="store_true", help="start everything, ask the model one question, then exit")
+    ap.add_argument("--speed", action="store_true",
+                    help="start the models, time them with apex speed (a table you can paste), then exit")
     args = ap.parse_args(argv)
 
     if args.get_models:
@@ -431,6 +433,17 @@ def main(argv: list[str] | None = None) -> int:
              "online": "Mode: online, cloud models first, local model as backup.",
              "cloud": "Mode: cloud only (no local model).",
              "none": "No model available: add a key to keys.env or a model to models/."}[mode])
+
+        if args.speed:
+            label = f"{platform.system()} {platform.machine()}, {threads[1]} CPU threads, {ram:.0f} GB RAM"
+            if main_name:
+                label += f", {main_name}"
+            # --no-fast: every kind is the main model, so time it once.
+            kinds = "coding" if args.no_fast else "coding,fast"
+            cmd = [str(python), "-m", "apex", "speed", "--models", kinds, "--runs", "2", "--label", label]
+            if os.environ.get("GITHUB_STEP_SUMMARY"):
+                cmd += ["--summary", os.environ["GITHUB_STEP_SUMMARY"]]
+            return subprocess.run(cmd, env=env, timeout=1800).returncode
 
         if args.check:
             probe = ("from apex.ai.provider import LLMProvider; import apex.server; "

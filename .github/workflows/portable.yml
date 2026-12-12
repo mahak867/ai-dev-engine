@@ -91,6 +91,11 @@ jobs:
         run: sh usb/start-apex.sh --check --offline --no-fast --model Qwen3.5-2B-Q4_K_M.gguf
       - name: Gemma 4 E2B answers offline
         run: sh usb/start-apex.sh --check --offline --no-fast --model gemma-4-E2B-it-Q4_K_M.gguf
+      - name: Offline speed on this runner (CPU only)
+        run: |
+          echo "## Offline speed (GitHub-hosted runner, CPU only)" >> "$GITHUB_STEP_SUMMARY"
+          sh usb/start-apex.sh --speed --offline --no-fast --model Qwen3.5-2B-Q4_K_M.gguf
+          sh usb/start-apex.sh --speed --offline --no-fast --model gemma-4-E2B-it-Q4_K_M.gguf
       - name: Logs
         if: failure()
         uses: actions/upload-artifact@v4
