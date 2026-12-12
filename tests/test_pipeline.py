@@ -99,7 +99,10 @@ class TestFailureTolerance:
                 first.setdefault(a, i)
         order = sorted((a for a in first if a != "System"), key=first.get)
         assert order[:2] == ["Planner", "Architect"]
-        assert order[2:] == ["Coder", "Reviewer", "SelfHealer", "Debugger", "Executor", "DocWriter"]
+        # The DocWriter needs only the plan, so it starts beside the Coder.
+        assert order[2:] == ["DocWriter", "Coder", "Reviewer", "SelfHealer", "Debugger", "Executor"]
+        done = [a for a, s, _ in events if s == "done"]
+        assert done.index("DocWriter") > done.index("Executor")  # collected last, as before
 
 
 class TestSyntaxCheck:
