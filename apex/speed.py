@@ -9,6 +9,7 @@ of the average.
 from __future__ import annotations
 
 import json
+import os
 import platform
 import statistics
 import time
@@ -51,7 +52,14 @@ def _one(model: str) -> tuple[str, float, int, bool]:
     recs = [r for r in tracker.records if r.ok] or list(tracker.records)
     tokens = sum(r.completion_tokens for r in recs) or telemetry.estimate_tokens(out)
     estimated = not recs or any(r.estimated for r in recs)
-    return llm.last_model or model, secs, int(tokens), estimated
+    return _named(llm.last_model or model), secs, int(tokens), estimated
+
+
+def _named(model: str) -> str:
+    """"local/auto" says nothing in a table; show the GGUF the stick actually loaded."""
+    var = {"local/auto": "APEX_LOCAL_MODEL_NAME", "local/fast": "APEX_LOCAL_FAST_MODEL_NAME"}.get(model)
+    name = os.getenv(var or "", "").strip()
+    return f"local/{name}" if name else model
 
 
 def measure(model: str, runs: int = 3) -> SpeedRow:

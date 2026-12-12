@@ -65,3 +65,12 @@ def test_cli_json_and_summary_file(fake, tmp_path, capsys, monkeypatch):
         cli.main()
     data = json.loads(capsys.readouterr().out)
     assert data["rows"][0]["asked"] == "fake/canned" and data["max_tokens"] == speed.MAX_TOKENS
+
+
+def test_local_model_is_named_in_the_table(monkeypatch):
+    from apex import speed
+    monkeypatch.setenv("APEX_LOCAL_MODEL_NAME", "Qwen3.5-2B-Q4_K_M")
+    monkeypatch.delenv("APEX_LOCAL_FAST_MODEL_NAME", raising=False)
+    assert speed._named("local/auto") == "local/Qwen3.5-2B-Q4_K_M"
+    assert speed._named("local/fast") == "local/fast"
+    assert speed._named("groq/gpt-oss-120b") == "groq/gpt-oss-120b"

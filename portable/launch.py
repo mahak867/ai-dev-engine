@@ -430,7 +430,7 @@ def main(argv: list[str] | None = None) -> int:
              "none": "No model available: add a key to keys.env or a model to models/."}[mode])
 
         if args.speed:
-            label = f"{platform.system()} {platform.machine()}, {threads} threads, {ram:.0f} GB RAM"
+            label = f"{platform.system()} {platform.machine()}, {threads[1]} CPU threads, {ram:.0f} GB RAM"
             if main_name:
                 label += f", {main_name}"
             # --no-fast: every kind is the main model, so time it once.
