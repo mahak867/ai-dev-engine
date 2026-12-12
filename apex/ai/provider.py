@@ -39,13 +39,11 @@ MODELS: dict[str, dict[str, Any]] = {
     "qwen/qwen-turbo":            {"provider": "qwen",  "ctx": 131_072, "free": True},
     "qwen/qwen-max":              {"provider": "qwen",  "ctx":  32_768, "free": True},
     "qwen/qwen-long":             {"provider": "qwen",  "ctx": 10_000_000, "free": True},
-    # ── FREE: Groq (fast fallback) ────────────────────────────────────────────
+    # ── FREE: Groq (fast fallback). Groq retired its Llama 3.x models on 16 Aug 2026.
     "groq/gpt-oss-120b":         {"provider": "groq",  "ctx": 131_072, "free": True},
-    "groq/llama-3.3-70b":        {"provider": "groq",  "ctx": 131_072, "free": True},
     "groq/qwen3.8-27b":          {"provider": "groq",  "ctx": 131_072, "free": True},
     "groq/minimax-m2.7":         {"provider": "groq",  "ctx": 196_608, "free": True},
     "groq/gpt-oss-20b":          {"provider": "groq",  "ctx": 131_072, "free": True},
-    "groq/llama-3.1-8b":         {"provider": "groq",  "ctx": 131_072, "free": True},
     # ── FREE tier: Hugging Face Inference Providers (HF_TOKEN) ────────────────
     "hf/qwen2.5-coder-32b":      {"provider": "hf",    "ctx":  32_768, "free": True},
     "hf/llama-3.3-70b":          {"provider": "hf",    "ctx": 128_000, "free": True},
@@ -82,7 +80,7 @@ _model_override: contextvars.ContextVar[str] = contextvars.ContextVar("apex_mode
 @contextmanager
 def api_keys(model: str | None = None, **keys: str):
     """
-    ``with api_keys(GROQ_API_KEY="gsk_...", model="groq/llama-3.3-70b")``: use
+    ``with api_keys(GROQ_API_KEY="gsk_...", model="groq/gpt-oss-120b")``: use
     these keys (and optionally pin one model) for every call in this context.
     """
     clean = {k: v.strip() for k, v in keys.items() if isinstance(v, str) and v.strip()}
@@ -146,7 +144,6 @@ DEFAULT_CASCADE = [
     "qwen/qwen-plus",
     "qwen/qwen-turbo",
     "groq/gpt-oss-120b",
-    "groq/llama-3.3-70b",
     "groq/qwen3.8-27b",
     "hf/llama-3.3-70b",
     "local/auto",
@@ -158,7 +155,6 @@ CODING_CASCADE = [
     "groq/gpt-oss-120b",
     "groq/minimax-m2.7",
     "groq/qwen3.8-27b",
-    "groq/llama-3.3-70b",
     "hf/qwen2.5-coder-32b",
     "ollama/qwen2.5-coder:32b",
     "ollama/deepseek-coder-v2",
@@ -171,14 +167,12 @@ REASONING_CASCADE = [
     "qwen/qwen-max",
     "groq/gpt-oss-120b",
     "groq/qwen3.8-27b",
-    "groq/llama-3.3-70b",
     "hf/llama-3.3-70b",
     "ollama/qwen2.5:72b",
     "local/auto",
 ]
 # Lowest latency first — quick answers, commit messages, short edits.
 FAST_CASCADE = [
-    "groq/llama-3.1-8b",
     "groq/gpt-oss-20b",
     "qwen/qwen-turbo",
     "local/auto",
@@ -435,8 +429,6 @@ class LLMProvider:
         groq_ids = {
             "gpt-oss-120b":  "openai/gpt-oss-120b",
             "gpt-oss-20b":   "openai/gpt-oss-20b",
-            "llama-3.3-70b": "llama-3.3-70b-versatile",
-            "llama-3.1-8b":  "llama-3.1-8b-instant",
             "qwen3.8-27b":   "qwen/qwen3.8-27b",
             "minimax-m2.7":  "minimaxai/minimax-m2.7",
         }

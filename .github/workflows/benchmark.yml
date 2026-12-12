@@ -11,7 +11,7 @@ on:
       model:
         description: 'Model to pin for both modes'
         required: false
-        default: 'groq/llama-3.3-70b'
+        default: 'groq/gpt-oss-120b'
       limit:
         description: 'Number of tasks (max 30)'
         required: false
@@ -51,6 +51,16 @@ jobs:
           fi
           apex eval --sandbox --limit "$LIMIT" --run-id ci --out eval-results
           cat eval-results/ci/summary.md >> "$GITHUB_STEP_SUMMARY"
+          # A run where the single agent errored on every task (a retired model, a bad key)
+          # is a failure, not a score.
+          python - <<'PY'
+          import re, sys
+          text = open("eval-results/ci/summary.md").read()
+          m = re.search(r"Tasks: \*\*(\d+)\*\*.*errors: (\d+)", text)
+          if m and int(m.group(2)) >= int(m.group(1)):
+              print("Every task errored, so there is no score. See the log above.")
+              sys.exit(1)
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:

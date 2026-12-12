@@ -37,7 +37,7 @@ def test_env_keys_reads_numbered_names_and_drops_duplicates(monkeypatch):
 def test_numbered_key_alone_makes_groq_available(monkeypatch):
     from apex.ai import router
     monkeypatch.setenv("GROQ_API_KEY_2", "gsk_b")
-    assert router._has_key("groq/llama-3.3-70b")
+    assert router._has_key("groq/gpt-oss-120b")
 
 
 def test_byok_key_is_the_only_one_used(monkeypatch):
@@ -58,14 +58,14 @@ def test_rate_limit_switches_to_the_next_key(monkeypatch):
             return _Resp(429)
         return _Resp(200, {"choices": [{"message": {"content": "hi"}}]})
 
-    llm = provider.LLMProvider("groq/llama-3.1-8b")
+    llm = provider.LLMProvider("groq/gpt-oss-20b")
     monkeypatch.setattr(llm._session, "post", post)
     monkeypatch.setattr("time.sleep", lambda s: pytest.fail("should switch keys, not wait"))
-    assert llm._groq("groq/llama-3.1-8b", [{"role": "user", "content": "x"}], 10, False) == "hi"
+    assert llm._groq("groq/gpt-oss-20b", [{"role": "user", "content": "x"}], 10, False) == "hi"
     assert used == ["gsk_one", "gsk_two"]
     # The next call starts with the key that worked.
     used.clear()
-    llm._groq("groq/llama-3.1-8b", [{"role": "user", "content": "x"}], 10, False)
+    llm._groq("groq/gpt-oss-20b", [{"role": "user", "content": "x"}], 10, False)
     assert used == ["gsk_two"]
 
 
@@ -77,11 +77,11 @@ def test_last_key_still_backs_off(monkeypatch):
         calls.append(1)
         return _Resp(429) if len(calls) == 1 else _Resp(200, {"choices": [{"message": {"content": "ok"}}]})
 
-    llm = provider.LLMProvider("groq/llama-3.1-8b")
+    llm = provider.LLMProvider("groq/gpt-oss-20b")
     monkeypatch.setattr(llm._session, "post", post)
     waits = []
     monkeypatch.setattr("time.sleep", waits.append)
-    assert llm._groq("groq/llama-3.1-8b", [{"role": "user", "content": "x"}], 10, False) == "ok"
+    assert llm._groq("groq/gpt-oss-20b", [{"role": "user", "content": "x"}], 10, False) == "ok"
     assert waits == [4]
 
 

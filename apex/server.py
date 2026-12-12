@@ -56,7 +56,7 @@ _rate = RateLimiter()
 
 # Bring-your-own-key providers: visitor key -> (env var name, pinned model)
 BYOK_PROVIDERS = {
-    "groq": ("GROQ_API_KEY", "groq/llama-3.3-70b"),
+    "groq": ("GROQ_API_KEY", "groq/gpt-oss-120b"),
     "openrouter": ("OPENROUTER_API_KEY", "or/kimi-k2"),
     "qwen": ("QWEN_API_KEY", "qwen/qwen-plus"),
 }

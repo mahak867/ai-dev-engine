@@ -128,7 +128,7 @@ Every pull request builds the stick for Linux, macOS and Windows and starts it o
 
 | Provider | Set | Example model id |
 |---|---|---|
-| Groq (free tier) | `GROQ_API_KEY` | `groq/gpt-oss-120b`, `groq/llama-3.3-70b`, `groq/qwen3.8-27b` |
+| Groq (free tier) | `GROQ_API_KEY` | `groq/gpt-oss-120b`, `groq/qwen3.8-27b`, `groq/gpt-oss-20b` |
 | Qwen / DashScope | `QWEN_API_KEY` | `qwen/qwen-plus` |
 | OpenRouter | `OPENROUTER_API_KEY` | `or/kimi-k2` |
 | Hugging Face (free credit) | `HF_TOKEN` | `hf/qwen2.5-coder-32b` |
@@ -179,7 +179,7 @@ Each agent asks for the kind of model its job needs ([`apex/ai/roles.py`](apex/a
 It reports paired per-task differences with bootstrap 95% confidence intervals and win/tie/loss counts. The team gets a fresh memory per task, so it can't learn the test set.
 
 ```bash
-APEX_MODEL=groq/llama-3.3-70b APEX_SANDBOX=docker apex eval --sandbox   # writes eval-results/<run>/summary.md
+APEX_MODEL=groq/gpt-oss-120b APEX_SANDBOX=docker apex eval --sandbox   # writes eval-results/<run>/summary.md
 apex eval --self-test --limit 3                                         # offline check of the harness
 ```
 
@@ -205,7 +205,7 @@ Generated code and model output are untrusted (OWASP LLM05 / LLM06).
 | Variable | Purpose |
 |---|---|
 | `APEX_MODEL` | Pin every agent to one model |
-| `APEX_PRICES` | JSON USD per 1M tokens, e.g. `{"groq/llama-3.3-70b":{"input":0.59,"output":0.79}}`; cost is reported as unknown without it |
+| `APEX_PRICES` | JSON USD per 1M tokens, e.g. `{"groq/gpt-oss-120b":{"input":0.15,"output":0.60}}`; cost is reported as unknown without it |
 | `APEX_SANDBOX=docker` | Executor runs projects in Docker and heals from real failures |
 | `APEX_SANDBOX_IMAGE` / `_MEMORY` / `_CPUS` / `_TIMEOUT` | Sandbox limits (default `python:3.12-slim`, 512m, 1 CPU, 120s) |
 | `APEX_SANDBOX_HEAL_ROUNDS` | Sandbox → SelfHealer retries (default 2). If a later round gets less far than an earlier one, the earlier files are kept |
