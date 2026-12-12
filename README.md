@@ -69,7 +69,18 @@ apex review                      # secret scan + Reviewer on your uncommitted ch
 apex commit-msg                  # DocWriter writes the message for what you staged
 ```
 
-APEX reads and never writes here. It always skips system and app folders (`C:\Windows`, `Program Files`, `AppData`, `/usr`, `~/Library`), secrets (`.env`, keys, `.ssh`, `.aws`, password stores, browser profiles), git-ignored files, dependencies such as `node_modules`, and binaries. Secrets in a diff are masked before it goes to any model. The folder list and the index live in `APEX_WORKSPACE_DIR`, which the USB launcher points at the stick, so nothing about your files stays on a borrowed laptop. The same commands are on the HTTP API (`/api/workspace/...`) and as MCP tools, but the folder list can only be changed from the terminal, so no web page can widen what APEX reads.
+When a test fails, APEX can fix it for you, and you stay in charge of what changes:
+
+```bash
+apex fix-tests                   # runs pytest or npm test; Debugger proposes a patch as a diff
+apex fix-tests --apply           # writes it, re-runs; your files go back unless the tests pass
+apex write-tests src/cart.py --repo . --save   # Coder writes tests (new file only)
+apex document src/payments/ --out docs/payments.md   # DocWriter writes a short guide
+```
+
+`fix-tests` shows the Debugger the failure and the files the failing tests touch, follows their imports, and accepts changes only to those files. A file with a secret in it is left out, so a masked copy can never be written back over the real value. If the first patch is not enough, the SelfHealer gets one more try from the new output.
+
+Apart from these, APEX reads and never writes here. It always skips system and app folders (`C:\Windows`, `Program Files`, `AppData`, `/usr`, `~/Library`), secrets (`.env`, keys, `.ssh`, `.aws`, password stores, browser profiles), git-ignored files, dependencies such as `node_modules`, and binaries. Secrets in a diff are masked before it goes to any model. The folder list and the index live in `APEX_WORKSPACE_DIR`, which the USB launcher points at the stick, so nothing about your files stays on a borrowed laptop. The same commands are on the HTTP API (`/api/workspace/...`) and as MCP tools, but the folder list can only be changed from the terminal, so no web page can widen what APEX reads.
 
 ### In your editor (Continue, Cursor, Aider, any OpenAI client)
 
