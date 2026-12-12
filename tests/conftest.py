@@ -40,3 +40,15 @@ def _hermetic_env(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(router, "ollama_models", lambda ttl=15.0: [])
     yield
     get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_osv_network():
+    """The dependency check never reaches osv.dev in tests; test_deps.py installs fakes."""
+    from apex.workspace import deps
+
+    def offline(method, url, body, timeout):
+        raise ConnectionError("no network in tests")
+    deps.set_transport(offline)
+    yield
+    deps.set_transport(None)

@@ -378,6 +378,34 @@ def cmd_write_tests(args: argparse.Namespace):
     _print_model(out["model"])
 
 
+def cmd_deps(args: argparse.Namespace):
+    from apex.workspace import deps
+    try:
+        out = deps.audit(args.repo, check_allowed=False)
+    except ValueError as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    if args.json:
+        print(json.dumps(out.to_dict(), indent=2))
+        sys.exit(1 if out.advisories else 0)
+    print(f"  {deps.summary_line(out)}")
+    if out.note:
+        print(f"  {out.note}")
+    if out.cached_at:
+        age = max(0, int((time.time() - out.cached_at) / 3600))
+        print(f"  Saved results are about {age} hour(s) old.")
+    for a in out.advisories:
+        fix = f"fixed in {', '.join(a.fixed)}" if a.fixed else "no fixed version listed"
+        sev = f" [{a.severity}]" if a.severity else ""
+        print(f"  {red(a.id)}{sev} {a.package} {a.version} ({a.source}): {fix}")
+        if a.summary:
+            print(f"      {a.summary.splitlines()[0][:160]}")
+    if out.unpinned:
+        shown = ", ".join(out.unpinned[:8]) + (" and more" if len(out.unpinned) > 8 else "")
+        print(f"  Not pinned, so not checked: {shown}")
+    sys.exit(1 if out.advisories else 0)
+
+
 def cmd_document(args: argparse.Namespace):
     from apex.workspace import fixer, folders
     try:
@@ -578,6 +606,11 @@ Examples:
     dc.add_argument("--out", help="Save to this new Markdown file")
     dc.add_argument("--model", default="auto")
     dc.set_defaults(func=cmd_document)
+
+    dp = sub.add_parser("deps", help="Check pinned dependencies for known vulnerabilities (OSV, cached for offline)")
+    dp.add_argument("repo", nargs="?", default=".")
+    dp.add_argument("--json", action="store_true", help="Print the full result as JSON")
+    dp.set_defaults(func=cmd_deps)
 
     con = sub.add_parser("connect", help="Show how to plug APEX into your editor (Continue, Cursor, Aider)")
     con.add_argument("--host", default="127.0.0.1", help="Where `apex serve` runs")

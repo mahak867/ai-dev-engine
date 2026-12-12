@@ -116,3 +116,16 @@ async def commit_message(body: dict = Body(...)):
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
     return await _call(assist.commit_message, repo, model=str(body.get("model") or "auto")[:200])
+
+
+@router.post("/deps")
+async def dependencies(body: dict = Body(...)):
+    if (off := _off()) is not None:
+        return off
+    from apex.workspace import deps
+    try:
+        repo = _text(body, "repo")
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    out = await _call(deps.audit, repo)
+    return out if isinstance(out, JSONResponse) else out.to_dict()
