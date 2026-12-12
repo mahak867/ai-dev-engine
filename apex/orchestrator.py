@@ -173,7 +173,13 @@ class Orchestrator:
                     mem=ProjectMemory(name=name, request=request))
 
     def _stage_memory(self, run: _Run) -> None:
-        """Memory agent: inject lessons from similar past runs."""
+        """Memory agent: inject lessons from similar past runs. The user's profile (their rules
+        and observed habits) reaches every agent through its system prompt."""
+        from apex.memory import profile
+        prof = profile.summary()
+        if (prof["rules"] or prof["habits"]) and os.getenv("APEX_PROFILE", "1") not in ("0", "false", "off", "no"):
+            self._emit("Memory", "done",
+                       f"Applying your profile: {len(prof['rules'])} rule(s), {len(prof['habits'])} habit(s)")
         context = self.memory.get_context_for_request(run.request)
         if not context:
             return
@@ -453,6 +459,12 @@ class Orchestrator:
             mem.tech_stack = json.loads(run.ctx.get("plan", "{}")).get("tech_stack", {})
         except (ValueError, AttributeError):
             pass  # the plan is free text from a model; a missing stack is fine
+        if not self.dry_run:
+            try:
+                from apex.memory import profile
+                profile.observe_stack(mem.tech_stack)
+            except OSError:
+                pass
 
         if review and review.score >= 90:
             mem.add_lesson(f"High quality ({review.score}/100) achieved with {len(run.files)} files")
