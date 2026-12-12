@@ -149,15 +149,24 @@ class Orchestrator:
         run = self._begin(name, request, output_dir)
         self._stage_memory(run)
         self._stage_plan(run)
-        self._stage_code(run)
-        if not self.dry_run:
+        if self.dry_run:
+            self._stage_code(run)
+            self._stage_document(run)
+            return self._finish(run)
+        # Agents that don't need each other's output work at the same time: the DocWriter needs
+        # only the plan, so it writes while the Coder, Reviewer and SelfHealer work; the
+        # dependency check runs beside the SelfHealer, Debugger and Executor.
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="apex-side") as pool:
+            docs = self._start_document(run, pool)
+            self._stage_code(run)
             if not skip_review:
                 self._stage_review(run)
+            audit = self._start_dependencies(run, pool)
             self._stage_heal(run)
             self._stage_debug(run)
             self._stage_execute(run)
-            self._stage_dependencies(run)
-        self._stage_document(run)
+            self._stage_dependencies(run, audit)
+            self._collect_document(run, docs)
         return self._finish(run)
 
     # ── Pipeline stages ────────────────────────────────────────────────────────
@@ -407,14 +416,31 @@ class Orchestrator:
             if report.ok:
                 return
 
-    def _stage_dependencies(self, run: _Run) -> None:
+    @staticmethod
+    def _deps_enabled() -> bool:
+        return os.getenv("APEX_DEPS_AUDIT", "1").strip().lower() not in ("0", "false", "no", "off")
+
+    def _start_dependencies(self, run: _Run, pool: ThreadPoolExecutor) -> tuple[dict, Future] | None:
+        """Begin the dependency check in the background on the reviewed files."""
+        if self.dry_run or not self._deps_enabled():
+            return None
+        from apex.workspace import deps
+        manifests = deps.manifests_of(run.files)
+        if not manifests:
+            return None
+        return manifests, pool.submit(telemetry.in_context(deps.audit_files, dict(manifests)))
+
+    def _stage_dependencies(self, run: _Run, pending: tuple[dict, Future] | None = None) -> None:
         """Security pass on the packages the Coder pinned: known vulnerabilities from OSV.
         On by default; APEX_DEPS_AUDIT=0 turns it off (only names and versions are sent)."""
-        if self.dry_run or os.getenv("APEX_DEPS_AUDIT", "1").strip().lower() in ("0", "false", "no", "off"):
+        if self.dry_run or not self._deps_enabled():
             return
         from apex.workspace import deps
         try:
-            result = deps.audit_files(run.files)
+            if pending is not None and pending[0] == deps.manifests_of(run.files):
+                result = pending[1].result()
+            else:  # the SelfHealer or Debugger changed a manifest: check the final version
+                result = deps.audit_files(run.files)
         except Exception as e:  # never let the check break a run
             log.warning("dependency check failed: %s", e)
             return
@@ -428,6 +454,26 @@ class Orchestrator:
         for a in result.advisories[:3]:
             fix = f"; upgrade to {a.fixed[0]}" if a.fixed else ""
             run.mem.add_lesson(f"Avoid {a.package} {a.version} ({a.id}{fix})")
+
+    def _start_document(self, run: _Run, pool: ThreadPoolExecutor) -> tuple[Future, float]:
+        """The DocWriter needs only the request and the plan, so it starts before the code."""
+        self._emit("DocWriter", "running", "Writing documentation in parallel with the Coder...")
+        return pool.submit(telemetry.in_context(self.docwriter.run, dict(run.ctx))), time.time()
+
+    def _collect_document(self, run: _Run, pending: tuple[Future, float]) -> None:
+        future, started = pending
+        doc, err = _outcome(future)
+        if doc is None:
+            self._emit("DocWriter", "error", f"Docs failed: {err}")
+            return
+        run.files.update(doc.files)
+        waited = time.time() - started - doc.duration
+        self._emit("DocWriter", "done",
+                   f"README.md generated ({doc.duration:.1f}s, in parallel with the Coder"
+                   + (f"; saved ~{doc.duration:.0f}s)" if waited > 0 else ")"))
+        self._dialogue("DocWriter", "System", "complete",
+                       "Documentation complete. README.md generated with setup instructions "
+                       "and architecture notes, written while the code was being built.")
 
     def _stage_document(self, run: _Run) -> None:
         self._emit("DocWriter", "running", "Writing documentation...")

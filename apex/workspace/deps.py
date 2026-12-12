@@ -291,9 +291,14 @@ def audit(repo: str | os.PathLike = ".", *, check_allowed: bool = True, timeout:
     return check(pkgs, unpinned, files, timeout=timeout)
 
 
+def manifests_of(files: dict[str, str]) -> dict[str, str]:
+    """Only the dependency manifests from a set of files (path -> text)."""
+    return {k: v for k, v in files.items() if _is_manifest(k)}
+
+
 def audit_files(files: dict[str, str], *, timeout: float = 8.0) -> AuditResult:
     """Check the manifests inside a set of generated files (path -> text), e.g. a new project."""
-    texts = {k: v for k, v in files.items() if _is_manifest(k)}
+    texts = manifests_of(files)
     pkgs, unpinned = parse(texts)
     return check(pkgs, unpinned, list(texts), timeout=timeout)
 

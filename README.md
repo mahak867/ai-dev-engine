@@ -173,7 +173,7 @@ Every pull request builds the stick for Linux, macOS and Windows and starts it o
 | Ollama (local, found automatically) | `OLLAMA_HOST` (optional) | `ollama/<any installed tag>` |
 | **Any OpenAI-compatible API** | `OPENAI_BASE_URL`, `OPENAI_API_KEY` | `openai/<model id>` |
 
-Each agent asks for the kind of model its job needs ([`apex/ai/roles.py`](apex/ai/roles.py)): Planner, Architect and Reviewer get the strongest reasoning model, Coder, SelfHealer and Debugger the best coding model, DocWriter and Memory a fast small one. `APEX_MODEL_CODER=...` (or any agent's name) overrides one. For each kind the router ([`apex/ai/router.py`](apex/ai/router.py)) tries cloud models that have a key while the internet is reachable, then Ollama's installed models (coding families first for code), then the local model (`APEX_OFFLINE=1` skips the cloud). `apex doctor` shows what it would pick right now; `APEX_OLLAMA_MODEL` puts one Ollama model first. Pin one for every agent with `APEX_MODEL=groq/llama-3.3-70b` or `apex.generate(..., model=...)`.
+Each agent asks for the kind of model its job needs ([`apex/ai/roles.py`](apex/ai/roles.py)): Planner, Architect and Reviewer get the strongest reasoning model, Coder, SelfHealer and Debugger the best coding model, DocWriter and Memory a fast small one. `APEX_MODEL_CODER=...` (or any agent's name) overrides one. For each kind the router ([`apex/ai/router.py`](apex/ai/router.py)) tries cloud models that have a key while the internet is reachable, then Ollama's installed models (coding families first for code), then the local model (`APEX_OFFLINE=1` skips the cloud). `apex doctor` shows what it would pick right now; `APEX_OLLAMA_MODEL` puts one Ollama model first. Pin one for every agent with `APEX_MODEL=groq/gpt-oss-120b` or `apex.generate(..., model=...)`.
 
 ## The 9 agents
 
@@ -182,24 +182,26 @@ Each agent asks for the kind of model its job needs ([`apex/ai/roles.py`](apex/a
 | 1 | **Planner** | LLM | Request → JSON plan: stack, files, routes, schema, security notes |
 | 2 | **Architect** | LLM | Structure and patterns; runs **in parallel** with the Planner |
 | 3 | **Coder** | LLM | Writes every file; revises on rejection |
-| 4 | **Reviewer** | LLM | Scores 0–100; rejects on critical or security issues, up to 3 rounds |
+| 4 | **Reviewer** | LLM | Scores 0–100; rejects on critical or security issues, up to 3 rounds; then checks pinned packages against OSV |
 | 5 | **SelfHealer** | LLM | Patches leftover review issues and **real sandbox failures** |
 | 6 | **Debugger** | LLM | Hunts runtime errors (imports, undefined names, startup crashes) |
 | 7 | **Executor** | tool | Syntax check, then install → compile → import → pytest in Docker |
-| 8 | **DocWriter** | LLM | README |
-| 9 | **Memory** | tool | Learns from past runs and injects lessons into new ones |
+| 8 | **DocWriter** | LLM | README; needs only the plan, so it writes **in parallel** with the Coder |
+| 9 | **Memory** | tool | Learns from past runs and from you (`apex remember`, `apex profile --learn`) and passes it to every agent |
 
 ```
-            Memory ─────────────┐ (lessons from past runs)
+            Memory ─────────────┐ (lessons from past runs, your rules and habits)
                                 ▼
  request ─► Planner ∥ Architect ─► Coder ⇄ Reviewer ─► SelfHealer ─► Debugger
-                                   (reject / revise,                      │
-                                    up to 3 rounds)                       ▼
-                         ┌──────────────── Executor (Docker sandbox) ◄────┘
-                         │ fail: real error output ─► SelfHealer ─► re-run (≤2)
-                         ▼ pass
-                      DocWriter ─► project/ + per-agent token & cost report
+                    │              (reject / revise,                      │
+                    │               up to 3 rounds)  ∥ dependency check   ▼
+                    │    ┌──────────────── Executor (Docker sandbox) ◄────┘
+                    │    │ fail: real error output ─► SelfHealer ─► re-run (≤2)
+                    │    ▼ pass
+                    └─► DocWriter (started with the Coder) ─► project/ + per-agent token & cost report
 ```
+
+`∥` marks agents that work at the same time: the Planner and Architect, the DocWriter beside everything from the Coder on (it needs only the plan), and the OSV dependency check beside the SelfHealer, Debugger and Executor. If a fix changes a manifest, the final version is checked again.
 
 ## Benchmark
 
