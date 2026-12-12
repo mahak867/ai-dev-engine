@@ -1,0 +1,90 @@
+name: Portable (USB)
+
+# Builds the USB folder for each operating system with a tiny model, then starts
+# it fully offline and asks the local model one question. Proves the stick works
+# on a laptop with nothing installed.
+on:
+  pull_request:
+    paths:
+      - "portable/**"
+      - "apex/ai/**"
+      - "apex/server.py"
+      - "pyproject.toml"
+      - ".github/workflows/portable.yml"
+  workflow_dispatch:
+    inputs:
+      bundle:
+        description: "Also build the full four-platform folder with the 1.5B coder model as a downloadable artifact"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: portable-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: Offline smoke test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-14, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the USB folder for this OS
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python portable/prepare.py --dest usb --platforms host --model tiny
+      - name: Start offline and ask the local model (Linux)
+        if: runner.os == 'Linux'
+        run: sh usb/start-apex.sh --check --offline
+      - name: Start offline and ask the local model (macOS)
+        if: runner.os == 'macOS'
+        run: bash "usb/Start APEX (Mac).command" --check --offline
+      - name: Start offline and ask the local model (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: call "usb\Start APEX (Windows).bat" --check --offline
+      - name: Size of the folder
+        if: always()
+        shell: bash
+        run: du -sh usb usb/runtime/* usb/models 2>/dev/null || true
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: portable-logs-${{ matrix.os }}
+          path: usb/data/logs/
+          if-no-files-found: ignore
+
+  bundle:
+    name: Full USB folder (all platforms)
+    if: github.event_name == 'workflow_dispatch' && inputs.bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python portable/prepare.py --dest APEX --platforms all --model coder-1.5b
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APEX-usb
+          path: APEX/
+          retention-days: 7

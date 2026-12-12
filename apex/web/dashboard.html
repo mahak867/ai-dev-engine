@@ -87,6 +87,7 @@ table.ut th{color:var(--sub)}
   <span class="pill">quality <b id="pQ">—</b></span>
   <span class="pill"><b id="pTok">—</b> tokens</span>
   <span class="pill"><span class="dot" id="connDot"></span><b id="pStatus">IDLE</b></span>
+  <span class="pill" id="pRuntime" hidden title="Where the agents' model runs"></span>
 </div>
 <div class="feed" id="feed">Feed: the team is waiting for a task</div>
 
@@ -879,7 +880,14 @@ $('runBtn').onclick=()=>{
   else offlineDemo(task);
 };
 $('task').addEventListener('keydown',e=>{if(e.key==='Enter')$('runBtn').click()});
-fetch('/api/health').then(r=>r.json()).then(h=>{if(h.public_demo)$('kreplay').checked=true}).catch(()=>{});
+fetch('/api/health').then(r=>r.json()).then(h=>{if(h.public_demo)$('kreplay').checked=true;showRuntime(h.runtime)}).catch(()=>{});
+// Tell the user where the model runs: on this laptop (offline / USB) or in the cloud.
+function showRuntime(rt){
+  if(!rt)return;const el=$('pRuntime'),m=rt.local_model?' · '+esc(rt.local_model):'';
+  const label={offline:'offline · on this laptop'+m,local:'local model'+m,
+    online:'online · '+esc((rt.cloud||[]).join(', '))+(rt.local?' + local':''),none:'no model yet'}[rt.mode];
+  if(!label)return;el.innerHTML='<span class="dot'+(rt.mode==='none'?'':' on')+'"></span><b>'+label+'</b>';el.hidden=false;
+}
 
 // ── offline demo: used when no server is reachable ────────────────────────────
 function offlineDemo(task){

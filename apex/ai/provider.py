@@ -1,6 +1,11 @@
 """
 APEX AI Dev Engine v3 — Multi-Provider Router
-Qwen Cloud (primary/hackathon) + Groq (free fallback) + Ollama (local) + optional paid.
+Qwen Cloud (primary/hackathon) + Groq / Hugging Face (free fallback) + a local
+llama.cpp model (offline, e.g. from a USB stick) + Ollama + optional paid.
+
+Offline use: start llama.cpp's ``llama-server`` (the USB launchers do this) and
+set ``APEX_LOCAL_URL``. Every cascade ends with ``local/auto``, so with no keys or
+no network APEX still answers. ``APEX_OFFLINE=1`` skips the cloud entirely.
 """
 from __future__ import annotations
 
@@ -40,6 +45,11 @@ MODELS: dict[str, dict[str, Any]] = {
     "groq/mixtral-8x7b":         {"provider": "groq",  "ctx":  32_768, "free": True},
     "groq/gemma2-9b":            {"provider": "groq",  "ctx":   8_192, "free": True},
     "groq/qwen-qwq-32b":         {"provider": "groq",  "ctx": 128_000, "free": True},
+    # ── FREE tier: Hugging Face Inference Providers (HF_TOKEN) ────────────────
+    "hf/qwen2.5-coder-32b":      {"provider": "hf",    "ctx":  32_768, "free": True},
+    "hf/llama-3.3-70b":          {"provider": "hf",    "ctx": 128_000, "free": True},
+    # ── FREE: local llama.cpp server (portable / USB, fully offline) ─────────
+    "local/auto":                {"provider": "local", "ctx":  32_768, "free": True},
     # ── FREE: Ollama (local, fully offline) ───────────────────────────────────
     "ollama/llama3.3":           {"provider": "ollama", "ctx": 128_000, "free": True},
     "ollama/qwen2.5-coder:32b":  {"provider": "ollama", "ctx": 128_000, "free": True},
@@ -113,6 +123,8 @@ DEFAULT_CASCADE = [
     "qwen/qwen-turbo",
     "groq/llama-3.3-70b",
     "groq/qwen-qwq-32b",
+    "hf/llama-3.3-70b",
+    "local/auto",
 ]
 CODING_CASCADE = [
     "qwen/qwen3.7-plus",
@@ -120,8 +132,10 @@ CODING_CASCADE = [
     "qwen/qwen-turbo",
     "groq/qwen-qwq-32b",
     "groq/llama-3.3-70b",
+    "hf/qwen2.5-coder-32b",
     "ollama/qwen2.5-coder:32b",
     "ollama/deepseek-coder-v2",
+    "local/auto",
 ]
 REASONING_CASCADE = [
     "qwen/qwen3.7-plus",
@@ -130,12 +144,63 @@ REASONING_CASCADE = [
     "qwen/qwen-max",
     "groq/qwen-qwq-32b",
     "groq/llama-3.3-70b",
+    "hf/llama-3.3-70b",
     "ollama/qwen2.5:72b",
+    "local/auto",
 ]
 # Vision-capable cascade — for the wireframe-screenshot -> frontend code feature.
 VISION_CASCADE = [
     "qwen/qwen3.7-plus",
 ]
+
+
+# ── Local / offline runtime ────────────────────────────────────────────────────
+LOCAL_MODEL = "local/auto"
+HF_ROUTER_URL = "https://router.huggingface.co/v1/chat/completions"
+DEFAULT_LOCAL_URL = "http://127.0.0.1:8678/v1"
+_local_probe: dict[str, tuple[float, bool]] = {}
+
+
+def local_url() -> str:
+    return (os.getenv("APEX_LOCAL_URL") or DEFAULT_LOCAL_URL).rstrip("/")
+
+
+def offline_mode() -> bool:
+    return os.getenv("APEX_OFFLINE", "").strip().lower() in ("1", "true", "yes")
+
+
+def local_available(base: str | None = None, ttl: float = 10.0) -> bool:
+    """Is a llama.cpp (or any OpenAI-compatible) server answering at ``base``? Cached briefly,
+    so a missing local server costs one quick refused connection, not three slow retries."""
+    base = base or local_url()
+    now = time.time()
+    hit = _local_probe.get(base)
+    if hit and now - hit[0] < ttl:
+        return hit[1]
+    try:
+        ok = requests.get(f"{base}/models", timeout=1.5).ok
+    except requests.RequestException:
+        ok = False
+    _local_probe[base] = (now, ok)
+    return ok
+
+
+def runtime_summary() -> dict[str, Any]:
+    """What this process can talk to right now — shown in the dashboard and `apex doctor`."""
+    cloud = [name for name, var in (("Qwen", "QWEN_API_KEY"), ("Groq", "GROQ_API_KEY"),
+                                    ("Hugging Face", "HF_TOKEN"), ("OpenRouter", "OPENROUTER_API_KEY"))
+             if _key(var)]
+    local = local_available() if (os.getenv("APEX_LOCAL_URL") or offline_mode()) else False
+    if offline_mode():
+        mode = "offline"
+    elif cloud:
+        mode = "online"
+    elif local:
+        mode = "local"
+    else:
+        mode = "none"
+    return {"mode": mode, "cloud": [] if offline_mode() else cloud, "local": local,
+            "local_model": os.getenv("APEX_LOCAL_MODEL_NAME", "") if local else ""}
 
 
 def _paid_fallback(provider: str, model_key: str) -> list[str]:
@@ -170,7 +235,7 @@ class LLMProvider:
                 out = self._call(model, messages, max_tokens, stream=False)
             except Exception as e:
                 log.warning(f"[{model}] failed: {e}, trying next...")
-                if not isinstance(e, KeyError) and "not set" not in str(e):
+                if not isinstance(e, KeyError) and "not set" not in str(e) and "not running" not in str(e):
                     telemetry.record(model, 0, 0, time.time() - t0, ok=False)
                 continue
             usage = self._usage.value or {}
@@ -183,7 +248,8 @@ class LLMProvider:
                 time.time() - t0, estimated=estimated,
             )
             return out
-        raise RuntimeError("All providers exhausted — set GROQ_API_KEY, QWEN_API_KEY or OLLAMA_HOST, "
+        raise RuntimeError("All providers exhausted — set GROQ_API_KEY, QWEN_API_KEY or HF_TOKEN, start "
+                           "the local model (APEX USB launcher / APEX_LOCAL_URL), "
                            "or pin one with APEX_MODEL (e.g. openai/gpt-4o-mini with OPENAI_API_KEY).")
 
     def stream(self, messages: list[dict], max_tokens: int = 8192) -> Iterator[str]:
@@ -202,6 +268,8 @@ class LLMProvider:
         pinned = _model_override.get() or os.getenv("APEX_MODEL", "").strip()
         if pinned:
             return [pinned]
+        if offline_mode():
+            return [LOCAL_MODEL]
         if self.model == "auto":
             base = DEFAULT_CASCADE
         elif self.model == "coding":
@@ -229,6 +297,8 @@ class LLMProvider:
             "qwen":       self._qwen,
             "groq":       self._groq,
             "ollama":     self._ollama,
+            "local":      self._local,
+            "hf":         self._hf,
             "openrouter": self._openrouter,
             "together":   self._together,
             "mistral":    self._mistral,
@@ -283,6 +353,29 @@ class LLMProvider:
             "https://api.groq.com/openai/v1/chat/completions",
             key, model_id, messages, max_tokens, stream,
         )
+
+    # ── Hugging Face Inference Providers (free monthly credit) ─────────────────
+    def _hf(self, model, messages, max_tokens, stream):
+        key = _key("HF_TOKEN")
+        if not key:
+            raise RuntimeError("HF_TOKEN not set — create a read token at huggingface.co/settings/tokens")
+        hf_ids = {
+            "qwen2.5-coder-32b": "Qwen/Qwen2.5-Coder-32B-Instruct",
+            "llama-3.3-70b":     "meta-llama/Llama-3.3-70B-Instruct",
+        }
+        model_id = hf_ids.get(model.split("/", 1)[1], model.split("/", 1)[1])
+        return self._openai_compat(HF_ROUTER_URL, key, model_id, messages, max_tokens, stream)
+
+    # ── Local llama.cpp server (portable / offline) ─────────────────────────────
+    def _local(self, model, messages, max_tokens, stream):
+        base = local_url()
+        if not local_available(base):
+            raise RuntimeError(f"local model not running at {base} (start it with the APEX USB launcher)")
+        # Small local models have small context windows; keep the reply budget sane.
+        budget = min(max_tokens, int(os.getenv("APEX_LOCAL_MAX_TOKENS", "4096")))
+        return self._openai_compat(f"{base}/chat/completions", "local", os.getenv("APEX_LOCAL_MODEL", "local"),
+                                   messages, budget, stream,
+                                   timeout=float(os.getenv("APEX_LOCAL_TIMEOUT", "900")), retries=1)
 
     # ── Ollama (FREE / local) ──────────────────────────────────────────────────
     def _ollama(self, model, messages, max_tokens, stream):
@@ -355,7 +448,7 @@ class LLMProvider:
 
     # ── OpenAI-compat helper ───────────────────────────────────────────────────
     def _openai_compat(self, url, key, model_id, messages, max_tokens, stream,
-                       extra_headers: dict | None = None):
+                       extra_headers: dict | None = None, timeout: float = 180, retries: int = 3):
         import time as _time
         headers = {"Authorization": f"Bearer {key}"}
         if extra_headers:
@@ -365,10 +458,10 @@ class LLMProvider:
             "max_tokens": max_tokens, "temperature": self.temperature, "stream": stream,
         }
         last_err = None
-        for attempt in range(3):
+        for attempt in range(retries):
             try:
                 r = self._session.post(url, json=payload, headers=headers,
-                                       stream=stream, timeout=180)
+                                       stream=stream, timeout=timeout)
                 if r.status_code == 429 or r.status_code >= 500:
                     wait = (2 ** attempt) * 4  # 4s, 8s, 16s
                     log.warning(f"HTTP {r.status_code} from {model_id}, retry in {wait}s ({attempt+1}/3)")
@@ -394,7 +487,7 @@ class LLMProvider:
                 return _gen()
             except Exception as e:
                 last_err = str(e)
-                if attempt < 2:
+                if attempt < retries - 1:
                     _time.sleep(4 * (attempt + 1))
                 continue
-        raise RuntimeError(f"{model_id} failed after 3 attempts: {last_err}")
+        raise RuntimeError(f"{model_id} failed after {retries} attempts: {last_err}")

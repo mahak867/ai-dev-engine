@@ -398,8 +398,10 @@ def _iter_files(root: Path):
 @app.get("/api/health")
 async def health():
     s = get_settings()
+    from apex.ai import provider
+    runtime = await run_in_threadpool(provider.runtime_summary)
     return {"status": "ok", "public_demo": s.public_demo, "byok_providers": sorted(BYOK_PROVIDERS),
-            "auth_required": s.auth_required}
+            "auth_required": s.auth_required, "runtime": runtime}
 
 
 def _demo_forbidden():

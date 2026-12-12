@@ -225,14 +225,23 @@ def doctor_report() -> list[tuple[str, bool, str]]:
 
     from apex.execution.sandbox import docker_available
     rows = []
-    keys = {"Groq": "GROQ_API_KEY", "Qwen": "QWEN_API_KEY", "OpenRouter": "OPENROUTER_API_KEY",
-            "OpenAI-compatible": "OPENAI_API_KEY"}
+    from apex.ai import provider
+    keys = {"Groq": "GROQ_API_KEY", "Qwen": "QWEN_API_KEY", "Hugging Face": "HF_TOKEN",
+            "OpenRouter": "OPENROUTER_API_KEY", "OpenAI-compatible": "OPENAI_API_KEY"}
     found = [n for n, v in keys.items() if os.getenv(v)]
     if os.getenv("OPENAI_BASE_URL") and "OpenAI-compatible" not in found:
         found.append("OpenAI-compatible (local)")
     if os.getenv("OLLAMA_HOST") or shutil.which("ollama"):
         found.append("Ollama")
+    local_ok = provider.local_available()
+    if local_ok:
+        found.append("Local model")
     rows.append(("LLM provider", bool(found), ", ".join(found) or "none — set GROQ_API_KEY (free) or see `apex models`"))
+    rows.append(("Local model", local_ok,
+                 f"answering at {provider.local_url()}" if local_ok
+                 else "not running (optional) — start it with the APEX USB launcher"))
+    if provider.offline_mode():
+        rows.append(("Offline mode", True, "APEX_OFFLINE=1 — cloud providers skipped"))
     rows.append(("Pinned model", True, os.getenv("APEX_MODEL") or "not pinned (provider cascade)"))
     rows.append(("Docker sandbox", docker_available(),
                  "ready — enable with APEX_SANDBOX=docker" if docker_available() else "Docker not reachable (optional)"))

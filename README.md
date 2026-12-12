@@ -79,6 +79,31 @@ apex serve                    # or: GROQ_API_KEY=gsk_... docker compose up
 
 A live isometric office: each agent is a tiny worker who walks over to hand off work, talks in speech bubbles, and lights up the server racks when the sandbox runs. Click a worker to inspect their activity and token usage; click the floor to send them somewhere. After a run, a timeline shows who worked when (rejections outlined in red) with a scrubber to step through every event, and each agent's share of tokens is drawn as a bar. Tick **demo replay** to watch a run with no API key.
 
+### From a USB stick, on any laptop
+
+APEX can live on a USB stick with its own Python, its own local model and launchers for Windows, macOS and Linux. Plug it into any laptop, double-click, and the dashboard opens: no install, no admin rights, no internet needed.
+
+```bash
+# once, on a machine with internet (Python 3.10+); fills the stick for all four platforms
+python portable/prepare.py --dest /Volumes/MYUSB/APEX            # macOS
+python portable/prepare.py --dest E:\APEX --model coder-3b        # Windows, bigger model
+```
+
+Then on any laptop open the stick and run **Start APEX (Windows).bat**, **Start APEX (Mac).command** or **start-apex.sh**.
+
+- **Offline:** the launcher starts [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server` with a quantized Qwen2.5 Coder model from the stick and points every agent at it. Nothing leaves the laptop.
+- **Online:** put a free Groq key (or `HF_TOKEN`) in `keys.env` on the stick. With a network, cloud models answer first and the local model takes over if the connection drops. `--offline` forces local only.
+- Runs, agent memory and generated projects are saved in `data/` on the stick, so your work travels with it.
+
+| `--model` | Size | Laptop RAM |
+|---|---|---|
+| `tiny` (Qwen2.5 0.5B) | 0.5 GB | 4 GB |
+| `coder-1.5b` (default) | 1.1 GB | 8 GB |
+| `coder-3b` | 2.1 GB | 8 GB |
+| `coder-7b` | 4.7 GB (two files, FAT32-safe) | 16 GB |
+
+Every pull request builds the stick for Linux, macOS and Windows and starts it offline in CI ([`portable.yml`](.github/workflows/portable.yml)). Small local models are much weaker than the cloud ones at the full 9-agent pipeline, so use offline mode for drafts and small projects and the cloud when you have Wi-Fi. Without the stick, `APEX_LOCAL_URL=http://127.0.0.1:8080/v1` points APEX at any llama.cpp server you already run.
+
 ## Models
 
 | Provider | Set | Example model id |
@@ -86,10 +111,12 @@ A live isometric office: each agent is a tiny worker who walks over to hand off 
 | Groq (free tier) | `GROQ_API_KEY` | `groq/llama-3.3-70b` |
 | Qwen / DashScope | `QWEN_API_KEY` | `qwen/qwen-plus` |
 | OpenRouter | `OPENROUTER_API_KEY` | `or/kimi-k2` |
+| Hugging Face (free credit) | `HF_TOKEN` | `hf/qwen2.5-coder-32b` |
+| llama.cpp server (local, offline) | `APEX_LOCAL_URL` | `local/auto` |
 | Ollama (local) | `OLLAMA_HOST` | `ollama/qwen2.5-coder:32b` |
 | **Any OpenAI-compatible API** | `OPENAI_BASE_URL`, `OPENAI_API_KEY` | `openai/<model id>` |
 
-With no model chosen, providers are tried in order until one answers. Pin one for every agent with `APEX_MODEL=groq/llama-3.3-70b` or `apex.generate(..., model=...)`.
+With no model chosen, providers are tried in order until one answers, ending with the local model when one is running (`APEX_OFFLINE=1` uses only the local model). Pin one for every agent with `APEX_MODEL=groq/llama-3.3-70b` or `apex.generate(..., model=...)`.
 
 ## The 9 agents
 
@@ -163,6 +190,8 @@ Generated code and model output are untrusted (OWASP LLM05 / LLM06).
 | `APEX_SANDBOX_IMAGE` / `_MEMORY` / `_CPUS` / `_TIMEOUT` | Sandbox limits (default `python:3.12-slim`, 512m, 1 CPU, 120s) |
 | `APEX_SANDBOX_HEAL_ROUNDS` | Sandbox → SelfHealer retries (default 2). If a later round gets less far than an earlier one, the earlier files are kept |
 | `APEX_SYNTAX_REPAIR_ROUNDS` | Parser → SelfHealer retries for files that do not parse (default 1, `0` turns it off) |
+| `APEX_LOCAL_URL` / `APEX_OFFLINE` | Local llama.cpp server URL; `1` skips cloud providers |
+| `APEX_LOCAL_MAX_TOKENS` / `APEX_LOCAL_TIMEOUT` | Reply budget and timeout for the local model (4096 / 900s) |
 | `APEX_MEMORY_DIR` | Where lessons are stored (default `~/.apex/memory`) |
 | `APEX_HOST` / `APEX_PORT` / `APEX_API_TOKEN` | Server bind address and bearer token |
 | `APEX_ALLOWED_HOSTS` / `APEX_ALLOWED_ORIGINS` | Host and Origin allowlists (`.hf.space` and `https://*.hf.space` wildcards) |
@@ -188,6 +217,7 @@ apex/
   server.py · web/       FastAPI + WebSocket backend and the live office dashboard
   mcp_sdk.py             MCP server (official SDK; stdio and Streamable HTTP)
   evals/                 30-task benchmark, independent scoring, bootstrap statistics
+portable/                USB build script, launchers and the stdlib launcher (launch.py)
 examples/                runnable usage examples
 tests/                   unit, pipeline, security-boundary, sandbox (real Docker), MCP and demo tests
 ```
