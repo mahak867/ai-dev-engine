@@ -45,7 +45,8 @@ COMMIT_SYSTEM = (
 
 def _answer(agent: str, system: str, user: str, model: str, max_tokens: int = 1500) -> tuple[str, str]:
     llm = roles.provider_for(agent, model)
-    text = llm.complete([{"role": "system", "content": system}, {"role": "user", "content": user}],
+    from apex.memory.profile import with_profile
+    text = llm.complete([{"role": "system", "content": with_profile(system)}, {"role": "user", "content": user}],
                         max_tokens=max_tokens)
     return text.strip(), llm.last_model or roles.model_for(agent, model)
 

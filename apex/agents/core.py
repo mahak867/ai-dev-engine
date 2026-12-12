@@ -51,7 +51,8 @@ class Agent:
         raise NotImplementedError
 
     def _messages(self, system: str, user: str) -> list[dict]:
-        return [{"role": "system", "content": system},
+        from apex.memory.profile import with_profile
+        return [{"role": "system", "content": with_profile(system)},
                 {"role": "user",   "content": user}]
 
     def _parse_files(self, text: str) -> dict[str, str]:

@@ -129,3 +129,14 @@ async def dependencies(body: dict = Body(...)):
         return JSONResponse({"error": str(e)}, status_code=400)
     out = await _call(deps.audit, repo)
     return out if isinstance(out, JSONResponse) else out.to_dict()
+
+
+@router.get("/profile")
+async def user_profile():
+    """Read-only. Rules can only be added from the terminal (apex remember)."""
+    if (off := _off()) is not None:
+        return off
+    from apex.memory import profile
+    info = profile.summary()
+    info.pop("path", None)
+    return info
