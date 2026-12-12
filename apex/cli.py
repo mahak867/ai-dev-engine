@@ -341,6 +341,63 @@ def cmd_commit_msg(args: argparse.Namespace):
     _print_model(out["model"])
 
 
+def cmd_fix_tests(args: argparse.Namespace):
+    from apex.workspace import fixer
+    try:
+        out = fixer.fix_tests(args.repo, args.cmd, apply=args.apply, model=args.model, check_allowed=False)
+    except ValueError as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    if out.command:
+        print(dim("  ran: " + " ".join(out.command)))
+    if out.status in ("proposed", "fixed", "reverted") and out.diff:
+        print(out.diff)
+    if out.status in ("no_patch", "error") and out.before:
+        print(dim(out.before[-1500:]))
+    if out.after and out.status == "reverted":
+        print(dim(out.after[-1500:]))
+    colour = green if out.status in ("passed", "fixed") else (teal if out.status == "proposed" else red)
+    print(f"  {colour(out.note)}")
+    _print_model(out.model)
+    if out.status in ("reverted", "error"):
+        sys.exit(1)
+
+
+def cmd_write_tests(args: argparse.Namespace):
+    from apex.workspace import fixer, folders
+    try:
+        out = fixer.write_tests(args.file, save=args.save, model=args.model, repo=args.repo, check_allowed=False)
+    except (folders.NotAllowedError, ValueError) as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    if out["saved"]:
+        print(f"  {green('Saved')} {out['test_path']}")
+    else:
+        print(out["content"])
+        print(f"  {dim(out.get('note') or 'Add --save to write it to ' + out['test_path'])}")
+    _print_model(out["model"])
+
+
+def cmd_document(args: argparse.Namespace):
+    from apex.workspace import fixer, folders
+    try:
+        out = fixer.document(args.path, model=args.model, check_allowed=False)
+    except (folders.NotAllowedError, ValueError) as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    if args.out:
+        target = Path(args.out)
+        if target.exists():
+            print(f"  {red(target.name + ' already exists, so nothing was written.')}")
+            print(out["markdown"])
+        else:
+            target.write_text(out["markdown"], encoding="utf-8")
+            print(f"  {green('Saved')} {target}")
+    else:
+        print(out["markdown"])
+    _print_model(out["model"])
+
+
 def cmd_connect(args: argparse.Namespace):
     base = f"http://{args.host}:{args.port}/v1"
     print(f"\n  {bold('Use APEX as the AI in your editor')}  {muted('(start it first with `apex serve`)')}\n")
@@ -502,6 +559,25 @@ Examples:
     cm.add_argument("repo", nargs="?", default=".")
     cm.add_argument("--model", default="auto")
     cm.set_defaults(func=cmd_commit_msg)
+
+    ft = sub.add_parser("fix-tests", help="Run your tests and let the Debugger fix what fails (shows a diff first)")
+    ft.add_argument("repo", nargs="?", default=".")
+    ft.add_argument("--cmd", help='Test command, e.g. "pytest -q" (default: pytest or npm test)')
+    ft.add_argument("--apply", action="store_true",
+                    help="Write the patch and re-run; your files are put back unless the tests pass")
+    ft.add_argument("--model", default="auto")
+    ft.set_defaults(func=cmd_fix_tests)
+    wt = sub.add_parser("write-tests", help="Write tests for a file (Coder agent)")
+    wt.add_argument("file")
+    wt.add_argument("--repo", help="Project root, so tests go in its tests/ folder")
+    wt.add_argument("--save", action="store_true", help="Save as a new file (never overwrites)")
+    wt.add_argument("--model", default="auto")
+    wt.set_defaults(func=cmd_write_tests)
+    dc = sub.add_parser("document", help="Write a short guide to a file or folder (DocWriter agent)")
+    dc.add_argument("path")
+    dc.add_argument("--out", help="Save to this new Markdown file")
+    dc.add_argument("--model", default="auto")
+    dc.set_defaults(func=cmd_document)
 
     con = sub.add_parser("connect", help="Show how to plug APEX into your editor (Continue, Cursor, Aider)")
     con.add_argument("--host", default="127.0.0.1", help="Where `apex serve` runs")
