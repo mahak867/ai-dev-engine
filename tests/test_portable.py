@@ -223,6 +223,14 @@ class TestPrepare:
     def test_picks_the_cpu_llama_build(self, plat, name):
         assert prepare.pick_asset(self.ASSETS, prepare.PLATFORMS[plat]["llama"])["name"] == name
 
+    def test_pick_release_skips_one_still_uploading(self):
+        releases = [{"tag_name": "b7301", "assets": [{"name": "nightly-tag.txt"}]},
+                    {"tag_name": "b7300", "assets": self.ASSETS}]
+        pats = [prepare.PLATFORMS[p]["llama"] for p in ("win-x64", "linux-x64")]
+        assert prepare.pick_release(releases, pats)["tag_name"] == "b7300"
+        with pytest.raises(SystemExit, match="none of the last"):
+            prepare.pick_release(releases[:1], pats)
+
     def test_missing_asset_lists_what_exists(self):
         with pytest.raises(SystemExit, match="Assets:"):
             prepare.pick_asset(self.ASSETS, prepare.PLATFORMS["mac-x64"]["llama"])

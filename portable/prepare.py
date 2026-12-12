@@ -108,6 +108,18 @@ def python_asset_pattern(triple: str, version: str = PY_VERSION) -> str:
     return rf"cpython-{re.escape(version)}\.\d+\+\d+-{re.escape(triple)}-install_only_stripped\.tar\.gz"
 
 
+def pick_release(releases: list[dict], patterns: list[str]) -> dict:
+    """The newest release that has an asset for every pattern. llama.cpp publishes many
+    builds a day and the newest one is sometimes still uploading or holds only a tag file."""
+    for rel in releases:
+        if rel.get("draft"):
+            continue
+        names = [a.get("name", "") for a in rel.get("assets", [])]
+        if all(any(re.fullmatch(p, n) for n in names) for p in patterns):
+            return rel
+    raise SystemExit(f"none of the last {len(releases)} releases has assets for: {', '.join(patterns)}")
+
+
 def asset_sha256(asset: dict) -> str | None:
     digest = asset.get("digest") or ""
     return digest.split(":", 1)[1] if digest.startswith("sha256:") else None
@@ -133,9 +145,9 @@ def _get_json(url: str) -> dict | list:
         return json.load(r)
 
 
-def latest_release(repo: str) -> dict:
-    data = _get_json(f"https://api.github.com/repos/{repo}/releases/latest")
-    assert isinstance(data, dict)
+def recent_releases(repo: str, count: int = 15) -> list[dict]:
+    data = _get_json(f"https://api.github.com/repos/{repo}/releases?per_page={count}")
+    assert isinstance(data, list)
     return data
 
 
@@ -291,8 +303,9 @@ def main(argv: list[str] | None = None) -> int:
         cache = Path(args.cache).expanduser() if args.cache else Path(tmp) / "cache"
         wheel = build_apex_wheel(Path(tmp))
         manifest["apex"] = wheel.name
-        py_rel = latest_release("astral-sh/python-build-standalone")
-        llama_rel = latest_release("ggml-org/llama.cpp")
+        py_rel = pick_release(recent_releases("astral-sh/python-build-standalone", 5),
+                              [python_asset_pattern(PLATFORMS[p]["triple"]) for p in plats])
+        llama_rel = pick_release(recent_releases("ggml-org/llama.cpp"), [PLATFORMS[p]["llama"] for p in plats])
         manifest["llama_release"] = llama_rel.get("tag_name")
         for plat in plats:
             print(f"  [{plat}]")
