@@ -135,3 +135,21 @@ def test_folder_permission_and_empty_instruction(repo):
         jobs.run_job("x", repo)
     with pytest.raises(ValueError):
         jobs.run_job("  ", repo, check_allowed=False)
+
+
+def test_job_endpoint_proposes_with_file_text(repo, script, monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from apex.server import app
+    from apex.workspace import folders
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("APEX_WORKSPACE_DIR", str(tmp_path / "ws"))
+    c = TestClient(app, base_url="http://localhost:8000")
+    script["code"] = GOOD
+    assert c.post("/api/workspace/job", json={"instruction": "add mul", "repo": str(repo)}).status_code == 403
+    folders.add(repo)
+    r = c.post("/api/workspace/job", json={"instruction": "add mul", "repo": str(repo)}).json()
+    assert r["status"] == "proposed" and r["created"] == ["test_mul.py"]
+    assert "def mul" in r["contents"]["calc.py"] and "test_mul" in r["contents"]["test_mul.py"]
+    assert (repo / "calc.py").read_text() == CALC  # proposes only
+    assert c.post("/api/workspace/job", json={"instruction": "", "repo": str(repo)}).status_code == 400
