@@ -252,6 +252,14 @@ def build_server(host: str = "127.0.0.1", port: int = 8002) -> FastMCP:
         from apex.workspace import deps
         return (await _ws(deps.audit, repo[:1000])).to_dict()
 
+    @mcp.tool()
+    async def propose_repo_change(repo: str, instruction: str) -> dict:
+        """Repo-level job: the Planner picks files, the Coder writes the change and the Reviewer
+        checks it, for a repo in the allowed folders. Returns the diff only; nothing is written
+        (applying is done from the terminal with apex job --apply)."""
+        from apex.workspace import jobs
+        return (await _ws(jobs.run_job, _clip(instruction, 2000), repo[:1000])).to_dict()
+
     @mcp.resource("apex://profile")
     def user_profile() -> str:
         """The user's rules and observed coding habits (read-only; only the terminal changes it)."""
