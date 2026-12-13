@@ -198,7 +198,6 @@ class DockerSandbox:
                     continue  # no direct URLs / local paths
                 lines.append(line)
         lines += list(extra)
-        safe_req.write_text("\n".join(lines) + "\n", encoding="utf-8")
         target = py_root / DEPS_DIR
         argv = [
             os.environ.get("APEX_SANDBOX_PIP", shutil.which("pip3") or "pip"), "install", "-q",
@@ -207,14 +206,50 @@ class DockerSandbox:
             "--python-version", self.pyver, "--implementation", "cp",
             "--platform", "manylinux2014_x86_64", "--platform", "manylinux_2_28_x86_64",
             "--platform", "linux_x86_64", "--platform", "any",
-            "-r", str(safe_req),
         ]
-        r = run_argv(argv, py_root, timeout=300, env=minimal_env(passthrough=_PROXY_VARS))
-        try:
-            safe_req.unlink()
-        except OSError:
-            pass
-        return r
+        return self._pip_install(argv, lines, py_root, safe_req)
+
+    def _pip_install(self, argv: list[str], lines: list[str], cwd: Path, req_file: Path) -> ProcResult:
+        """Install ``lines`` with ``argv`` (a ``pip install ... --target`` command).
+
+        Generated projects often pin an old version that has no wheel for this Python
+        (SQLAlchemy 1.4, psycopg2), and one such line makes pip install nothing at all.
+        So when the whole set fails, each line is installed on its own, and a pinned line
+        that still fails is tried once without its version. The output names every line
+        that was relaxed or could not be installed.
+        """
+        def go(reqs: list[str]) -> ProcResult:
+            req_file.write_text("\n".join(reqs) + "\n", encoding="utf-8")
+            try:
+                return run_argv([*argv, "-r", str(req_file)], cwd, timeout=300,
+                                env=minimal_env(passthrough=_PROXY_VARS))
+            finally:
+                try:
+                    req_file.unlink()
+                except OSError:
+                    pass
+
+        r = go(lines)
+        if r.returncode == 0 or r.timed_out or self._offline(r) or not lines:
+            return r
+        seconds, relaxed, failed = r.duration, [], []
+        for line in lines[:30]:
+            one = r if len(lines) == 1 else go([line])
+            seconds += 0 if one is r else one.duration
+            if one.returncode == 0:
+                continue
+            bare = unpinned(line)
+            if bare != line:
+                again = go([bare])
+                seconds += again.duration
+                if again.returncode == 0:
+                    relaxed.append(f"{line} -> {bare}")
+                    continue
+            failed.append(line)
+        notes = [*(f"no wheel for this Python, used the newest instead: {x}" for x in relaxed),
+                 *(f"could not install: {x}" for x in failed)]
+        text = (r.stdout or r.error or "").strip()[-1500:]
+        return ProcResult("\n".join([text, *notes]).strip(), 1 if failed else 0, seconds)
 
     # ── high level: smoke test a generated project ───────────────────────────
     @staticmethod
@@ -295,7 +330,9 @@ class DockerSandbox:
                         f"importlib.import_module({entry!r}); print('import ok')")
                 rep.import_ok = step(f"import {entry}", self.run(work, ["python3", "-c", code], cwd=rel, timeout=30))
 
-            has_tests = any(py_root.rglob("test_*.py")) or any(py_root.rglob("*_test.py"))
+            # Only the project's own tests: installed packages in .apex-deps ship test files too.
+            has_tests = any(not _SKIP_DIRS.intersection(t.relative_to(py_root).parts)
+                            for pat in ("test_*.py", "*_test.py") for t in py_root.rglob(pat))
             if has_tests:
                 r = self.run(work, ["python3", "-m", "pytest", "-q", "--no-header", "-p", "no:cacheprovider",
                                     "-o", "addopts=", "--ignore", DEPS_DIR], cwd=rel)
@@ -307,6 +344,18 @@ class DockerSandbox:
         rep.seconds = round(_t.time() - t0, 2)
         return rep
 
+
+
+_REQ_NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*(?:\[[^\]]*\])?)")
+
+
+def unpinned(requirement: str) -> str:
+    """``SQLAlchemy==1.4.46; python_version>"3"`` -> ``SQLAlchemy; python_version>"3"``."""
+    m = _REQ_NAME.match(requirement)
+    if not m:
+        return requirement
+    marker = requirement.split(";", 1)[1].strip() if ";" in requirement else ""
+    return m.group(1) + (f"; {marker}" if marker else "")
 
 
 def _installed(requirement: str) -> bool:
@@ -365,14 +414,7 @@ class LocalRunner(DockerSandbox):
         missing = [x for x in [*lines, *extra] if not _installed(x)]
         if not missing:
             return ProcResult("all requirements already installed", 0, 0.0)
-        safe_req = py_root / ".apex-requirements.txt"
-        safe_req.write_text("\n".join(missing) + "\n", encoding="utf-8")
         argv = [sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-input",
-                "--no-compile", "--only-binary=:all:", "--target", str(py_root / DEPS_DIR), "-r", str(safe_req)]
-        r = run_argv(argv, py_root, timeout=300, env=minimal_env(passthrough=_PROXY_VARS))
-        try:
-            safe_req.unlink()
-        except OSError:
-            pass
-        return r
+                "--no-compile", "--only-binary=:all:", "--target", str(py_root / DEPS_DIR)]
+        return self._pip_install(argv, missing, py_root, py_root / ".apex-requirements.txt")
 

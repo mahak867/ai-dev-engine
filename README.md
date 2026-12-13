@@ -314,7 +314,25 @@ APEX_MODEL=groq/gpt-oss-120b APEX_SANDBOX=docker apex eval --sandbox   # writes 
 apex eval --self-test --limit 3                                         # offline check of the harness
 ```
 
-> **Results: not yet published for this version.** An earlier hackathon comparison (91 vs 100) was one task scored by the Reviewer agent itself, so it isn't evidence; this harness replaces it.
+### First results (13 Dec 2026)
+
+Six tasks on Groq's free `gpt-oss-20b`, paced to stay inside its free limits. Five were scored; the sixth was left out because Groq refused its calls (a rate limit says nothing about APEX).
+
+| Per task (mean of 5) | Single agent | Nine-agent team |
+|---|---:|---:|
+| Files with syntax errors | 3.0 | **0.0** |
+| Ruff findings (E9, F, B, S) | 31.6 | **7.6** |
+| Bandit HIGH / MEDIUM | 0 / 0 | 0 / 0 |
+| Includes tests | **100%** | 60% |
+| Sandbox: every check passes | 0% | **20%** |
+| Tokens | **2,741** | 31,137 |
+| Wall time | **27 s** | 330 s |
+
+The team removed every syntax error and three quarters of the lint findings, and was the only mode to produce a project that passed the sandbox. It costs about 11 times the tokens and 12 times the time, and it wrote tests less often. Five tasks is a small sample: the confidence intervals are in the run's `summary.md`.
+
+In both modes no app imported in the sandbox. Looking into it found two harness problems that cause exactly this: one pinned package with no wheel for Python 3.12 (such as `sqlalchemy==1.4.46`) made pip install nothing, and test files inside installed packages counted as the project's own tests. Both are fixed, and the benchmark now prints the first failing sandbox step for each task, so the next run will show how much of the gap they explain. The full 30-task run with `gpt-oss-120b` comes next.
+
+An earlier hackathon comparison (91 vs 100) was one task scored by the Reviewer agent itself, so it isn't evidence; this harness replaces it.
 
 ### Speed on your own machine
 
