@@ -170,5 +170,17 @@ def score_project(root: str | Path, *, sandbox: bool = False) -> dict:
             "deps_ok": rep.deps_ok, "compile_ok": rep.compile_ok, "import_ok": rep.import_ok,
             "tests_found": rep.tests_found, "tests_passed": rep.tests_passed,
             "tests_failed": rep.tests_failed, "seconds": rep.seconds,
+            "first_failure": first_failure(rep.steps),
         }
     return out
+
+
+def first_failure(steps: list[dict]) -> str:
+    """The first sandbox step that failed and the end of what it printed, so a run's log
+    says why an app didn't install, import or pass its tests."""
+    for st in steps:
+        if not st.get("ok"):
+            why = "timed out" if st.get("timed_out") else f"exit {st.get('returncode')}"
+            tail = "\n".join(str(st.get("output") or "").strip().splitlines()[-6:])
+            return f"{st.get('step')} ({why})" + (f"\n{tail}" if tail else "")
+    return ""

@@ -348,6 +348,9 @@ def main(argv=None) -> int:
                     f"files={row.get('files')} bandit_hi={row.get('bandit_high')} "
                     f"secrets={row.get('secrets')} tokens={row['usage']['total_tokens']}")
                 print(f"[{i}/{len(tasks)}] {mode:7s} {t['id']:20s} {status}", flush=True)
+                why = (row.get("sandbox") or {}).get("first_failure")
+                if why:
+                    print("      sandbox: " + why.replace("\n", "\n      | "), flush=True)
 
     summary = summarize(rows, meta)
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
