@@ -499,18 +499,37 @@ def cmd_speed(args: argparse.Namespace):
     sys.exit(0 if any(r.seconds is not None for r in rows) else 1)
 
 
-def cmd_job(args: argparse.Namespace):
-    from apex.workspace import jobs
-    try:
-        out = jobs.run_job(" ".join(args.instruction), args.repo, apply=args.apply, model=args.model,
-                           test_command=args.cmd, check_allowed=False)
-    except ValueError as e:
-        print(f"  {red(str(e))}")
-        sys.exit(2)
+def _edit_contents(contents: dict[str, str]) -> dict[str, str]:
+    """Open each proposed file in your editor and return what you saved."""
+    import shutil
+    import subprocess
+    import tempfile
+    editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or ("notepad" if os.name == "nt" else
+                                                                       shutil.which("nano") or "vi")
+    out = {}
+    with tempfile.TemporaryDirectory(prefix="apex-edit-") as tmp:
+        for rel, text in contents.items():
+            f = Path(tmp) / Path(rel).name
+            f.write_text(text, encoding="utf-8")
+            subprocess.run([*editor.split(), str(f)], check=False)
+            out[rel] = f.read_text(encoding="utf-8")
+    return out
+
+
+def _print_job(out) -> None:
     if out.summary:
         print(f"  Plan: {out.summary}")
     for s in out.steps:
         print(f"    - {s}")
+    if out.status == "planned":
+        if out.files:
+            print(f"  Change: {', '.join(out.files)}")
+        if out.created:
+            print(f"  Create: {', '.join(out.created)}")
+        if out.approach:
+            print(f"  Architect: {out.approach}")
+        for r in out.risks:
+            print(f"  {amber('Risk:')} {r}")
     if out.diff:
         print(out.diff)
     for n in out.review:
@@ -519,8 +538,145 @@ def cmd_job(args: argparse.Namespace):
         print(f"  Left out because they hold a secret: {', '.join(out.held)}")
     if out.test_output and out.tests == "failed":
         print(out.test_output)
+
+
+def cmd_job(args: argparse.Namespace):
+    from apex.workspace import jobs, project
+    root = Path(args.repo).resolve()
+    level = args.level or project.level(root)
+    plan = None
+    if args.go:
+        plan = project.load_plan(root)
+        if not plan:
+            print(f"  {red('No saved plan.')} Make one with apex job --plan \"...\".")
+            sys.exit(2)
+    instruction = " ".join(args.instruction or [])
+    if not instruction and not plan:
+        print(f"  {red('Say what the job is.')}")
+        sys.exit(2)
+    auto_write = args.apply or level in ("edits", "auto")
+    try:
+        out = jobs.run_job(instruction, root, apply=auto_write and not args.plan, model=args.model,
+                           test_command=args.cmd, check_allowed=False, plan_only=args.plan, plan=plan,
+                           commit=level == "auto" and not args.no_commit)
+    except ValueError as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    _print_job(out)
+    if out.status == "proposed" and sys.stdin.isatty() and not args.yes_no_prompt:
+        answer = input(f"  {bold('Write this change?')} [y]es, [n]o, [e]dit first: ").strip().lower()
+        if answer in ("e", "edit"):
+            out.contents = _edit_contents(out.contents)
+            answer = "y"
+        if answer in ("y", "yes"):
+            try:
+                out = jobs.apply_proposal(out, root, model=args.model, test_command=args.cmd,
+                                          check_allowed=False, commit=level == "auto" and not args.no_commit)
+            except ValueError as e:
+                print(f"  {red(str(e))}")
+                sys.exit(2)
+            if out.test_output and out.tests == "failed":
+                print(out.test_output)
+        else:
+            out.note = "Nothing was changed."
     print(f"  {out.note}")
-    sys.exit(0 if out.status in ("proposed", "applied") else 1)
+    meter = (out.usage or {}).get("meter")
+    if meter:
+        print(f"  {muted(meter)}")
+    sys.exit(0 if out.status in ("proposed", "applied", "planned") else 1)
+
+
+def cmd_undo(args: argparse.Namespace):
+    from apex.workspace import project
+    root = Path(args.repo).resolve()
+    if args.list:
+        cps = project.checkpoints(root)
+        if not cps:
+            print("  No checkpoints yet.")
+        for c in cps:
+            when = time.strftime("%d %b %H:%M", time.localtime(c["ts"] or 0))
+            print(f"  {bold(c['id'])}  {when}  {c['label'][:60]}  {muted(str(len(c['files'])) + ' files')}")
+        return
+    try:
+        out = project.undo(root, args.id)
+    except ValueError as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    print(f"  Put back {len(out['restored'])} file(s) from before \"{out['label'][:60]}\".")
+    if out["removed"]:
+        print(f"  Removed the files that run created: {', '.join(out['removed'])}")
+
+
+def cmd_mode(args: argparse.Namespace):
+    from apex.workspace import project
+    root = Path(args.repo).resolve()
+    if args.level:
+        try:
+            project.set_level(root, args.level)
+        except ValueError as e:
+            print(f"  {red(str(e))}")
+            sys.exit(2)
+    now = project.level(root)
+    for name, text in project.LEVELS.items():
+        mark = green("●") if name == now else muted("○")
+        print(f"  {mark} {bold(f'{name:<6}')} {text}")
+
+
+def cmd_log(args: argparse.Namespace):
+    from apex.workspace import project
+    entries = project.runs(Path(args.repo).resolve(), args.last)
+    if args.json:
+        print(json.dumps(entries, indent=2))
+        return
+    if not entries:
+        print("  No runs logged in this repo yet.")
+        return
+    total_tokens = sum(e.get("tokens") or 0 for e in entries)
+    costs = [e.get("cost_usd") for e in entries]
+    for e in entries:
+        when = time.strftime("%d %b %H:%M", time.localtime(e.get("ts") or 0))
+        print(f"  {muted(when)}  {e.get('kind', ''):<6} {e.get('status', ''):<9} {e.get('instruction', '')[:50]}")
+        print(f"      {muted(project.meter(e))}")
+    cost = f"${sum(c for c in costs if c is not None):.4f}" + ("" if all(c is not None for c in costs) else "+")
+    print(f"  {bold('Total')}: {total_tokens:,} tokens, {cost} over {len(entries)} runs")
+
+
+def cmd_notes(args: argparse.Namespace):
+    from apex.workspace import project
+    root = Path(args.repo).resolve()
+    if args.init:
+        print(f"  Wrote {project.init_notes(root)}. Every agent reads it before working on this repo.")
+        return
+    text = project.notes(root)
+    print(text or "  No APEX.md here yet. Run apex notes --init to start one.")
+
+
+def cmd_git(args: argparse.Namespace):
+    from apex.workspace import gitops
+    root = Path(args.repo).resolve()
+    try:
+        if not gitops.is_repo(root):
+            raise ValueError("This folder is not a git repo.")
+        if args.action == "branch":
+            print(f"  On {gitops.branch(root)}")
+        elif args.action == "commit":
+            res = gitops.commit(root, args.files, args.message or "", model=args.model)
+            print(f"  Committed {res['sha']}: {res['message'].splitlines()[0]}" if res["committed"] else f"  {res['note']}")
+        elif args.action == "push":
+            name = gitops.branch(root)
+            if input(f"  Push {name} to origin? [y/N] ").strip().lower() not in ("y", "yes"):
+                print("  Not pushed.")
+                return
+            print(f"  Pushed {gitops.push(root, name)}.")
+        elif args.action == "pr":
+            name = gitops.branch(root)
+            if input(f"  Open a draft pull request for {name}? [y/N] ").strip().lower() not in ("y", "yes"):
+                print("  No pull request opened.")
+                return
+            print(f"  {gitops.open_pr(root, args.title or name.replace('apex/', '').replace('-', ' '))}")
+    except ValueError as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
 
 
 def cmd_document(args: argparse.Namespace):
@@ -745,12 +901,48 @@ Examples:
     sp.set_defaults(func=cmd_speed)
 
     jb = sub.add_parser("job", help="Carry out one instruction across a repo (Planner, Coder, Reviewer; diff first)")
-    jb.add_argument("instruction", nargs="+")
+    jb.add_argument("instruction", nargs="*")
     jb.add_argument("--repo", default=".")
     jb.add_argument("--apply", action="store_true", help="Write it and run the tests; put files back if they fail")
+    jb.add_argument("--plan", action="store_true", help="Plan mode: Planner and Architect only, nothing changes")
+    jb.add_argument("--go", action="store_true", help="Carry out the plan saved by --plan")
+    jb.add_argument("--level", choices=["ask", "edits", "auto"], help="Permission level for this run")
+    jb.add_argument("--no-commit", action="store_true", help="At the auto level, don't commit")
+    jb.add_argument("--no-prompt", dest="yes_no_prompt", action="store_true", help="Don't ask; show the diff only")
     jb.add_argument("--cmd", help="Test command, if APEX can't find one")
     jb.add_argument("--model", default="auto")
     jb.set_defaults(func=cmd_job)
+
+    ud = sub.add_parser("undo", help="Put back the files from before the last agent run (or a checkpoint id)")
+    ud.add_argument("id", nargs="?")
+    ud.add_argument("--repo", default=".")
+    ud.add_argument("--list", action="store_true", help="List the checkpoints")
+    ud.set_defaults(func=cmd_undo)
+
+    md = sub.add_parser("mode", help="Permission level for this repo: ask, edits or auto")
+    md.add_argument("level", nargs="?", choices=["ask", "edits", "auto"])
+    md.add_argument("--repo", default=".")
+    md.set_defaults(func=cmd_mode)
+
+    lg = sub.add_parser("log", help="Run log: what each agent cost and how long it took")
+    lg.add_argument("--repo", default=".")
+    lg.add_argument("--last", type=int, default=20)
+    lg.add_argument("--json", action="store_true")
+    lg.set_defaults(func=cmd_log)
+
+    nt = sub.add_parser("notes", help="Show this repo's APEX.md, the notes every agent reads")
+    nt.add_argument("--repo", default=".")
+    nt.add_argument("--init", action="store_true", help="Start an APEX.md here")
+    nt.set_defaults(func=cmd_notes)
+
+    gt = sub.add_parser("git", help="Branch, commit (message by the DocWriter), push or open a PR")
+    gt.add_argument("action", choices=["branch", "commit", "push", "pr"])
+    gt.add_argument("files", nargs="*", help="Files to commit")
+    gt.add_argument("--repo", default=".")
+    gt.add_argument("-m", "--message", help="Commit message (otherwise the DocWriter writes one)")
+    gt.add_argument("--title", help="Pull request title")
+    gt.add_argument("--model", default="auto")
+    gt.set_defaults(func=cmd_git)
 
     dp = sub.add_parser("deps", help="Check pinned dependencies for known vulnerabilities (OSV, cached for offline)")
     dp.add_argument("repo", nargs="?", default=".")
