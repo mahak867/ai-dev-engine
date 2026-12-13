@@ -21,7 +21,7 @@ _SECRET_VARS = [
     "TOGETHER_API_KEY", "MISTRAL_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
     "APEX_API_TOKEN", "APEX_SANDBOX", "APEX_MODEL", "APEX_HOST", "APEX_ALLOWED_HOSTS",
     "APEX_ALLOWED_ORIGINS", "HF_TOKEN", "OLLAMA_HOST", "APEX_OLLAMA_MODEL", "APEX_OFFLINE",
-    "APEX_LOCAL_URL", "APEX_PROFILE", "APEX_DEPS_AUDIT",
+    "APEX_LOCAL_URL", "APEX_LOCAL_FAST_URL", "APEX_PROFILE", "APEX_DEPS_AUDIT",
 ]
 
 
@@ -40,6 +40,10 @@ def _hermetic_env(tmp_path_factory, monkeypatch):
     from apex.ai import provider, router
     router.clear_cache()
     provider._local_probe.clear()
+    # The stick's own model servers listen on 8678 and 8679 while it runs; a test must not
+    # find them, so the default points at a port nothing answers on. Tests that want a local
+    # server set APEX_LOCAL_URL themselves.
+    monkeypatch.setattr(provider, "DEFAULT_LOCAL_URL", "http://127.0.0.1:9/v1")
     monkeypatch.setattr(router, "online", lambda ttl=20.0: True)
     monkeypatch.setattr(router, "ollama_models", lambda ttl=15.0: [])
     # Most pipeline tests check what each of the nine agents does, so they get the whole team.
