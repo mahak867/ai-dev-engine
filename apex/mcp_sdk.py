@@ -196,7 +196,7 @@ def build_server(host: str = "127.0.0.1", port: int = 8002) -> FastMCP:
             with telemetry.track(tracker):
                 orch = Orchestrator(model="auto", on_event=on_event)
                 path = orch.generate_fullstack(name=name, request=request, output_dir=str(out_root))
-            files = sorted(str(p.relative_to(path)) for p in Path(path).rglob("*") if p.is_file())
+            files = sorted(p.relative_to(path).as_posix() for p in Path(path).rglob("*") if p.is_file())
             return {"path": path, "files": files, "quality_score": final.get("quality_score"),
                     "sandbox": orch.last_sandbox, "usage": tracker.summary(), "log": events[-40:]}
 

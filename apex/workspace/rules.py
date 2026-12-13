@@ -130,7 +130,12 @@ def looks_binary(chunk: bytes) -> bool:
         return False
     except UnicodeDecodeError as e:
         # A multi-byte character cut at the sniff boundary is still text.
-        return e.start < len(chunk) - 4
+        if e.start >= len(chunk) - 4:
+            return False
+    # Not UTF-8: text in a legacy code page (Windows-1252 and the like) has few
+    # control bytes; binary data has many.
+    control = sum(1 for b in chunk if b < 9 or 13 < b < 32)
+    return control > len(chunk) // 10
 
 
 def read_text(path: str | os.PathLike, limit: int = MAX_FILE_BYTES) -> str | None:
@@ -146,7 +151,10 @@ def read_text(path: str | os.PathLike, limit: int = MAX_FILE_BYTES) -> str | Non
     data = head + rest
     if len(data) > limit:
         return None
-    return data.decode("utf-8", errors="replace")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
 
 
 class GitIgnore:
