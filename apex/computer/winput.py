@@ -41,6 +41,10 @@ VK = {
     **{f"f{i}": 0x6F + i for i in range(1, 13)},
 }
 
+# SendInput flags for each button: (down, up).
+BUTTONS = {"left": (0x0002, 0x0004), "right": (0x0008, 0x0010), "middle": (0x0020, 0x0040)}
+HOLD = 0.12   # seconds to rest after pressing and before releasing, so the app sees a drag and a drop
+
 
 class _Win:
     """SendInput on Windows."""
@@ -96,10 +100,16 @@ class _Win:
         self.user32.SetCursorPos(int(x), int(y))
 
     def click(self, button: str = "left", clicks: int = 1) -> None:
-        down, up = {"left": (0x02, 0x04), "right": (0x08, 0x10), "middle": (0x20, 0x40)}[button]
+        down, up = BUTTONS[button]
         for _ in range(clicks):
             self._send(self._mouse(down), self._mouse(up))
             time.sleep(0.05)
+
+    def down(self, button: str = "left") -> None:
+        self._send(self._mouse(BUTTONS[button][0]))
+
+    def up(self, button: str = "left") -> None:
+        self._send(self._mouse(BUTTONS[button][1]))
 
     def scroll(self, notches: int) -> None:
         self._send(self._mouse(0x0800, 120 * notches))
@@ -148,6 +158,12 @@ class _PyAutoGUI:
     def click(self, button: str = "left", clicks: int = 1) -> None:
         self.g.click(button=button, clicks=clicks, interval=0.05)
 
+    def down(self, button: str = "left") -> None:
+        self.g.mouseDown(button=button)
+
+    def up(self, button: str = "left") -> None:
+        self.g.mouseUp(button=button)
+
     def scroll(self, notches: int) -> None:
         self.g.scroll(notches)
 
@@ -188,6 +204,31 @@ class Mouse:
     def click(self, x: int, y: int, button: str = "left", clicks: int = 1, duration: float = 0.35) -> None:
         self.glide(x, y, duration)
         self.b.click(button, clicks)
+
+    def drag(self, x0: int, y0: int, x1: int, y1: int, duration: float = 0.7, button: str = "left") -> None:
+        """Glide to ``x0,y0``, press, glide to ``x1,y1`` in small eased steps, and let go.
+
+        The corner fail-safe is checked before every step, and the button is always released,
+        even when the run is stopped halfway.
+        """
+        if self.b.position() != (x0, y0):
+            self.glide(x0, y0, duration / 2)
+        self.check()
+        pts = path((x0, y0), (x1, y1), max(duration, 0.2))   # enough steps for the app to see a drag
+        delay = duration / len(pts) if duration > 0 else 0
+        self.b.down(button)
+        try:
+            if duration > 0:
+                time.sleep(HOLD)
+            for px, py in pts:
+                self.check()
+                self.b.move(px, py)
+                if delay:
+                    time.sleep(delay)
+            if duration > 0:
+                time.sleep(HOLD)
+        finally:
+            self.b.up(button)
 
     def write(self, text: str) -> None:
         self.check()

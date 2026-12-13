@@ -56,6 +56,8 @@ STEP_SYSTEM = {
         '"right_click")\n'
         '{"action": "type", "text": "...", "ref": 2, "submit": false}   (ref or cell optional: types where '
         "the cursor is)\n"
+        '{"action": "drag", "from": 4, "to": "C7"}   (from and to are each a control number, a cell or '
+        '[x, y]: use drag to move a file between folders)\n'
         '{"action": "key", "key": "ctrl+l"} | {"action": "scroll", "dy": 600} | {"action": "wait", '
         '"seconds": 2}\n'
         '{"action": "ask", "question": "..."} | {"action": "done", "answer": "what you found or did"}\n'
@@ -142,6 +144,17 @@ def _label(mode: str, snap: dict[str, Any], ref: Any) -> str:
         return label_of(snap, ref)
     from apex.computer.desktop import label_of as dlabel
     return dlabel(snap, ref)
+
+
+def _target_ref(mode: str, kind: str, action: dict[str, Any]) -> Any:
+    """The control a step acts on; for a drag, the place it ends, which is what makes it risky."""
+    if kind != "drag" or mode != "desktop":
+        return action.get("ref")
+    from apex.computer.desktop import place
+    try:
+        return place(action.get("to")).get("ref")
+    except (TypeError, ValueError):
+        return None
 
 
 def _picture(mode: str, snap: dict[str, Any]) -> list[dict] | None:
@@ -282,7 +295,7 @@ def run(task: str, driver: Any, *, mode: str = "browser", model: str = "auto", s
                 history.append(f"{n}. asked the user: {q} -> {reply}")
                 continue
 
-            label = _label(mode, snap, action.get("ref"))
+            label = _label(mode, snap, _target_ref(mode, kind, action))
             sig = json.dumps(action, sort_keys=True)
             last = (last + [sig])[-3:]
             if len(last) == 3 and len(set(last)) == 1:

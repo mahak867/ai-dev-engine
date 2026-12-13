@@ -26,6 +26,7 @@ RISKY = re.compile(
     r"change password|save card|add card)\b", re.I)
 SECRET_FIELD = re.compile(r"(password|passcode|pin|otp|one.?time|cvv|cvc|card.?number|security code|"
                           r"secret|api.?key|token|ssn)", re.I)
+BIN = re.compile(r"\b(recycle bin|bin|trash|wastebasket|deleted items)\b", re.I)
 RISKY_KEYS = {"delete", "del", "shift+delete", "ctrl+enter", "cmd+enter", "ctrl+s", "cmd+s"}
 
 
@@ -114,6 +115,14 @@ def risky(action: dict, label: str = "", url: str = "") -> str | None:
         hit = RISKY.search(label) or RISKY.search(str(action.get("why", "")))
         if hit:
             return f"{hit.group(0).lower()} ({label.strip()[:60] or 'this control'})"
+    if kind == "drag":
+        why = str(action.get("why", ""))
+        hit = BIN.search(label) or BIN.search(why)
+        if hit:
+            return f"move it to the bin ({label.strip()[:60] or hit.group(0)})"
+        hit = RISKY.search(label) or RISKY.search(why)
+        if hit:
+            return f"{hit.group(0).lower()} ({label.strip()[:60] or 'this drag'})"
     if kind == "goto":
         path = urlparse(str(action.get("url", ""))).path.lower()
         if re.search(r"(checkout|/pay|/delete|/logout|/signout|/unsubscribe)", path):
