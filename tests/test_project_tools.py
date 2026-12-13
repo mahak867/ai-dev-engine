@@ -85,7 +85,7 @@ def test_plan_mode_changes_nothing_and_saves_the_plan(repo, script):
     assert (repo / "calc.py").read_text() == CALC and not (repo / "test_mul.py").exists()
     saved = project.load_plan(repo)
     assert saved["instruction"] == "add a mul function to calc" and saved["edit"] == ["calc.py"]
-    assert (repo / ".apex" / ".gitignore").read_text() == "*\n"
+    assert (repo / ".apex" / ".gitignore").read_text().startswith("*\n")
 
 
 def test_go_carries_out_the_saved_plan_without_planning_again(repo, script, monkeypatch):

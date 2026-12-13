@@ -8,7 +8,8 @@
 * ``.apex/runs.jsonl``: one line per run with what each agent cost and how long it took.
 * ``.apex/plan.json``: the last plan from plan mode, waiting for your okay.
 
-``.apex/`` writes its own ``.gitignore`` so none of it is committed by accident.
+``.apex/`` writes its own ``.gitignore`` so none of it is committed by accident, apart from
+``.apex/skills/``, which a team may want to share.
 """
 from __future__ import annotations
 
@@ -37,7 +38,8 @@ def state_dir(root: str | os.PathLike, create: bool = False) -> Path:
     d = Path(root) / ".apex"
     if create and not d.is_dir():
         d.mkdir(parents=True, exist_ok=True)
-        (d / ".gitignore").write_text("*\n", encoding="utf-8")
+        # Ignore APEX's own state, but let a repo share its skills.
+        (d / ".gitignore").write_text("*\n!skills/\n!skills/*.md\n", encoding="utf-8")
     return d
 
 
