@@ -1,0 +1,102 @@
+# Every night APEX solves the personal eval (10 real-work-style tasks with hidden tests)
+# and a few SWE-bench Lite issues, and appends the score to the eval-history branch, so
+# each change shows whether APEX got better or worse. Needs a Groq key saved as
+# GROQ_API_KEY, GROQ_API_KEY_1 or GROQ_API_KEY_2; without one it skips with a note.
+name: Nightly eval
+
+on:
+  schedule:
+    - cron: "30 21 * * *"   # 3:00 AM IST, while nobody is using the free allowance
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Model to test
+        default: groq/qwen3.8-27b
+      swe_count:
+        description: SWE-bench Lite issues to run (0 to skip, 20 for all)
+        default: "3"
+      pause:
+        description: Seconds between tasks (rate limits)
+        default: "20"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly-eval
+  cancel-in-progress: false
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      GROQ_API_KEY_1: ${{ secrets.GROQ_API_KEY_1 }}
+      GROQ_API_KEY_2: ${{ secrets.GROQ_API_KEY_2 || secrets.GROQ_AP_KEY_2 }}
+      MODEL: ${{ inputs.model || 'groq/qwen3.8-27b' }}
+      SWE_COUNT: ${{ inputs.swe_count || '3' }}
+      PAUSE: ${{ inputs.pause || '20' }}
+      APEX_TEAM: auto
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Check for a key
+        id: key
+        run: |
+          if [ -z "$GROQ_API_KEY$GROQ_API_KEY_1$GROQ_API_KEY_2" ]; then
+            echo "No Groq key saved, so tonight's eval was skipped." >> "$GITHUB_STEP_SUMMARY"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.key.outputs.ok == 'true'
+        run: pip install -e ".[eval]"
+      - name: Fetch the score history
+        if: steps.key.outputs.ok == 'true'
+        run: |
+          mkdir -p history
+          if git fetch -q --depth 1 origin eval-history; then
+            git --work-tree=history checkout FETCH_HEAD -- . 2>/dev/null || true
+            git reset -q
+          fi
+      - name: Personal eval
+        if: steps.key.outputs.ok == 'true'
+        run: |
+          python -m apex.evals.personal --model "$MODEL" --pause "$PAUSE" \
+            --json personal.json --history history/personal.jsonl --commit "$GITHUB_SHA"
+      - name: SWE-bench Lite
+        if: steps.key.outputs.ok == 'true' && env.SWE_COUNT != '0'
+        continue-on-error: true
+        run: |
+          pip install swebench datasets
+          python -m apex.evals.swebench_lite --model "$MODEL" --count "$SWE_COUNT" \
+            --pause "$PAUSE" --json swe.json
+          python - <<'PY'
+          import json, os, time
+          s = json.load(open("swe.json"))
+          entry = {"date": time.strftime("%Y-%m-%d"), "commit": os.environ["GITHUB_SHA"][:7],
+                   "model": s["model"], "n": s["n"], "resolved": s["resolved"], "tasks": s["tasks"]}
+          with open("history/swebench.jsonl", "a") as f:
+              f.write(json.dumps(entry) + "\n")
+          PY
+      - name: Save the score history
+        if: steps.key.outputs.ok == 'true' && always()
+        run: |
+          cd history
+          [ -n "$(ls -A)" ] || exit 0
+          git init -q
+          git checkout -q -b eval-history
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "Nightly eval $(date -u +%F) at ${GITHUB_SHA::7}"
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          if git fetch -q --depth 1 origin eval-history; then
+            git reset -q --soft FETCH_HEAD
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -qm "Nightly eval $(date -u +%F) at ${GITHUB_SHA::7}" || exit 0
+          fi
+          git push -q origin eval-history

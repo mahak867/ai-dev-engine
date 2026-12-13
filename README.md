@@ -345,6 +345,20 @@ In both modes no app imported in the sandbox. Looking into it found two harness 
 
 An earlier hackathon comparison (91 vs 100) was one task scored by the Reviewer agent itself, so it isn't evidence; this harness replaces it.
 
+### Every night, on your kind of work
+
+A nightly workflow keeps APEX honest on work that looks like yours, not only on the benchmark:
+
+- **Personal eval:** 10 small repos with real-work-style tasks (bug fixes, a refactor, a feature, a security fix, from a health scan's bounds check to a legal-aid matcher), each graded by hidden tests APEX never sees.
+- **SWE-bench Lite:** 20 fixed real GitHub issues from Django, Flask, requests, pytest, SymPy and Astropy, a few each night in turn, graded by the official SWE-bench harness.
+
+Every score is appended to the `eval-history` branch, and the run summary shows the change since the last night and which tasks flipped.
+
+```bash
+python -m apex.evals.personal --history history/personal.jsonl      # the personal eval on your machine
+python -m apex.evals.swebench_lite --count 20                        # all 20 issues (needs Docker)
+```
+
 ### Speed on your own machine
 
 ```bash
