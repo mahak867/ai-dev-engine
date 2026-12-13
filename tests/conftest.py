@@ -1,8 +1,8 @@
-"""
+﻿"""
 Hermetic test environment.
 
 Every test gets a throwaway HOME and APEX_MEMORY_DIR, no provider API keys,
-and fresh server settings — so running the suite never writes to the real
+and fresh server settings â€” so running the suite never writes to the real
 ~/.apex/memory and never reaches a paid model.
 """
 import os
@@ -63,3 +63,12 @@ def _no_osv_network():
     deps.set_transport(offline)
     yield
     deps.set_transport(None)
+
+
+def pytest_configure(config):
+    """On Windows the default temp folder is inside AppData, which APEX never reads,
+    so tests that point APEX at tmp_path would be refused. Use a folder APEX may read."""
+    import os
+    from pathlib import Path
+    if os.name == "nt" and not config.option.basetemp:
+        config.option.basetemp = str(Path.home() / "apex-pytest-tmp")
