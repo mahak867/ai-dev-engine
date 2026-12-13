@@ -83,7 +83,11 @@ jobs:
         if: matrix.browser == 'chromium'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
-        run: python -m playwright install --with-deps chromium
+        # Some runner images list Microsoft's package source, which can answer 403 and
+        # stop apt before Chromium's system libraries are installed. Nothing here needs it.
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          python -m playwright install --with-deps chromium
       - name: Drive a real browser
         env:
           APEX_REQUIRE_BROWSER: ${{ matrix.browser }}

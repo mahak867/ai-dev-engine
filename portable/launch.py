@@ -244,6 +244,20 @@ def wait_http(url: str, timeout: float, proc: subprocess.Popen | None = None) ->
     return False
 
 
+# apex commands that call a model. Anything else (folders, search, log, notes...) runs
+# at once without loading one.
+MODEL_COMMANDS = {"generate", "edit", "audit", "ask", "look", "explain", "review", "commit-msg",
+                  "fix-tests", "write-tests", "document", "job", "code", "research", "browse",
+                  "computer", "bg", "eval", "git", "profile"}
+
+
+def needs_model(apex_args: list[str]) -> bool:
+    words = [a for a in apex_args if not a.startswith("-")]
+    if not words or words[0] not in MODEL_COMMANDS:
+        return False
+    return not (words[0] == "computer" and words[1:2] in (["sites"], ["apps"]))
+
+
 def choose_mode(have_local: bool, have_keys: bool, online: bool, force_offline: bool) -> str:
     """offline (local only) / online (cloud first, local fallback) / cloud / none."""
     if force_offline or not (have_keys and online):
@@ -433,7 +447,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.connect:
         return subprocess.run([str(python), "-m", "apex", "connect", "--port", str(args.port)], env=env).returncode
-    if args.apex is not None:
+    if args.apex is not None and not needs_model(args.apex):
+        return subprocess.run([str(python), "-m", "apex", *args.apex], env=env).returncode
+    if args.apex is not None and wait_http(f"http://127.0.0.1:{LOCAL_PORT}/health", 2):
+        # The dashboard window already has the model loaded: use it.
+        env["APEX_LOCAL_URL"] = f"http://127.0.0.1:{LOCAL_PORT}/v1"
         return subprocess.run([str(python), "-m", "apex", *args.apex], env=env).returncode
 
     llama: subprocess.Popen | None = None
@@ -558,6 +576,10 @@ def main(argv: list[str] | None = None) -> int:
             r = subprocess.run([str(python), "-c", probe], env=env, timeout=600)
             if r.returncode != 0:
                 return r.returncode
+
+        if args.apex is not None:
+            # No dashboard open: the model above was started just for this command.
+            return subprocess.run([str(python), "-m", "apex", *args.apex], env=env).returncode
 
         port = free_port(args.port)
         env["APEX_PORT"] = str(port)

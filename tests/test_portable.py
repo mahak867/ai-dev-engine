@@ -187,6 +187,18 @@ class TestLauncher:
     def test_choose_mode(self, local, keys, online, force, mode):
         assert launch.choose_mode(local, keys, online, force) == mode
 
+    @pytest.mark.parametrize("words,needs", [
+        (["computer", "open my Downloads folder"], True),
+        (["computer", "sites"], False),
+        (["computer", "apps", "add", "Notepad"], False),
+        (["ask", "where is login handled?"], True),
+        (["folders", "home"], False),
+        (["--help"], False),
+        (["log"], False),
+    ])
+    def test_apex_command_loads_the_model_only_when_it_needs_one(self, words, needs):
+        assert launch.needs_model(words) is needs
+
     def test_free_port_returns_a_bindable_port(self):
         port = launch.free_port(8678)
         assert 1 <= port <= 65535
