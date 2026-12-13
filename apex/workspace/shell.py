@@ -58,6 +58,9 @@ HELP = {
     "/commit [files]": "commit (message by the DocWriter)",
     "/push": "push this branch (asks first)",
     "/pr": "open a draft pull request (asks first)",
+    "/research <question>": "web search and reading, answer with sources (--local: your files)",
+    "/bg <task>": "run a job in the background; /bg alone lists them",
+    "/tools [task]": "list MCP tools, or let the Executor use them for a task",
     "/log": "tokens, cost and time per agent for recent runs",
     "/notes": "show this repo's APEX.md",
     "/skills": "list your skills; /skill save <name> <prompt> saves one",
@@ -301,6 +304,33 @@ class Session:
             body = " ".join(a for a in args[2:] if a not in ("--job", "--personal"))
             path = skills.save(self.root, args[1], body, kind=kind, personal="--personal" in args)
             self.say(f"Saved /{args[1]} in {path}.")
+        elif cmd == "/research":
+            from apex.tools import research
+            local = "--local" in args
+            q = rest.replace("--local", "").strip()
+            out = research.research(q, model=self.model, local=local, say=self.say)
+            self.say(out["answer"] or out["note"])
+            for src in out["sources"]:
+                self.say(f"[{src['n']}] {src['title'][:70]}  {src['url']}")
+            self.remember("user", f"Research: {q}")
+            self.remember("assistant", out["answer"][:3000])
+        elif cmd == "/bg":
+            from apex.tools import background
+            if rest:
+                job = background.submit(self.root, rest, model=self.model)
+                self.say(f"Started {job['id']} in the background. You'll get a notification when it's done.")
+            else:
+                for job in background.jobs_list(self.root)[:10]:
+                    self.say(f"{job['id']}  {job.get('result') or job.get('state'):<10} {job['instruction'][:60]}")
+        elif cmd == "/tools":
+            from apex.tools import mcp_client
+            if rest:
+                yes = lambda q: self.ask(q + " [y/N] ").strip().lower() in ("y", "yes")  # noqa: E731
+                out = mcp_client.run_with_tools(rest, model=self.model, confirm=yes, say=self.say)
+                self.say(out["answer"] or out["note"])
+            else:
+                srv = mcp_client.servers()
+                self.say(", ".join(srv) if srv else "No MCP servers yet. Add one with `apex tools add`.")
         elif cmd == "/model":
             if args:
                 self.model = args[0]

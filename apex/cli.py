@@ -591,6 +591,106 @@ def cmd_code(args: argparse.Namespace):
     shell.run(args.repo, args.model, edit=_edit_contents)
 
 
+def cmd_research(args: argparse.Namespace):
+    from apex.tools import research
+    q = " ".join(args.question)
+    try:
+        out = research.research(q, model=args.model, local=args.local, say=lambda m: print(f"  {muted(m)}"))
+    except ValueError as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    if not out["sources"]:
+        print(f"  {out['note']}")
+        sys.exit(1)
+    print(out["answer"])
+    print()
+    for s in out["sources"]:
+        print(f"  [{s['n']}] {s['title'][:70]}  {muted(s['url'])}")
+    if args.save:
+        Path(args.save).write_text(research.as_markdown(out, q), encoding="utf-8")
+        print(f"  Saved to {args.save}")
+
+
+def cmd_tools(args: argparse.Namespace):
+    import json as _json
+
+    from apex.tools import mcp_client
+    try:
+        if args.action == "list":
+            found = mcp_client.servers()
+            if not found:
+                print("  No MCP servers yet. Add one: apex tools add github -- npx -y @modelcontextprotocol/server-github")
+                print(f"  {muted('Config: ' + str(mcp_client.config_path()))}")
+            for name, srv in found.items():
+                print(f"  {bold(name)}  {srv.url or ' '.join([srv.command, *srv.args])}")
+                if args.detail:
+                    for tool in mcp_client.list_tools(name):
+                        mark = green("trusted") if tool["trusted"] else muted("asks first")
+                        print(f"      {tool['name']:<28} {mark}  {tool['description'][:70]}")
+        elif args.action == "add":
+            if not args.name:
+                raise ValueError("Name the server, e.g. apex tools add github -- npx -y @modelcontextprotocol/server-github")
+            cmd = args.rest[1:] if args.rest[:1] == ["--"] else args.rest
+            srv = mcp_client.add(args.name, command=cmd[0] if cmd else "", args=cmd[1:], url=args.url or "",
+                                 trust=args.trust)
+            print(f"  Added {srv.name}. Secrets for it go in the \"env\" block of {mcp_client.config_path()}.")
+        elif args.action == "remove":
+            print("  Removed." if mcp_client.remove(args.name or "") else "  No server by that name.")
+        elif args.action == "call":
+            if len(args.rest) < 1 or not args.name:
+                raise ValueError("Use: apex tools call <server> <tool> '{\"arg\": 1}'")
+            payload = _json.loads(args.rest[1]) if len(args.rest) > 1 else {}
+            print(mcp_client.call(args.name, args.rest[0], payload, confirm=_yes))
+        elif args.action == "run":
+            task = " ".join(([args.name] if args.name else []) + args.rest)
+            out = mcp_client.run_with_tools(task, model=args.model, confirm=_yes,
+                                            say=lambda m: print(f"  {muted(m)}"))
+            print(out["answer"] or out["note"])
+    except (ValueError, OSError) as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+
+
+def _yes(question: str) -> bool:
+    if not sys.stdin.isatty():
+        return False
+    return input(f"  {question} [y/N] ").strip().lower() in ("y", "yes")
+
+
+def cmd_bg(args: argparse.Namespace):
+    from apex.tools import background
+    root = Path(args.repo).resolve()
+    words = args.words
+    try:
+        if not words or words[0] == "list":
+            entries = background.jobs_list(root)
+            if not entries:
+                print("  No background jobs here.")
+            for s in entries:
+                state = s.get("result") or s.get("state")
+                print(f"  {bold(s['id'])}  {state:<10} {s['instruction'][:60]}")
+        elif words[0] == "show" and len(words) > 1:
+            s = background.show(root, words[1])
+            print(f"  {s['instruction']}\n  {s.get('state')}: {s.get('note', '')}")
+            detail = s.get("result_detail") or {}
+            if detail.get("diff"):
+                print(detail["diff"])
+            if s.get("meter"):
+                print(f"  {muted(s['meter'])}")
+        elif words[0] == "apply" and len(words) > 1:
+            out = background.apply(root, words[1], model=args.model)
+            print(f"  {out.note}")
+        elif words[0] == "cancel" and len(words) > 1:
+            print("  Stopped." if background.cancel(root, words[1]) else "  That job isn't running.")
+        else:
+            s = background.submit(root, " ".join(words), model=args.model, test_command=args.cmd)
+            print(f"  Started {bold(s['id'])} in the background (level {s['level']}). "
+                  "You'll get a notification when it's done; apex bg list shows progress.")
+    except ValueError as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+
+
 def cmd_undo(args: argparse.Namespace):
     from apex.workspace import project
     root = Path(args.repo).resolve()
@@ -922,6 +1022,30 @@ Examples:
     cd.add_argument("repo", nargs="?", default=".")
     cd.add_argument("--model", default="auto")
     cd.set_defaults(func=cmd_code)
+
+    rs = sub.add_parser("research", help="Research mode: web search and page reading, answer with sources")
+    rs.add_argument("question", nargs="+")
+    rs.add_argument("--local", action="store_true", help="Offline: answer from your indexed folders")
+    rs.add_argument("--save", help="Also write the answer and sources to this Markdown file")
+    rs.add_argument("--model", default="auto")
+    rs.set_defaults(func=cmd_research)
+
+    tl = sub.add_parser("tools", help="MCP servers the agents can call (list, add, remove, call, run)")
+    tl.add_argument("action", choices=["list", "add", "remove", "call", "run"], nargs="?", default="list")
+    tl.add_argument("name", nargs="?")
+    tl.add_argument("rest", nargs=argparse.REMAINDER)
+    tl.add_argument("--url", help="For add: a remote MCP server's https address")
+    tl.add_argument("--trust", nargs="*", default=None, help="For add: tool names (globs) that may run without asking")
+    tl.add_argument("--detail", action="store_true", help="For list: show each server's tools")
+    tl.add_argument("--model", default="auto")
+    tl.set_defaults(func=cmd_tools)
+
+    bg = sub.add_parser("bg", help="Background jobs: apex bg \"task\" | list | show ID | apply ID | cancel ID")
+    bg.add_argument("words", nargs="*")
+    bg.add_argument("--repo", default=".")
+    bg.add_argument("--cmd", help="Test command, if APEX can't find one")
+    bg.add_argument("--model", default="auto")
+    bg.set_defaults(func=cmd_bg)
 
     ud = sub.add_parser("undo", help="Put back the files from before the last agent run (or a checkpoint id)")
     ud.add_argument("id", nargs="?")
