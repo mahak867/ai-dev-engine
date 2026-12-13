@@ -1,8 +1,8 @@
-﻿"""
+"""
 Hermetic test environment.
 
 Every test gets a throwaway HOME and APEX_MEMORY_DIR, no provider API keys,
-and fresh server settings â€” so running the suite never writes to the real
+and fresh server settings — so running the suite never writes to the real
 ~/.apex/memory and never reaches a paid model.
 """
 import os
