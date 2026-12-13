@@ -332,6 +332,32 @@ examples/                runnable usage examples
 tests/                   unit, pipeline, security-boundary, sandbox (real Docker), MCP and demo tests
 ```
 
+## What's next
+
+Planned, not built yet. Each keeps the same nine agents rather than adding a tenth.
+
+- **Voice and screenshots.** Ask out loud and paste a screenshot into a question, online or offline.
+- **Claude Code style workflow**, with the nine agents doing the work:
+  - **Terminal mode:** `apex` works inside any project folder, alongside the dashboard and VS Code.
+  - **Edits as diffs:** every change is shown before it's written, to approve, reject or edit.
+  - **Plan mode:** the Planner and Architect lay out the plan first, and nothing changes until you approve it.
+  - **Permission levels per project:** ask every time, auto-approve edits, or full auto.
+  - **Undo checkpoints:** roll back any agent run in one step.
+  - **Git built in:** branch, commit message, push and pull request from the pipeline.
+  - **APEX.md:** a notes file per repo that Memory reads, so the agents follow the project's own rules.
+  - **Skills and slash commands:** saved recipes such as `/review` or `/test`, and your own.
+  - **MCP tools:** agents call MCP servers such as GitHub or a database, as well as serving MCP themselves.
+  - **Long jobs:** Memory summarises old context so big tasks don't run out of room.
+  - **Research mode:** web search plus page reading, with sources cited.
+  - **Background jobs:** queue tasks and get notified when they finish.
+  - **Run log and token meter:** what each agent cost and how long it took, per run.
+- **Browser and desktop use.** APEX works through a task on your machine the way a person would: look, act, check the result.
+  - **Browser:** Playwright drives a real Chrome or Edge, reading the page as text first and taking a screenshot only when the text isn't enough. Works offline.
+  - **Desktop:** screenshots plus mouse and keyboard control, using Windows accessibility information to find buttons and fields by name.
+  - **Agents:** the Planner splits the job into steps, the Executor performs each action, the Reviewer checks every step against the screen, and the SelfHealer retries when a page or window changes.
+  - **Models:** offline, Gemma 4 reads screenshots on the stick; online, a Groq vision model makes each step fast. Text-first browsing keeps offline runs usable on a laptop CPU.
+  - **Safety:** it only touches the apps and sites you allow, and stops to ask you before anything that sends, pays, deletes or signs in.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). In short: `pip install -e ".[server,mcp,eval,dev]"`, then `ruff check .`, `mypy` and `pytest --cov` must pass. No API key is needed to run the tests.
