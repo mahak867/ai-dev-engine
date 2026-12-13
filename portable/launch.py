@@ -144,16 +144,52 @@ def cpu_threads(logical: int | None = None, machine: str | None = None) -> tuple
 
 
 def llama_args(binary: Path, model: Path, port: int, ctx: int, alias: str, threads: tuple[int, int],
-               mmproj: Path | None = None) -> list[str]:
+               mmproj: Path | None = None, gpu: bool = False) -> list[str]:
     args = [str(binary), "-m", str(model), "--host", "127.0.0.1", "--port", str(port), "-c", str(ctx),
             "--alias", alias, "-t", str(threads[0]), "-tb", str(threads[1]), "--jinja",
             # Thinking models (Qwen3.5, Gemma 4) would spend minutes reasoning on a CPU before
             # answering; the agents already plan in steps, so answer directly. The budget stops
             # Qwen; Gemma 4's template only skips its thinking when told so.
             "--reasoning-budget", "0", "--chat-template-kwargs", '{"enable_thinking": false}']
+    # Reuse what the model already read when the next request opens with the same text (a
+    # review round, a follow-up question), instead of reading it all again.
+    args += ["--cache-reuse", "256"]
+    if gpu:                          # the Vulkan build: put every layer on the graphics chip
+        args += ["-ngl", "99"]
     if mmproj:                       # the model's vision file: screenshots work offline
         args += ["--mmproj", str(mmproj)]
     return args
+
+
+def vulkan_present(system: str | None = None) -> bool:
+    """Whether this laptop can run the Vulkan build: its graphics driver installed Vulkan."""
+    system = system or platform.system()
+    if system == "Windows":
+        root = os.environ.get("SYSTEMROOT", r"C:\Windows")
+        return Path(root, "System32", "vulkan-1.dll").is_file()
+    if system == "Linux":
+        import ctypes.util
+        return bool(ctypes.util.find_library("vulkan"))
+    return False   # macOS uses Metal in the regular build
+
+
+def start_model(builds: list[tuple[Path, bool]], model: Path, port: int, ctx: int, alias: str,
+                threads: tuple[int, int], mmproj: Path | None, log, timeout: float = 600
+                ) -> tuple[subprocess.Popen | None, bool, Path | None]:
+    """Start llama-server with the first build that works: the GPU build before the CPU one, and
+    with the vision file before without it. Returns (process, on the GPU, vision file used)."""
+    for binary, gpu in builds:
+        for vision in ([mmproj, None] if mmproj else [None]):
+            proc = subprocess.Popen(llama_args(binary, model, port, ctx, alias, threads, vision, gpu),
+                                    stdout=log, stderr=subprocess.STDOUT, cwd=str(binary.parent))
+            if wait_http(f"http://127.0.0.1:{port}/health", timeout, proc):
+                return proc, gpu, vision
+            stop(proc)
+            if vision:
+                say("The vision file did not load; trying the model for text only.")
+        if gpu:
+            say("The graphics-chip build did not start; using the CPU instead (see data/logs).")
+    return None, False, None
 
 
 def laptop_cache_dir() -> Path:
@@ -392,6 +428,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-voice", action="store_true", help="don't start the offline speech model")
     ap.add_argument("--no-vision", action="store_true",
                     help="don't load the model's vision file (saves about 1 GB of RAM; no screenshots offline)")
+    ap.add_argument("--cpu", action="store_true",
+                    help="run the models on the CPU even when the stick has the graphics-chip (Vulkan) build")
     ap.add_argument("--ctx", type=int, default=0, help="main model context window (default: by RAM tier)")
     ap.add_argument("--cache-on-laptop", action="store_true",
                     help="copy the models to this laptop once so they load faster next time")
@@ -461,6 +499,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         models_dir = ROOT / "models"
         binary = find_llama_server(runtime / "llama")
+        gpu_binary = None if args.cpu or not vulkan_present() else find_llama_server(runtime / "llama-gpu")
+        builds = ([(gpu_binary, True)] if gpu_binary else []) + ([(binary, False)] if binary else [])
         ram = ram_gb()
         plan = usb_models.choose(models_dir, ram, args.main)
         threads = cpu_threads()
@@ -482,7 +522,7 @@ def main(argv: list[str] | None = None) -> int:
             plan["fast"] = None
         ctx = args.ctx or plan.get("ctx") or 8192
         have_local = False
-        if main_files and binary:
+        if main_files and builds:
             if ram:
                 say(f"This laptop: {ram:.0f} GB RAM, {threads[1]} CPU threads.")
             to_load = cached_copy(main_files, laptop_cache_dir()) if args.cache_on_laptop else main_files[0]
@@ -490,23 +530,15 @@ def main(argv: list[str] | None = None) -> int:
             say(f"Loading the main model: {main_name} (planning, code, review) ...")
             log = open(data / "logs" / "llama-server.log", "ab")  # noqa: SIM115 (lives as long as the process)
             mmproj = None if args.no_vision else usb_models.vision_file_for(main_files[0])
-            llama = subprocess.Popen(llama_args(binary, to_load, lport, ctx, "local", threads, mmproj),
-                                     stdout=log, stderr=subprocess.STDOUT, cwd=str(binary.parent))
-            have_local = wait_http(f"http://127.0.0.1:{lport}/health", 600, llama)
-            if not have_local and mmproj:
-                # An older llama.cpp or a mismatched vision file: start the model without it.
-                stop(llama)
-                say("The vision file did not load; starting the model for text only.")
-                mmproj = None
-                llama = subprocess.Popen(llama_args(binary, to_load, lport, ctx, "local", threads),
-                                         stdout=log, stderr=subprocess.STDOUT, cwd=str(binary.parent))
-                have_local = wait_http(f"http://127.0.0.1:{lport}/health", 600, llama)
+            llama, on_gpu, mmproj = start_model(builds, to_load, lport, ctx, "local", threads, mmproj, log)
+            have_local = llama is not None
             if have_local:
                 env["APEX_LOCAL_URL"] = f"http://127.0.0.1:{lport}/v1"
                 env["APEX_LOCAL_MODEL_NAME"] = main_name
                 if mmproj:
                     env["APEX_LOCAL_VISION"] = "1"
-                say(f"Main model ready on port {lport}" + (" (reads pictures too)." if mmproj else "."))
+                say(f"Main model ready on port {lport}" + (", on the graphics chip" if on_gpu else "")
+                    + (" (reads pictures too)." if mmproj else "."))
             else:
                 say("The local model did not start; see data/logs/llama-server.log.")
             if have_local and plan["fast"]:
@@ -516,23 +548,21 @@ def main(argv: list[str] | None = None) -> int:
                 fport = free_port(lport + 1)
                 say(f"Loading the fast model: {finfo['name']} (docs and notes) ...")
                 flog = open(data / "logs" / "llama-server-fast.log", "ab")  # noqa: SIM115
-                fast = subprocess.Popen(llama_args(binary, floaded, fport, 8192, "local-fast", threads),
-                                        stdout=flog, stderr=subprocess.STDOUT, cwd=str(binary.parent))
-                if wait_http(f"http://127.0.0.1:{fport}/health", 300, fast):
+                fbuilds = [(b, g) for b, g in builds if g == on_gpu] or builds
+                fast, _, _ = start_model(fbuilds, floaded, fport, 8192, "local-fast", threads, None, flog, 300)
+                if fast is not None:
                     env["APEX_LOCAL_FAST_URL"] = f"http://127.0.0.1:{fport}/v1"
                     env["APEX_LOCAL_FAST_MODEL_NAME"] = finfo["name"]
                     say(f"Fast model ready on port {fport}.")
                 else:
                     say("The fast model did not start; docs will use the main model.")
-                    stop(fast)
-                    fast = None
             if ram and plan["tier"] and plan["tier"] != usb_models.tier_for_ram(ram)["key"] \
                     and plan["tier"] not in ("custom", "any"):
                 want = usb_models.tier_for_ram(ram)
                 say(f"Tip: this laptop can run bigger models ({want['label']}). With Wi-Fi, run the "
                     f"launcher with --get-models auto once to put them on the stick.")
         else:
-            say("No local model on this stick" + ("" if binary else " (llama-server missing)") + ".")
+            say("No local model on this stick" + ("" if builds else " (llama-server missing)") + ".")
 
         found_voice = None if args.no_voice else find_whisper(runtime, models_dir)
         if found_voice:
