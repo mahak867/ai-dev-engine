@@ -105,6 +105,19 @@ apex git commit src/app.py                  # commit with a message from the Doc
 
 At the `ask` level (the default) a job shows the diff and asks: yes, no, or edit the files in your editor first. At `edits` it writes and runs your tests without asking. At `auto` a change whose tests pass is also committed to a new `apex/...` branch under your own git name; pushing always asks. Before any run writes, APEX copies the files it will touch into `.apex/checkpoints/`, so `apex undo` puts the repo back exactly, removing files the run created. `.apex/` ignores itself in git, and APEX never reads it as source. An `APEX.md` that holds something that looks like a secret is left out, and no commit goes through if the staged diff adds one.
 
+Beyond your files, the agents can research, use MCP tools and work in the background:
+
+```bash
+apex research "what changed in Python 3.14's free threading?"   # web search and reading, every claim cited [1]
+apex research --local "where do we validate uploads?"            # offline, from your indexed folders
+apex tools add github -- npx -y @modelcontextprotocol/server-github   # an MCP server the agents may call
+apex tools run "list my open pull requests"                      # the Executor picks and calls the tools
+apex bg "add tests for the CSV parser"                           # runs in the background, notifies you when done
+apex bg list / apex bg show ID / apex bg apply ID
+```
+
+In research mode the Planner writes the searches, the Executor reads the pages (text only, nothing on this machine or a private network), the DocWriter answers with numbered sources, and the Reviewer sends back any claim without one. Search uses DuckDuckGo with no key, or Brave with `BRAVE_API_KEY`. MCP servers are listed in `mcp.json` on the stick, in Claude Desktop's format; a repo can't add one. A server gets only its own `env`, never your provider keys, and every tool call asks first unless the tool is on that server's `trust` list. A background job at the `ask` level stops at the diff, so nothing is written while you're away. The same commands work inside `apex code` as `/research`, `/tools` and `/bg`.
+
 Before you ship, check the packages a project pins:
 
 ```bash
@@ -353,10 +366,6 @@ tests/                   unit, pipeline, security-boundary, sandbox (real Docker
 
 Planned, not built yet. Each keeps the same nine agents rather than adding a tenth.
 
-- **More of the Claude Code style workflow** (terminal mode, diffs, plan mode, permission levels, undo, git, APEX.md, skills, long chats and the run log have shipped):
-  - **MCP tools:** agents call MCP servers such as GitHub or a database, as well as serving MCP themselves.
-  - **Research mode:** web search plus page reading, with sources cited.
-  - **Background jobs:** queue tasks and get notified when they finish.
 - **Browser and desktop use.** APEX works through a task on your machine the way a person would: look, act, check the result.
   - **Browser:** Playwright drives a real Chrome or Edge, reading the page as text first and taking a screenshot only when the text isn't enough. Works offline.
   - **Desktop:** screenshots plus mouse and keyboard control, using Windows accessibility information to find buttons and fields by name.
