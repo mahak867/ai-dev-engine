@@ -181,16 +181,30 @@ class TestPictures:
             vision.capture_screen(tmp_path / "s.png", platform="linux")
 
     def test_look_sends_pictures_to_the_model(self, seen, monkeypatch, tmp_path):
-        monkeypatch.setenv("APEX_MODEL", "fake/canned")
+        monkeypatch.setenv("APEX_MODEL", "fake/vision")
         monkeypatch.setenv("APEX_MEMORY_DIR", str(tmp_path))
         out = vision.look("why does this fail?", [vision.image_part(_png(tmp_path))])
         assert out["answer"] == "a red square" and out["images"] == 1
         with pytest.raises(vision.VisionError):
             vision.look("x", [])
 
+    def test_look_refuses_a_model_that_cannot_see(self, seen, monkeypatch, tmp_path):
+        monkeypatch.setenv("APEX_MODEL", "fake/canned")
+        monkeypatch.setenv("APEX_MEMORY_DIR", str(tmp_path))
+        with pytest.raises(vision.VisionError, match="cannot read pictures"):
+            vision.look("what colour?", [vision.image_part(_png(tmp_path))])
+
+    def test_look_needs_a_model_that_reads_pictures(self, monkeypatch, tmp_path):
+        from apex.ai import router
+        monkeypatch.delenv("APEX_MODEL", raising=False)
+        monkeypatch.setattr(router, "smart_cascade", lambda kind="auto": ["local/auto"])
+        monkeypatch.setattr(provider, "local_vision", lambda: False)
+        with pytest.raises(vision.VisionError, match="--no-vision"):
+            vision.look("what colour?", [vision.image_part(_png(tmp_path))])
+
     def test_cli_look(self, seen, monkeypatch, tmp_path, capsys):
         from apex import cli
-        monkeypatch.setenv("APEX_MODEL", "fake/canned")
+        monkeypatch.setenv("APEX_MODEL", "fake/vision")
         monkeypatch.setattr(sys, "argv", ["apex", "look", "what", "is", "this", "--image", str(_png(tmp_path))])
         cli.main()
         assert "a red square" in capsys.readouterr().out
@@ -223,7 +237,7 @@ class TestHttp:
         assert ids.index("apex/vision") < ids.index("apex/ask")
 
     def test_workspace_look(self, client, seen, monkeypatch):
-        monkeypatch.setenv("APEX_MODEL", "fake/canned")
+        monkeypatch.setenv("APEX_MODEL", "fake/vision")
         r = client.post("/api/workspace/look", json={"question": "what?", "images": [DATA_URL]})
         assert r.status_code == 200 and r.json()["answer"] == "a red square"
         bad = client.post("/api/workspace/look", json={"question": "what?", "images": ["https://x/y.png"]})

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -611,15 +612,46 @@ class Orchestrator:
 
     # ── Edit existing project ──────────────────────────────────────────────────
     def edit_app(self, project_path: str, instruction: str) -> list[str]:
+        """Change an existing project (a folder, or one file in it) as ``instruction`` asks.
+
+        Files that already exist are copied to a checkpoint first (``apex undo`` puts them
+        back), and a rewrite that would throw away a file's existing functions is refused.
+        """
         path = Path(project_path)
+        only = ""
+        if path.is_file():
+            only, path = path.name, path.parent
         existing = self._read_project(path)
+        if only:
+            existing = {only: existing.get(only, "")}
         ctx = {
             "request": instruction,
             "code": "\n\n".join(f"// {p}\n{c}" for p, c in existing.items()),
         }
         self._emit("Coder", "running", f"Applying: {instruction}")
         result = self.coder.run({**ctx, "name": path.name, "plan": ""})
-        changed, rejected = write_files_contained(path, result.files, log)
+        files = dict(result.files)
+        unnamed = False
+        if only:
+            same = [c for f, c in files.items() if Path(f).name == only]
+            unnamed = not same and len(files) == 1
+            pick = same[:1] or (list(files.values()) if unnamed else [])
+            files = {only: pick[0]} if pick else {}
+        keep: dict[str, str] = {}
+        for rel, content in files.items():
+            before = existing.get(rel)
+            if before is not None:
+                problem = _patch_drops_code(before, content, strict=unnamed)
+                if problem:
+                    self._emit("Coder", "error", f"Left {rel} unchanged: {problem}")
+                    continue
+            keep[rel] = content
+        replaced = [rel for rel in keep if rel in existing]
+        if replaced:
+            from apex.workspace import project
+            cid = project.checkpoint(path, replaced, f"edit: {instruction}")
+            self._emit("Coder", "running", f"Saved {len(replaced)} file(s) first (undo: apex undo {cid})")
+        changed, rejected = write_files_contained(path, keep, log)
         if rejected:
             self._emit("Coder", "error", f"Refused {len(rejected)} unsafe path(s): {rejected[:3]}")
         self._emit("Coder", "done", f"Modified {len(changed)} files")
@@ -637,14 +669,25 @@ class Orchestrator:
             # untrusted and used to be written relative to the current directory.
             target = path.resolve()
             match = [c for f, c in result.files.items() if Path(f).name == target.name]
+            named = bool(match)
             if len(result.files) == 1 and not match:
                 match = list(result.files.values())
-            if match and target.is_file():
-                write_files_contained(target.parent, {target.name: match[0]}, log)
             ignored = len(result.files) - (1 if match else 0)
             if ignored:
                 self._emit("Debugger", "error", f"Ignored {ignored} patch(es) for other files")
-        self._emit("Debugger", "done", "Fix applied")
+            if match and target.is_file():
+                problem = _patch_drops_code(code, match[0], strict=not named)
+                if problem:
+                    # Keep the file as it was and show the suggestion instead.
+                    self._emit("Debugger", "error", f"Left {target.name} unchanged: {problem}")
+                    return f"{result.output}\n\n{target.name} was left unchanged: {problem}."
+                from apex.workspace import project
+                root = _project_root(target)
+                cid = project.checkpoint(root, [target.relative_to(root).as_posix()], f"debug: {error}")
+                write_files_contained(target.parent, {target.name: match[0]}, log)
+                self._emit("Debugger", "done", f"Fix applied to {target.name} (undo: apex undo {cid})")
+                return f"{result.output}\n\nChanged {target.name}. To put it back: apex undo {cid} --repo {root}"
+        self._emit("Debugger", "done", "No change written")
         return result.output
 
     # ── Helpers ────────────────────────────────────────────────────────────────
@@ -680,7 +723,7 @@ class Orchestrator:
 
     def _read_project(self, base: Path) -> dict[str, str]:
         files = {}
-        skip = {".git", "node_modules", "__pycache__", ".next", "dist", "build"}
+        skip = {".git", ".apex", "node_modules", "__pycache__", ".next", "dist", "build"}
         for p in base.rglob("*"):
             if p.is_symlink():
                 continue  # don't follow links out of the project into the prompt
@@ -690,3 +733,32 @@ class Orchestrator:
                 except Exception:
                     pass
         return files
+
+
+_TOP_NAME = re.compile(r"^(?:async\s+)?(?:def|class|function|const|let|var|func|fn|pub\s+fn)\s+([A-Za-z_]\w*)", re.M)
+
+
+def _patch_drops_code(old: str, new: str, strict: bool) -> str:
+    """Why a debugger patch looks like it would throw away the file, or "" if it looks safe.
+
+    A fix keeps the functions and classes the file already had. A patch that keeps none
+    of them (or, when the model named another file, fewer than half) is a different file.
+    """
+    if not new.strip():
+        return "the suggested fix was empty"
+    before = set(_TOP_NAME.findall(old))
+    if not before:
+        return ""
+    kept = before & set(_TOP_NAME.findall(new))
+    if not kept or (strict and len(kept) * 2 < len(before)):
+        missing = ", ".join(sorted(before - kept)[:5])
+        return f"the suggested fix would remove {missing}"
+    return ""
+
+
+def _project_root(file: Path) -> Path:
+    """The nearest folder above ``file`` that holds .git or APEX.md, else the file's folder."""
+    for d in file.parents:
+        if (d / ".git").exists() or (d / "APEX.md").is_file():
+            return d
+    return file.parent

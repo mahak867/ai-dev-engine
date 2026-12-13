@@ -1,0 +1,85 @@
+name: Task matrix (offline)
+
+# Starts APEX the way the USB stick does, with a small offline model, and runs it
+# through many kinds of tasks: new CLIs, APIs, web pages and data scripts, bug
+# fixes and reviews on an existing repo, questions, tests and docs, pictures,
+# sound, the terminal session, the dashboard's API, and the stick's launcher.
+# It uses no cloud keys. The step summary lists every case and any crash.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: "Model from the line-up to load (small ones run on the free runner's CPU)"
+        default: "qwen3.5-2b"
+      model_file:
+        description: "Its GGUF file name in models/"
+        default: "Qwen3.5-2B-Q4_K_M.gguf"
+      only:
+        description: "Only these cases or kinds, comma-separated (empty: all)"
+        default: ""
+      skip:
+        description: "Leave out these cases or kinds, comma-separated"
+        default: ""
+      dashboard:
+        description: "Also run a task through the dashboard's API"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    name: APEX on many kinds of tasks
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install APEX
+        run: pip install -e ".[server,dev]"
+      - name: Build the USB folder with one small model
+        env:
+          HF_HUB_DISABLE_TELEMETRY: "1"
+        run: python portable/prepare.py --dest usb --platforms host --tier "${{ inputs.tier }}"
+      - name: Start the stick offline, as on a laptop
+        run: |
+          nohup sh usb/start-apex.sh --offline --no-fast --no-browser --no-voice --no-vision \
+            --model "${{ inputs.model_file }}" > stick.log 2>&1 &
+          for i in $(seq 1 120); do
+            if curl -sf http://127.0.0.1:8678/health >/dev/null && curl -sf http://127.0.0.1:8000/api/health >/dev/null; then
+              echo "model and dashboard are up after ${i}0 seconds"; exit 0
+            fi
+            sleep 10
+          done
+          echo "the stick did not start"; tail -60 stick.log; exit 1
+      - name: The stick's launcher runs commands from a second window
+        run: |
+          sh usb/start-apex.sh --apex doctor
+          sh usb/start-apex.sh --apex ask "In one sentence, what is a Python list?"
+      - name: Run the task matrix
+        env:
+          APEX_OFFLINE: "1"
+          APEX_SANDBOX: local
+          APEX_LOCAL_URL: http://127.0.0.1:8678/v1
+          APEX_LOCAL_MODEL_NAME: ${{ inputs.model_file }}
+        run: |
+          python -m apex.evals.task_matrix --work matrix --json matrix.json \
+            ${{ inputs.only && format('--only "{0}"', inputs.only) || '' }} \
+            ${{ inputs.skip && format('--skip "{0}"', inputs.skip) || '' }} \
+            ${{ inputs.dashboard && '--dashboard' || '' }}
+      - name: Logs and results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task-matrix
+          path: |
+            matrix.json
+            matrix/serve.log
+            matrix/out
+            stick.log
+            usb/logs
+          if-no-files-found: ignore
