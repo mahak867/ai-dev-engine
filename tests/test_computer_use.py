@@ -223,8 +223,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def test_real_browser_shows_the_cursor_and_types(stick):
+def test_real_browser_shows_the_cursor_and_types(stick, monkeypatch):
     required = os.environ.get("APEX_REQUIRE_BROWSER")
+    from conftest import REAL_USERPROFILE
+    if REAL_USERPROFILE:
+        monkeypatch.setenv("USERPROFILE", REAL_USERPROFILE)
     if not required:
         pytest.importorskip("playwright.sync_api")
     srv = http.server.HTTPServer(("127.0.0.1", 0), _Handler)

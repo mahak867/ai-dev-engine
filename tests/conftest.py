@@ -12,6 +12,10 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# The machine's own profile folder, for the few tests that start a real program that needs it
+# (Edge won't start when USERPROFILE points somewhere Windows doesn't know).
+REAL_USERPROFILE = os.environ.get("USERPROFILE")
+
 _SECRET_VARS = [
     "QWEN_API_KEY", "DASHSCOPE_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY",
     "TOGETHER_API_KEY", "MISTRAL_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
