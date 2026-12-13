@@ -170,16 +170,29 @@ async def _cleanup_sessions():
             log.info("Cleaned %d expired sessions", len(dead))
 
 
+async def _nightly_backup():
+    """While the dashboard is open, make the nightly backup of memory and settings when it's due."""
+    from apex.memory import backup
+    while True:
+        made = await asyncio.to_thread(backup.tick)
+        if made:
+            log.info("Nightly backup: %s", made["path"])
+        await asyncio.sleep(600)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     global _loop
     _loop = asyncio.get_running_loop()
     _install_replay_llm()
-    task = asyncio.create_task(_cleanup_sessions())
+    tasks = [asyncio.create_task(_cleanup_sessions())]
+    if not get_settings().public_demo:
+        tasks.append(asyncio.create_task(_nightly_backup()))
     try:
         yield
     finally:
-        task.cancel()
+        for t in tasks:
+            t.cancel()
 
 
 app = FastAPI(title="APEX Society", version="1.1.0", lifespan=lifespan)

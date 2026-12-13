@@ -59,6 +59,7 @@ class FixResult:
     files: list[str] = field(default_factory=list)
     model: str | None = None
     note: str = ""
+    checkpoint: str = ""              # `apex undo <id>` puts the files back after a fix was written
 
     def to_dict(self) -> dict:
         return dict(self.__dict__)
@@ -237,6 +238,8 @@ def fix_tests(repo: str | os.PathLike = ".", command: str | list[str] | None = N
                               + held_note)
 
     raw = {rel: security.safe_join(root, rel).read_bytes() for rel in originals}
+    from apex.workspace import project
+    cid = project.checkpoint(root, sorted(originals), f"fix: {' '.join(cmd)}")
     _write(root, patch)
     second = _run(cmd, root)
     after_log = security.redact(second.stdout or second.error)
@@ -247,6 +250,9 @@ def fix_tests(repo: str | os.PathLike = ".", command: str | list[str] | None = N
         heal = healer.heal(current, "Tests still fail after a first fix:\n" + _tail(after_log))
         more = _accept(heal.files, current)
         if more:
+            extra = sorted(set(more) - set(originals))
+            if extra:                                   # a file the first checkpoint didn't cover
+                project.checkpoint(root, extra, f"fix (second round): {' '.join(cmd)}")
             _write(root, more)
             patch = {**patch, **more}
             second = _run(cmd, root)
@@ -255,8 +261,10 @@ def fix_tests(repo: str | os.PathLike = ".", command: str | list[str] | None = N
     diff = unified_diff(originals, patch)
     if second.returncode == 0 and not second.timed_out:
         return FixResult("fixed", cmd, before=_tail(log, 1500), after=_tail(after_log, 1500), diff=diff,
-                         files=sorted(patch), model=used, note="Patch written and the tests now pass.")
+                         files=sorted(patch), model=used, checkpoint=cid,
+                         note=f"Patch written and the tests now pass. `apex undo {cid}` puts it back.")
     _restore(root, originals, raw)
+    project.drop_checkpoint(root, cid)
     return FixResult("reverted", cmd, before=_tail(log, 1500), after=_tail(after_log, 3000), diff=diff,
                      files=sorted(patch), model=used,
                      note="The tests still failed with the patch, so your files were put back as they were.")
@@ -303,6 +311,10 @@ def write_tests(path: str | os.PathLike, *, save: bool = False, model: str = "au
             out["note"] = f"{target.name} already exists, so nothing was written."
         else:
             target.parent.mkdir(parents=True, exist_ok=True)
+            if root and target.resolve().is_relative_to(root):
+                from apex.workspace import project
+                out["checkpoint"] = project.checkpoint(root, [target.resolve().relative_to(root).as_posix()],
+                                                       f"tests for {shown}")
             target.write_text(str(out["content"]), encoding="utf-8")
             out["saved"] = True
     return out

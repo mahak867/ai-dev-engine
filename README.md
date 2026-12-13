@@ -100,12 +100,14 @@ apex job "move auth to middleware" --plan   # Planner and Architect only: the pl
 apex job --go                               # carry out the plan you approved (edit .apex/plan.json first if you like)
 apex mode edits                             # this repo's permission level: ask, edits or auto
 apex undo                                   # put back every file from before the last run (apex undo --list)
+apex undo --all                             # the newest run in any folder (apex undo --all --list)
+apex backup                                 # zip memory and settings, never keys (--list, --restore, --nightly on)
 apex log                                    # each run: tokens, cost and time per agent
 apex notes --init                           # start an APEX.md: this repo's rules, read by every agent
 apex git commit src/app.py                  # commit with a message from the DocWriter; apex git push / apex git pr ask first
 ```
 
-At the `ask` level (the default) a job shows the diff and asks: yes, no, or edit the files in your editor first. At `edits` it writes and runs your tests without asking. At `auto` a change whose tests pass is also committed to a new `apex/...` branch under your own git name; pushing always asks. Before any run writes, APEX copies the files it will touch into `.apex/checkpoints/`, so `apex undo` puts the repo back exactly, removing files the run created. `.apex/` ignores itself in git, and APEX never reads it as source. An `APEX.md` that holds something that looks like a secret is left out, and no commit goes through if the staged diff adds one.
+At the `ask` level (the default) a job shows the diff and asks: yes, no, or edit the files in your editor first. At `edits` it writes and runs your tests without asking. At `auto` a change whose tests pass is also committed to a new `apex/...` branch under your own git name; pushing always asks. Before any run writes, APEX copies the files it will touch into `.apex/checkpoints/`, so `apex undo` puts the repo back exactly, removing files the run created. That covers every way APEX writes: jobs, edits, debug fixes, `fix-tests --apply` and saved `write-tests`, and each checkpoint is also noted in one journal so `apex undo --all` works from any folder. `apex backup` zips APEX's memory, automations, computer-use settings, skills and MCP servers into `backups/` beside the memory (on the stick when it runs from one) and keeps the newest 14; keys, `.env` files and models are never included. With `apex backup --nightly on` the dashboard or `apex when run` makes one a day, and catches up on a night the laptop was off. `apex backup --restore` saves what's there first, so a restore can be undone too. `.apex/` ignores itself in git, and APEX never reads it as source. An `APEX.md` that holds something that looks like a secret is left out, and no commit goes through if the staged diff adds one.
 
 Beyond your files, the agents can research, use MCP tools and work in the background:
 

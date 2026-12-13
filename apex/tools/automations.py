@@ -414,7 +414,11 @@ def watch(*, model: str = "auto", say: Callable[[str, str], None] | None = None,
     rules = load()
     stamp = _rules_stamp()
     w = Watcher(rules, time.time())
+    from apex.memory import backup
     while not (stop and stop()):
+        made = backup.tick()                           # the nightly backup, when it's switched on
+        if made and say:
+            say("Reviewer", f"Nightly backup: {made['files']} file(s)")
         if _rules_stamp() != stamp:                    # a rule was added, paused or removed: start over
             stamp = _rules_stamp()
             w = Watcher(load(), time.time())
