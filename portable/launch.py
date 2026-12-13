@@ -93,6 +93,8 @@ def find_model(models_dir: Path, override: str | None = None) -> tuple[Path, str
             pass
     for p in sorted(models_dir.glob("*.gguf")):
         stem = p.stem.lower()
+        if "mmproj" in stem:          # a vision file, not a model
+            continue
         if "-of-" in stem and not stem.split("-of-")[0].endswith("00001"):
             continue
         return p, p.stem
@@ -141,12 +143,17 @@ def cpu_threads(logical: int | None = None, machine: str | None = None) -> tuple
     return gen, logical
 
 
-def llama_args(binary: Path, model: Path, port: int, ctx: int, alias: str, threads: tuple[int, int]) -> list[str]:
-    return [str(binary), "-m", str(model), "--host", "127.0.0.1", "--port", str(port), "-c", str(ctx),
+def llama_args(binary: Path, model: Path, port: int, ctx: int, alias: str, threads: tuple[int, int],
+               mmproj: Path | None = None) -> list[str]:
+    args = [str(binary), "-m", str(model), "--host", "127.0.0.1", "--port", str(port), "-c", str(ctx),
             "--alias", alias, "-t", str(threads[0]), "-tb", str(threads[1]), "--jinja",
             # Thinking models (Qwen3.5, Gemma 4) would spend minutes reasoning on a CPU before
-            # answering; the agents already plan in steps, so answer directly.
-            "--reasoning-budget", "0"]
+            # answering; the agents already plan in steps, so answer directly. The budget stops
+            # Qwen; Gemma 4's template only skips its thinking when told so.
+            "--reasoning-budget", "0", "--chat-template-kwargs", '{"enable_thinking": false}']
+    if mmproj:                       # the model's vision file: screenshots work offline
+        args += ["--mmproj", str(mmproj)]
+    return args
 
 
 def laptop_cache_dir() -> Path:
@@ -246,6 +253,32 @@ def stop(*procs: subprocess.Popen | None) -> None:
                 p.kill()
 
 
+def solid_png(rgb: tuple[int, int, int] = (220, 30, 30), size: int = 64) -> bytes:
+    """A plain one-colour PNG, built with the standard library (for the vision check)."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    row = b"\x00" + bytes(rgb) * size
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(row * size)) + chunk(b"IEND", b""))
+
+
+def ask_plugin_api_picture(port: int, timeout: float = 900) -> str:
+    """A picture question through the plug-in API: proves the vision file works offline."""
+    import base64
+    url = "data:image/png;base64," + base64.b64encode(solid_png()).decode()
+    body = json.dumps({"model": "apex/vision", "max_tokens": 64, "messages": [{"role": "user", "content": [
+        {"type": "text", "text": "What colour is this picture? Answer with one word."},
+        {"type": "image_url", "image_url": {"url": url}}]}]}).encode()
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", data=body,
+                                 headers={"Content-Type": "application/json", "Authorization": "Bearer apex"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 (loopback only)
+        data = json.loads(r.read().decode())
+    return str(data["choices"][0]["message"]["content"])
+
+
 def ask_plugin_api(port: int, timeout: float = 600) -> str:
     """One question through the OpenAI-compatible API, the way an editor asks it."""
     body = json.dumps({"model": "apex/auto", "max_tokens": 12,
@@ -271,10 +304,18 @@ def get_models(spec: str) -> int:
         say(f"Unknown tier or model {e}. Choose auto, {', '.join(usb_models.TIER_KEYS)}, all, all+extras "
             f"or keys from: {', '.join(usb_models.MODELS)}")
         return 2
+    # Models already on the stick only need their vision file, if it is missing.
+    vision_only = [k for k in keys if usb_models.present(models_dir, k) and usb_models.vision_name(k)
+                   and not (models_dir / str(usb_models.vision_name(k))).is_file()]
     keys = [k for k in keys if not usb_models.present(models_dir, k)]
     need = usb_models.total_gb(keys)
     free = shutil.disk_usage(ROOT).free / 2**30
+    for k in vision_only:
+        say(f"Adding the vision file for {usb_models.MODELS[k]['name']} ({usb_models.MODELS[k]['mmproj_gb']} GB).")
+        usb_models.fetch(k, models_dir, model=False)
     if not keys:
+        if vision_only:
+            usb_models.write_manifest(models_dir, [])
         say("All of those models are already on the stick.")
         return 0
     say(f"Downloading {', '.join(usb_models.MODELS[k]['name'] for k in keys)} ({need} GB; {free:.0f} GB free).")
@@ -298,6 +339,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--model", help="GGUF file in models/ to load instead of the default")
     ap.add_argument("--main", help="model key to use as the main model, e.g. qwen3-coder-30b-a3b")
     ap.add_argument("--no-fast", action="store_true", help="run only the main model (saves RAM)")
+    ap.add_argument("--no-vision", action="store_true",
+                    help="don't load the model's vision file (saves about 1 GB of RAM; no screenshots offline)")
     ap.add_argument("--ctx", type=int, default=0, help="main model context window (default: by RAM tier)")
     ap.add_argument("--cache-on-laptop", action="store_true",
                     help="copy the models to this laptop once so they load faster next time")
@@ -390,13 +433,24 @@ def main(argv: list[str] | None = None) -> int:
             lport = free_port(LOCAL_PORT)
             say(f"Loading the main model: {main_name} (planning, code, review) ...")
             log = open(data / "logs" / "llama-server.log", "ab")  # noqa: SIM115 (lives as long as the process)
-            llama = subprocess.Popen(llama_args(binary, to_load, lport, ctx, "local", threads),
+            mmproj = None if args.no_vision else usb_models.vision_file_for(main_files[0])
+            llama = subprocess.Popen(llama_args(binary, to_load, lport, ctx, "local", threads, mmproj),
                                      stdout=log, stderr=subprocess.STDOUT, cwd=str(binary.parent))
             have_local = wait_http(f"http://127.0.0.1:{lport}/health", 600, llama)
+            if not have_local and mmproj:
+                # An older llama.cpp or a mismatched vision file: start the model without it.
+                stop(llama)
+                say("The vision file did not load; starting the model for text only.")
+                mmproj = None
+                llama = subprocess.Popen(llama_args(binary, to_load, lport, ctx, "local", threads),
+                                         stdout=log, stderr=subprocess.STDOUT, cwd=str(binary.parent))
+                have_local = wait_http(f"http://127.0.0.1:{lport}/health", 600, llama)
             if have_local:
                 env["APEX_LOCAL_URL"] = f"http://127.0.0.1:{lport}/v1"
                 env["APEX_LOCAL_MODEL_NAME"] = main_name
-                say(f"Main model ready on port {lport}.")
+                if mmproj:
+                    env["APEX_LOCAL_VISION"] = "1"
+                say(f"Main model ready on port {lport}" + (" (reads pictures too)." if mmproj else "."))
             else:
                 say("The local model did not start; see data/logs/llama-server.log.")
             if have_local and plan["fast"]:
@@ -467,7 +521,15 @@ def main(argv: list[str] | None = None) -> int:
                 say("health: " + r.read().decode()[:200])
             reply = ask_plugin_api(port)
             say("plug-in API reply: " + reply[:80])
-            return 0 if reply.strip() else 1
+            if not reply.strip():
+                return 1
+            if env.get("APEX_LOCAL_VISION") == "1":
+                seen = ask_plugin_api_picture(port)
+                say("picture reply (a red square): " + seen[:80])
+                if "red" not in seen.lower():
+                    say("The model did not read the picture.")
+                    return 1
+            return 0
         if not args.no_browser:
             webbrowser.open(url)
         say("Leave this window open while you use APEX. Press Ctrl+C to stop.\n")

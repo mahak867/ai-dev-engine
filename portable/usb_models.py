@@ -12,6 +12,10 @@ Each laptop runs two local models at most, served by llama.cpp:
   * fast: a small model for DocWriter and Memory's summaries, so docs and notes
     don't wait behind the big model. Laptops without room for it use main.
 
+Most of these models also read pictures. Their vision file (``mmproj``, about
+1 GB) is kept next to the model as ``<model>.mmproj-F16.gguf``; when it is there the
+launcher starts llama.cpp with it, so screenshots work offline too.
+
 Tiers go by the laptop's RAM. Every model here has a licence that allows
 copying it onto a stick (Apache 2.0 or MIT); the licence is listed with it.
 Sizes are the Q4_K_M files on Hugging Face (checked December 2026).
@@ -38,20 +42,26 @@ MODELS: dict[str, dict] = {
                  "licence": "Apache-2.0"},
     # The tiered line-up.
     "qwen3.5-2b": {"name": "Qwen3.5 2B", "lab": "Alibaba", "repo": "unsloth/Qwen3.5-2B-GGUF",
-                   "files": ["Qwen3.5-2B-Q4_K_M.gguf"], "gb": 1.3, "licence": "Apache-2.0"},
+                   "files": ["Qwen3.5-2B-Q4_K_M.gguf"], "gb": 1.3, "licence": "Apache-2.0",
+                 "mmproj": "mmproj-F16.gguf", "mmproj_gb": 0.7},
     "qwen3.5-4b": {"name": "Qwen3.5 4B", "lab": "Alibaba", "repo": "unsloth/Qwen3.5-4B-GGUF",
-                   "files": ["Qwen3.5-4B-Q4_K_M.gguf"], "gb": 2.7, "licence": "Apache-2.0"},
+                   "files": ["Qwen3.5-4B-Q4_K_M.gguf"], "gb": 2.7, "licence": "Apache-2.0",
+                 "mmproj": "mmproj-F16.gguf", "mmproj_gb": 0.7},
     "qwen3.5-9b": {"name": "Qwen3.5 9B", "lab": "Alibaba", "repo": "unsloth/Qwen3.5-9B-GGUF",
-                   "files": ["Qwen3.5-9B-Q4_K_M.gguf"], "gb": 5.7, "licence": "Apache-2.0"},
+                   "files": ["Qwen3.5-9B-Q4_K_M.gguf"], "gb": 5.7, "licence": "Apache-2.0",
+                 "mmproj": "mmproj-F16.gguf", "mmproj_gb": 0.9},
     "phi4-mini": {"name": "Phi-4 mini (3.8B)", "lab": "Microsoft", "repo": "unsloth/Phi-4-mini-instruct-GGUF",
                   "files": ["Phi-4-mini-instruct-Q4_K_M.gguf"], "gb": 2.5, "licence": "MIT"},
     "gemma4-e2b": {"name": "Gemma 4 E2B", "lab": "Google", "repo": "unsloth/gemma-4-E2B-it-GGUF",
-                   "files": ["gemma-4-E2B-it-Q4_K_M.gguf"], "gb": 3.1, "licence": "Apache-2.0"},
+                   "files": ["gemma-4-E2B-it-Q4_K_M.gguf"], "gb": 3.1, "licence": "Apache-2.0",
+                 "mmproj": "mmproj-F16.gguf", "mmproj_gb": 1.0},
     "gemma4-e4b": {"name": "Gemma 4 E4B", "lab": "Google", "repo": "unsloth/gemma-4-E4B-it-GGUF",
-                   "files": ["gemma-4-E4B-it-Q4_K_M.gguf"], "gb": 5.0, "licence": "Apache-2.0"},
+                   "files": ["gemma-4-E4B-it-Q4_K_M.gguf"], "gb": 5.0, "licence": "Apache-2.0",
+                 "mmproj": "mmproj-F16.gguf", "mmproj_gb": 1.0},
     # Mixture of experts: 26B total, about 4B active per token, so it runs at small-model speed on a CPU.
     "gemma4-26b-a4b": {"name": "Gemma 4 26B A4B", "lab": "Google", "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
-                       "files": ["gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"], "gb": 17.0, "licence": "Apache-2.0"},
+                       "files": ["gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"], "gb": 17.0, "licence": "Apache-2.0",
+                     "mmproj": "mmproj-F16.gguf", "mmproj_gb": 1.2},
     # Mixture of experts, 3B active: the best open coding model that fits 32 GB on a CPU.
     "qwen3-coder-30b-a3b": {"name": "Qwen3 Coder 30B A3B", "lab": "Alibaba",
                             "repo": "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF",
@@ -118,8 +128,28 @@ def models_for(spec: str) -> list[str]:
     return keys
 
 
-def total_gb(keys: list[str]) -> float:
-    return round(sum(MODELS[k]["gb"] for k in keys), 1)
+def vision_name(key: str) -> str | None:
+    """The local file name of a model's vision file, or None if it has none."""
+    info = MODELS[key]
+    if not info.get("mmproj"):
+        return None
+    return Path(info["files"][0]).stem + "." + info["mmproj"]
+
+
+def vision_file_for(model_path: Path) -> Path | None:
+    """The vision file that sits next to a model file, when it is there."""
+    for p in sorted(model_path.parent.glob(model_path.stem + ".mmproj*.gguf")):
+        if p.is_file():
+            return p
+    return None
+
+
+def is_vision_file(path: Path) -> bool:
+    return "mmproj" in path.name.lower()
+
+
+def total_gb(keys: list[str], vision: bool = True) -> float:
+    return round(sum(MODELS[k]["gb"] + (MODELS[k].get("mmproj_gb", 0) if vision else 0) for k in keys), 1)
 
 
 def present(models_dir: Path, key: str) -> bool:
@@ -155,7 +185,9 @@ def write_manifest(models_dir: Path, keys: list[str]) -> None:
     models_dir.mkdir(parents=True, exist_ok=True)
     have = sorted(set(keys) | {k for k in MODELS if present(models_dir, k)})
     data = {"models": {k: {"name": MODELS[k]["name"], "file": MODELS[k]["files"][0],
-                           "repo": MODELS[k]["repo"], "licence": MODELS[k]["licence"]} for k in have}}
+                           "repo": MODELS[k]["repo"], "licence": MODELS[k]["licence"],
+                           "vision": bool(vision_name(k) and (models_dir / str(vision_name(k))).is_file())}
+                       for k in have}}
     (models_dir / "models.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
     # Old launchers read model.json; point it at the biggest main model present.
     mains = [k for k in have if not MODELS[k].get("embedding")]
@@ -209,10 +241,17 @@ def download(url: str, dest: Path, sha256: str | None = None) -> Path:
     return dest
 
 
-def fetch(key: str, models_dir: Path) -> dict:
+def fetch(key: str, models_dir: Path, vision: bool = True, model: bool = True) -> dict:
+    """Download a model (and, unless ``vision`` is False, its vision file), each checked
+    against the SHA-256 that Hugging Face publishes. ``model=False`` fetches only the
+    vision file, for a stick that already has the model."""
     info = MODELS[key]
     tree = _json(f"https://huggingface.co/api/models/{info['repo']}/tree/main")
     shas = {e["path"]: (e.get("lfs") or {}).get("oid") for e in tree if isinstance(e, dict)}
-    for f in info["files"]:
+    for f in (info["files"] if model else []):
         download(f"https://huggingface.co/{info['repo']}/resolve/main/{f}", models_dir / f, shas.get(f))
+    local = vision_name(key)
+    if vision and local:
+        download(f"https://huggingface.co/{info['repo']}/resolve/main/{info['mmproj']}",
+                 models_dir / local, shas.get(info["mmproj"]))
     return info

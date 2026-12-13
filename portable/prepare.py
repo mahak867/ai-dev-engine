@@ -224,13 +224,13 @@ def add_llama(plat: str, runtime: Path, cache: Path, release: dict) -> str:
     return asset["name"]
 
 
-def add_models(keys: list[str], dest: Path) -> list[dict]:
+def add_models(keys: list[str], dest: Path, vision: bool = True) -> list[dict]:
     models = dest / "models"
     out = []
     for key in keys:
         info = MODELS[key]
         print(f"  [model] {info['name']} ({info['gb']} GB, {info['licence']})")
-        usb_models.fetch(key, models)
+        usb_models.fetch(key, models, vision=vision)
         out.append({"key": key, "name": info["name"], "licence": info["licence"]})
     usb_models.write_manifest(models, keys)
     return out
@@ -259,6 +259,8 @@ def main(argv: list[str] | None = None) -> int:
                          + "; ".join(t["label"] for t in usb_models.TIERS))
     ap.add_argument("--model", default="", choices=["", *MODELS, "none"],
                     help="one extra model by key (e.g. tiny for a smoke test)")
+    ap.add_argument("--no-vision", action="store_true",
+                    help="skip each model's vision file (about 1 GB each; screenshots then need Wi-Fi)")
     ap.add_argument("--cache", help="where to keep downloads between runs (default: a temp folder)")
     args = ap.parse_args(argv)
 
@@ -270,7 +272,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.tier and not args.model:
         keys = usb_models.models_for("8gb")
     print(f"\nAPEX portable -> {dest}\n  platforms: {', '.join(plats)}\n"
-          f"  models: {', '.join(keys) or 'none'} ({usb_models.total_gb(keys)} GB)\n")
+          f"  models: {', '.join(keys) or 'none'} ({usb_models.total_gb(keys, vision=not args.no_vision)} GB)\n")
     dest.mkdir(parents=True, exist_ok=True)
     manifest: dict = {"python": {}, "llama": {}, "platforms": plats}
 
@@ -290,7 +292,7 @@ def main(argv: list[str] | None = None) -> int:
             manifest["llama"][plat] = add_llama(plat, runtime, cache, llama_rel)
 
     if keys:
-        manifest["models"] = add_models(keys, dest)
+        manifest["models"] = add_models(keys, dest, vision=not args.no_vision)
     add_launchers(dest)
     (dest / "apex-usb.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     print(f"\nDone. Open {dest} and double-click the launcher for your system.\n")

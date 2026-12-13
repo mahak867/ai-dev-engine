@@ -27,13 +27,15 @@ ALIASES: dict[str, str] = {
     "apex/code": "coding",
     "apex/reason": "reasoning",
     "apex/fast": "fast",
+    "apex/vision": "vision",
 }
-KINDS = ("auto", "coding", "reasoning", "fast")
+KINDS = ("auto", "coding", "reasoning", "fast", "vision")
 ALIAS_INFO = {
     "apex/auto": "Best general model you can reach right now",
     "apex/code": "Best coding model you can reach right now",
     "apex/reason": "Best reasoning model you can reach right now",
     "apex/fast": "Fastest model you can reach right now",
+    "apex/vision": "Best model that can read images (screenshots, diagrams) you can reach right now",
 }
 
 # Ollama families in order of preference, per kind. A tag like "qwen2.5-coder:14b"
@@ -46,6 +48,9 @@ OLLAMA_PREFERENCE: dict[str, list[str]] = {
     "auto": ["qwen3", "gpt-oss", "llama3.3", "gemma3", "qwen2.5", "llama3.1", "mistral-small",
              "phi4", "mistral", "qwen2.5-coder"],
     "fast": ["qwen3", "gemma3", "llama3.2", "phi4-mini", "qwen2.5", "qwen2.5-coder", "llama3.1"],
+    # Only families that read images; a text-only model is never offered for a picture.
+    "vision": ["gemma4", "qwen3-vl", "qwen2.5vl", "gemma3", "llama3.2-vision", "minicpm-v",
+               "llava", "moondream"],
 }
 # Models that only embed text are never offered for chat.
 _EMBED_ONLY = re.compile(r"embed|bge-|minilm|e5-|nomic", re.I)
@@ -118,6 +123,20 @@ def _size_b(tag: str) -> float:
     return float(m.group(1)) if m else 0.0
 
 
+def _family_index(name: str, prefs: list[str]) -> int:
+    base = name.split(":", 1)[0].split("/")[-1].lower()
+    for i, fam in enumerate(prefs):
+        if base == fam or base.startswith(fam + "-") or base.startswith(fam + ":"):
+            return i
+    return len(prefs)
+
+
+def ollama_reads_images(tag: str) -> bool:
+    """Is this installed Ollama model from a family that reads images?"""
+    prefs = OLLAMA_PREFERENCE["vision"]
+    return _family_index(tag, prefs) < len(prefs)
+
+
 def rank_ollama(models: list[str], kind: str) -> list[str]:
     """Order installed Ollama models best-first for ``kind``.
 
@@ -125,13 +144,11 @@ def rank_ollama(models: list[str], kind: str) -> list[str]:
     kinds and the smaller for ``fast``. ``APEX_OLLAMA_MODEL`` always goes first.
     """
     prefs = OLLAMA_PREFERENCE.get(kind, OLLAMA_PREFERENCE["auto"])
+    if kind == "vision":
+        models = [m for m in models if ollama_reads_images(m)]
 
     def family_rank(name: str) -> int:
-        base = name.split(":", 1)[0].split("/")[-1].lower()
-        for i, fam in enumerate(prefs):
-            if base == fam or base.startswith(fam + "-") or base.startswith(fam + ":"):
-                return i
-        return len(prefs)
+        return _family_index(name, prefs)
 
     def size_key(name: str) -> float:
         s = _size_b(name)
@@ -161,6 +178,7 @@ def cloud_candidates(kind: str) -> list[str]:
         "coding": provider.CODING_CASCADE,
         "reasoning": provider.REASONING_CASCADE,
         "fast": provider.FAST_CASCADE,
+        "vision": provider.VISION_CASCADE,
     }.get(kind, provider.DEFAULT_CASCADE)
     return [m for m in base if not m.startswith(("ollama/", "local/")) and _has_key(m)]
 
@@ -176,7 +194,8 @@ def smart_cascade(kind: str = "auto") -> list[str]:
     chain += [f"ollama/{m}" for m in rank_ollama(ollama_models(), kind)]
     if kind == "fast" and provider.local_fast_available():
         chain.append(provider.LOCAL_FAST_MODEL)
-    if provider.local_available():
+    # The stick's model reads images only when the launcher loaded its vision file.
+    if provider.local_available() and (kind != "vision" or provider.local_vision()):
         chain.append(provider.LOCAL_MODEL)
     # Nothing reachable yet: still end with the local model so the error says
     # how to start it, rather than "no models".

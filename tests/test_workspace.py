@@ -295,7 +295,7 @@ def test_editor_model_apex_ask_is_grounded(home, fake_llm):
     index.build()
     c = TestClient(app, base_url="http://localhost:8000")
     ids = [m["id"] for m in c.get("/v1/models").json()["data"]]
-    assert ids[4] == "apex/ask"
+    assert ids[5] == "apex/ask"          # right after the five routing aliases
     r = c.post("/v1/chat/completions", json={"model": "apex/ask",
                                              "messages": [{"role": "user", "content": "what does total_price do"}]})
     assert r.status_code == 200
