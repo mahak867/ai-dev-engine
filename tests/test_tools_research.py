@@ -240,5 +240,57 @@ def test_search_blocked_by_bot_check_says_so(monkeypatch):
 
     monkeypatch.delenv("BRAVE_API_KEY", raising=False)
     monkeypatch.setattr(r.requests, "get", lambda *a, **k: Resp())
+    monkeypatch.setattr(r.requests, "post", lambda *a, **k: Resp())
     with pytest.raises(r.SearchBlocked):
         r.search_web("python")
+
+
+class _Resp:
+    def __init__(self, text="", data=None, status=200):
+        self.text, self._data, self.status_code = text, data, status
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self._data
+
+
+def test_research_finds_sources_with_no_key_when_duckduckgo_blocks(monkeypatch):
+    from apex.tools import research as r
+    blocked = _Resp("<html>anomaly</html>", status=202)
+
+    def get(url, **kw):
+        if "duckduckgo" in url:
+            return blocked
+        if "stackexchange" in url:
+            assert kw["params"]["q"] == "python asyncio timeout"
+            return _Resp(data={"items": [{"title": "How to set a timeout in &quot;asyncio&quot;",
+                                          "link": "https://stackoverflow.com/questions/1/x"}]})
+        raise AssertionError(url)
+
+    monkeypatch.delenv("BRAVE_API_KEY", raising=False)
+    monkeypatch.setattr(r.requests, "get", get)
+    monkeypatch.setattr(r.requests, "post", lambda *a, **k: blocked)
+    assert r.search_web("python asyncio timeout") == [
+        ('How to set a timeout in "asyncio"', "https://stackoverflow.com/questions/1/x")]
+
+
+def test_duckduckgo_lite_and_wikipedia_results_are_read(monkeypatch):
+    from apex.tools import research as r
+    lite = ("<table><tr><td><a rel=\"nofollow\" href=\"https://docs.python.org/3/library/asyncio.html\" "
+            "class='result-link'>asyncio &amp; you</a></td></tr></table>")
+    monkeypatch.setattr(r.requests, "post", lambda *a, **k: _Resp(lite))
+    assert r._ddg_lite("asyncio", 3) == [("asyncio & you", "https://docs.python.org/3/library/asyncio.html")]
+    monkeypatch.setattr(r.requests, "get", lambda *a, **k: _Resp(data={"query": {"search": [
+        {"title": "Python (programming language)"}]}}))
+    assert r._wikipedia("python", 3) == [
+        ("Python (programming language)", "https://en.wikipedia.org/wiki/Python_(programming_language)")]
+
+
+def test_brave_failure_falls_back_to_keyless_search(monkeypatch):
+    from apex.tools import research as r
+    monkeypatch.setenv("BRAVE_API_KEY", "k" + "ey")
+    monkeypatch.setattr(r, "_brave", lambda *a: (_ for _ in ()).throw(r.requests.ConnectionError()))
+    monkeypatch.setattr(r, "KEYLESS", [("Fake", lambda q, k: [("t", "https://example.org/a")])])
+    assert r.search_web("anything") == [("t", "https://example.org/a")]
