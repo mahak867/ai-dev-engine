@@ -836,6 +836,80 @@ def cmd_bg(args: argparse.Namespace):
         sys.exit(2)
 
 
+def cmd_when(args: argparse.Namespace):
+    from apex.tools import automations as auto
+    words = args.words
+    verb = words[0] if words else "list"
+    try:
+        if verb == "list":
+            rules = auto.load()
+            if not rules:
+                print("  No automations yet. Try: apex when new-file ~/Downloads --pattern \"*.pdf\" "
+                      "--ask \"summarise {file}\"")
+            for r in rules:
+                mark = green("●") if r.get("enabled", True) else muted("○")
+                last = f"  last: {r['last_result'][:50]}" if r.get("last_result") else ""
+                print(f"  {mark} {bold(r['id'])}  {r['name'][:70]}  {muted(str(r.get('runs', 0)) + ' runs' + last)}")
+            pid = auto.running_pid()
+            print(f"  {muted('Watching in the background (apex when stop ends it).' if pid else 'Not watching. apex when start (background) or apex when watch (here).')}")
+        elif verb in ("remove", "pause", "resume", "test", "log") and len(words) > 1:
+            rid = words[1]
+            if verb == "remove":
+                print(f"  Removed {bold(auto.remove(rid)['name'])}.")
+            elif verb in ("pause", "resume"):
+                r = auto.set_enabled(rid, verb == "resume")
+                print(f"  {'Paused' if verb == 'pause' else 'Resumed'} {bold(r['name'])}.")
+            elif verb == "test":
+                rule = auto._find(auto.load(), rid)
+                entry = auto.run_rule(rule, {"file": args.file, "name": Path(args.file).name} if args.file else {},
+                                      model=args.model, say=lambda a, t: print(f"  {muted(a.ljust(10))} {t}"))
+                _print_run(entry)
+            else:
+                for e in auto.history(rid):
+                    _print_run(e)
+        elif verb == "log":
+            for e in auto.history():
+                _print_run(e)
+        elif verb == "watch":
+            print(f"  {bold('Watching your automations')} {muted('(Ctrl+C to stop)')}")
+            try:
+                auto.watch(model=args.model, say=lambda a, t: print(f"  {muted(time.strftime('%H:%M'))} "
+                                                                    f"{muted(a.ljust(10))} {t}", flush=True))
+            except KeyboardInterrupt:
+                print(f"\n  {muted('Stopped.')}")
+        elif verb == "start":
+            print(f"  Watching in the background (process {auto.start(args.model)}). apex when stop ends it.")
+        elif verb == "stop":
+            print("  Stopped watching." if auto.stop_watcher() else "  It wasn't watching.")
+        elif verb in auto.TRIGGERS:
+            action = next(((k, v) for k, v in (("job", args.job), ("computer", args.computer),
+                                               ("browse", args.browse), ("ask", args.ask)) if v), (None, None))
+            trigger = {"kind": verb, "folder": words[1] if len(words) > 1 else args.folder, "pattern": args.pattern,
+                       "every": (words[1] if verb == "every" and len(words) > 1 else args.every),
+                       "at": args.at, "cmd": args.cmd, "repo": args.repo}
+            rule = auto.add(trigger, {"kind": action[0], "task": action[1], "repo": args.repo, "url": args.url},
+                            name=args.name or "")
+            print(f"  {green('Added')} {bold(rule['id'])}: {rule['name']}")
+            if not auto.running_pid():
+                print(f"  {muted('It runs while APEX is watching: apex when start (background) or apex when watch.')}")
+            print(f"  {muted('Anything that needs a yes is skipped and reported, and code jobs stop at a diff.')}")
+        else:
+            print("  apex when new-file|changed|every|daily|tests-fail ... --job|--computer|--browse|--ask \"task\"\n"
+                  "  apex when list | watch | start | stop | log [ID] | test ID | pause ID | resume ID | remove ID")
+            sys.exit(2)
+    except ValueError as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+
+
+def _print_run(e: dict) -> None:
+    when = time.strftime("%d %b %H:%M", time.localtime(e.get("at") or 0))
+    mark = green("ok") if e.get("ok") else red("stopped")
+    print(f"  {muted(when)} {bold(e.get('id', ''))} {mark}  {str(e.get('result', ''))[:200]}")
+    for q in e.get("skipped") or []:
+        print(f"      {muted('skipped, needs you:')} {q[:120]}")
+
+
 def cmd_undo(args: argparse.Namespace):
     from apex.workspace import project
     root = Path(args.repo).resolve()
@@ -1212,6 +1286,24 @@ Examples:
     bg.add_argument("--cmd", help="Test command, if APEX can't find one")
     bg.add_argument("--model", default="auto")
     bg.set_defaults(func=cmd_bg)
+
+    wh = sub.add_parser("when", help="Automations: run a task when something happens (apex when list)")
+    wh.add_argument("words", nargs="*", help="new-file FOLDER | changed FOLDER | every 2h | daily | tests-fail | "
+                                             "list | watch | start | stop | log | test ID | pause ID | resume ID | remove ID")
+    for flag, text in (("--job", "Code job in --repo (stops at a diff)"), ("--computer", "Use the desktop"),
+                       ("--browse", "Use a browser"), ("--ask", "Ask the agents about the file")):
+        wh.add_argument(flag, help=text + "; {file} is the file that set it off")
+    wh.add_argument("--folder")
+    wh.add_argument("--pattern", default="*", help="Which files, like *.pdf")
+    wh.add_argument("--every", help="How often, like 30m or 2h")
+    wh.add_argument("--at", help="Time of day for daily, like 09:00")
+    wh.add_argument("--cmd", help="Test command for tests-fail")
+    wh.add_argument("--repo", help="Project folder for --job and tests-fail")
+    wh.add_argument("--url", help="Page to start on for --browse")
+    wh.add_argument("--name")
+    wh.add_argument("--file", help="With test: pretend this file set it off")
+    wh.add_argument("--model", default="auto")
+    wh.set_defaults(func=cmd_when)
 
     ud = sub.add_parser("undo", help="Put back the files from before the last agent run (or a checkpoint id)")
     ud.add_argument("id", nargs="?")

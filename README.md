@@ -136,6 +136,20 @@ The Planner writes the plan, the Executor takes one step at a time, the SelfHeal
 
 During `apex computer` the nine office characters come along on a see-through layer above your windows: they stand in a row at the bottom of the screen, the Executor walks to wherever the real cursor is heading, and whichever agent is speaking steps forward with a speech bubble saying what it's doing. They walk, idle, blink and type with proper frames, the layer never catches a click, and it hides for the instant a screenshot is taken so the vision model only sees your screen. `--no-agents` leaves them out, `APEX_REDUCED_MOTION=1` makes them move without walking, and `APEX_NO_OVERLAY=1` turns the layer off for good.
 
+Automations run a task through the agents when something happens:
+
+```bash
+apex when new-file ~/Downloads --pattern "*.pdf" --computer "move {file} into a folder called Invoices"
+apex when changed ~/notes --pattern "*.md" --ask "list the to-dos in {file}"
+apex when daily --at 09:00 --job "update CHANGELOG.md from yesterday's commits" --repo ~/code/app
+apex when tests-fail --repo . --cmd "pytest -q" --job "fix the failing test"
+apex when every 2h --browse "check the Kindle's price on amazon.in and tell me if it's under 9000"
+apex when start                  # keep watching in the background (apex when stop, apex when watch to see it here)
+apex when list                   # also: log, test ID, pause ID, resume ID, remove ID
+```
+
+Nobody is there to say yes while an automation runs, so it never acts on one: a step that would send, pay, delete, sign in, or use a site or app that isn't already on your lists is skipped and listed in `apex when log` and the notification, and a code job stops at a diff for `apex bg apply`, whatever the project's level. A rule can only watch folders you allowed, the files already there never set it off, and a folder full of new files starts five runs at a time, not fifty.
+
 Before you ship, check the packages a project pins:
 
 ```bash
@@ -386,7 +400,6 @@ tests/                   unit, pipeline, security-boundary, sandbox (real Docker
 
 Planned, not built yet. Each keeps the same nine agents rather than adding a tenth.
 
-- **Automations that start on their own.** Run a task when something happens: a file lands in a folder, a test starts failing, a time of day comes round. Deletes, sends, payments and sign-ins still wait for you.
 
 ## Contributing
 
