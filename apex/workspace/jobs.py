@@ -212,6 +212,8 @@ def run_job(instruction: str, repo: str | os.PathLike = ".", *, apply: bool = Fa
     if result.status != "error":
         root = fixer._repo(repo, check_allowed)
         try:
+            from apex.memory import longterm
+            longterm.note_repo(root, result.instruction, result.status)
             entry = project.log_run(root, "plan" if plan_only else "job", result.instruction,
                                     result.status, result.usage)
             result.usage["meter"] = project.meter(entry)
@@ -234,9 +236,12 @@ def _plan(instruction: str, root: Path, model: str) -> dict:
             continue
         head = "\n".join(text.splitlines()[:EXCERPT_LINES])
         excerpts.append(f"--- {fixer._rel(p, root)}\n{head}")
+    from apex.memory import longterm
+    remembered = "\n\n".join(x for x in (longterm.repo_context(root), longterm.recall_context(instruction, root)) if x)
     plan_text, plan_model = _ask("Planner", PLAN_SYSTEM,
                                  f"Instruction: {instruction}\n\nFile list:\n" + "\n".join(sorted(rel_all)[:MAX_TREE])
-                                 + "\n\nMost relevant files (start of each):\n" + "\n\n".join(excerpts),
+                                 + "\n\nMost relevant files (start of each):\n" + "\n\n".join(excerpts)
+                                 + ("\n\n" + remembered if remembered else ""),
                                  model, 1200, root)
     raw = _json(plan_text)
     edit = [_norm(e) for e in raw.get("edit") or [] if isinstance(e, str)]
@@ -407,6 +412,9 @@ def _apply(result: JobResult, root: Path, originals: dict[str, str], patch: dict
     if run.returncode == 0 and not run.timed_out:
         result.status, result.tests = "applied", "passed"
         result.note = "Written, and your tests pass. `apex undo` puts it back."
+        from apex.memory import longterm
+        longterm.note_fix(root, instruction, result.summary or instruction, result.diff, result.files, "job")
+        longterm.note_repo(root, test_command=cmd)
         if commit:
             _commit(result, root, instruction, model)
         return result

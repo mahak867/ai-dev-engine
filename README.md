@@ -362,6 +362,10 @@ python -m apex.evals.personal --history history/personal.jsonl      # the person
 python -m apex.evals.swebench_lite --count 20                        # all 20 issues (needs Docker)
 ```
 
+### It remembers your work
+
+APEX keeps a short record of every repo it has worked in (stack, test command, what it's about, your last few asks) and of every fix that turned failing tests green: the gist of the error, what changed and a short diff. When a similar error shows up later, in any of your repos, the Debugger and the Planner see the closest past fixes first, and the Planner sees what it remembers about the repo it's in. `apex memory` shows both, `apex memory --recall "TypeError ..."` finds fixes like an error, and `apex memory --forget fixes|repos|all|PATH` clears them. Output is redacted before it's kept, a fix that touches a secret file or carries a key is never kept, and it all lives beside the memory, on the stick when APEX runs from one. Your style and rules stay in `apex profile`.
+
 ### Speed on your own machine
 
 ```bash

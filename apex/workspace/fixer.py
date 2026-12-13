@@ -206,7 +206,9 @@ def fix_tests(repo: str | os.PathLike = ".", command: str | list[str] | None = N
         return FixResult("error", [], note="No test command found. Pass one with --cmd, e.g. --cmd \"pytest -q\".")
     first = _run(cmd, root)
     log = security.redact(first.stdout or first.error)
+    from apex.memory import longterm
     if first.returncode == 0 and not first.timed_out:
+        longterm.note_repo(root, "fix the failing tests", "passed", cmd)
         return FixResult("passed", cmd, before=_tail(log, 1500), note="All tests pass already.")
     if first.timed_out:
         return FixResult("error", cmd, before=_tail(log, 1500), note=f"The tests ran past {TEST_TIMEOUT:.0f}s and were stopped.")
@@ -222,8 +224,9 @@ def fix_tests(repo: str | os.PathLike = ".", command: str | list[str] | None = N
 
     debugger = DebuggerAgent(roles.provider_for("Debugger", model))
     code = "\n\n".join(f"```\n# file: {k}\n{v}\n```" for k, v in originals.items())
+    past = longterm.recall_context(log, root)
     result = debugger.run({"error": "These tests fail. Fix the code (or the test, only if the test is "
-                                    "clearly wrong). Change as little as possible.",
+                                    "clearly wrong). Change as little as possible." + ("\n\n" + past if past else ""),
                            "file": ", ".join(originals), "code": code, "traceback": _tail(log)})
     used = debugger.llm.last_model or roles.model_for("Debugger", model)
     patch = _accept(result.files, originals)
@@ -260,6 +263,10 @@ def fix_tests(repo: str | os.PathLike = ".", command: str | list[str] | None = N
             used = healer.llm.last_model or used
     diff = unified_diff(originals, patch)
     if second.returncode == 0 and not second.timed_out:
+        said = re.sub(r"```.*?```", "", result.output or "", flags=re.DOTALL).strip().splitlines()
+        longterm.note_fix(root, log, (said[0][:200] if said else "") or f"made `{' '.join(cmd)}` pass",
+                          diff, sorted(patch), "fix-tests")
+        longterm.note_repo(root, "fix the failing tests", "fixed", cmd)
         return FixResult("fixed", cmd, before=_tail(log, 1500), after=_tail(after_log, 1500), diff=diff,
                          files=sorted(patch), model=used, checkpoint=cid,
                          note=f"Patch written and the tests now pass. `apex undo {cid}` puts it back.")
