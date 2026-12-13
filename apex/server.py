@@ -576,6 +576,30 @@ async def mcp_health():
 _DASHBOARD = Path(__file__).resolve().parent / "web" / "dashboard.html"
 
 
+_FONT_FILE = re.compile(r"^[A-Za-z0-9_.-]+\.(css|woff2|ttf)$")
+_FONT_TYPES = {"css": "text/css", "woff2": "font/woff2", "ttf": "font/ttf"}
+
+
+def font_dirs() -> list[Path]:
+    """Where the dashboard's fonts can be: the stick (next to memory), then the package."""
+    from apex.memory.store import default_memory_dir
+    dirs = [Path(os.environ["APEX_FONTS_DIR"])] if os.environ.get("APEX_FONTS_DIR") else []
+    return dirs + [Path(default_memory_dir()).parent / "fonts", _DASHBOARD.parent / "fonts"]
+
+
+@app.get("/fonts/{name}")
+async def serve_font(name: str):
+    """The pixel font from the stick, so the office looks the same without Wi-Fi."""
+    if not _FONT_FILE.match(name):
+        return JSONResponse({"detail": "not found"}, status_code=404)
+    for d in font_dirs():
+        f = d / name
+        if f.is_file():
+            return FileResponse(f, media_type=_FONT_TYPES[name.rsplit(".", 1)[1]],
+                                headers={"Cache-Control": "public, max-age=604800"})
+    return JSONResponse({"detail": "not found"}, status_code=404)
+
+
 @app.get("/")
 async def serve_dashboard():
     if _DASHBOARD.exists():

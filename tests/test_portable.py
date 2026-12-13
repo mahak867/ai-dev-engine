@@ -351,3 +351,22 @@ def test_update_build_has_no_models(tmp_path, monkeypatch):
     assert prepare.main(["--dest", str(tmp_path / "APEX"), "--platforms", "win-x64", "--model", "none"]) == 0
     assert "models" not in called and not (tmp_path / "APEX" / "models").exists()
     assert (tmp_path / "APEX" / "app" / "launch.py").is_file()
+
+
+def test_fonts_css_points_at_files_on_the_stick():
+    css = """/* latin-ext */
+@font-face {
+  font-family: 'Pixelify Sans';
+  font-weight: 400;
+  src: url(https://fonts.gstatic.com/s/pixelifysans/v1/a.woff2) format('woff2');
+}
+/* latin */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-weight: 500;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v1/b.woff2) format('woff2');
+}
+"""
+    out, files = prepare.localize_fonts_css(css)
+    assert [n for _, n in files] == ["PixelifySans-400-latin-ext.woff2", "IBMPlexMono-500-latin.woff2"]
+    assert "gstatic" not in out and "url(IBMPlexMono-500-latin.woff2)" in out

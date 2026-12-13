@@ -272,6 +272,48 @@ def add_models(keys: list[str], dest: Path, vision: bool = True) -> list[dict]:
     return out
 
 
+FONTS_CSS = ("https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600"
+             "&family=IBM+Plex+Mono:wght@400;500&display=swap")
+FONT_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
+
+
+def localize_fonts_css(css: str) -> tuple[str, list[tuple[str, str]]]:
+    """Point each @font-face at a local file. Returns the new CSS and (url, file name) pairs to fetch."""
+    out, files = [], []
+    subset = "all"
+    for block in re.split(r"(?=/\*)|(?<=\})", css):
+        m = re.match(r"\s*/\*\s*([\w-]+)\s*\*/", block)
+        if m:
+            subset = m.group(1)
+        url = re.search(r"url\((https://fonts\.gstatic\.com/[^)]+\.woff2)\)", block)
+        if url:
+            fam = re.search(r"font-family:\s*'([^']+)'", block)
+            wght = re.search(r"font-weight:\s*(\d+)", block)
+            name = f"{(fam.group(1) if fam else 'font').replace(' ', '')}-{wght.group(1) if wght else '400'}-{subset}.woff2"
+            files.append((url.group(1), name))
+            block = block.replace(url.group(1), name)
+        out.append(block)
+    return "".join(out), files
+
+
+def add_fonts(dest: Path) -> int:
+    """The dashboard's pixel and mono fonts, so the office looks the same with no Wi-Fi. Best effort."""
+    fonts = dest / "data" / "fonts"
+    try:
+        req = urllib.request.Request(FONTS_CSS, headers={"User-Agent": FONT_UA})
+        with urllib.request.urlopen(req, timeout=60) as r:  # noqa: S310 - a fixed https address
+            css = r.read().decode("utf-8")
+        css, files = localize_fonts_css(css)
+        fonts.mkdir(parents=True, exist_ok=True)
+        for url, name in files:
+            if not (fonts / name).exists():
+                urllib.request.urlretrieve(url, fonts / name)  # noqa: S310 - fonts.gstatic.com only
+        (fonts / "fonts.css").write_text(css, encoding="utf-8")
+        return len(files)
+    except OSError as e:
+        print(f"  fonts: skipped ({e}); the dashboard falls back to system fonts offline")
+        return 0
+
 def add_launchers(dest: Path) -> None:
     (dest / "app").mkdir(parents=True, exist_ok=True)
     shutil.copy2(HERE / "launch.py", dest / "app" / "launch.py")
@@ -333,6 +375,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if keys:
         manifest["models"] = add_models(keys, dest, vision=not args.no_vision)
+    manifest["fonts"] = add_fonts(dest)
     add_launchers(dest)
     (dest / "apex-usb.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     print(f"\nDone. Open {dest} and double-click the launcher for your system.\n")
