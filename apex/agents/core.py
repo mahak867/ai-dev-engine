@@ -11,6 +11,18 @@ from apex.ai.provider import LLMProvider
 log = logging.getLogger("apex.agents")
 
 
+# The file a nameless code block becomes, by its fence's language.
+DEFAULT_NAMES = {
+    "python": "main.py", "py": "main.py", "python3": "main.py",
+    "javascript": "index.js", "js": "index.js", "node": "index.js",
+    "typescript": "index.ts", "ts": "index.ts", "tsx": "App.tsx", "jsx": "App.jsx",
+    "bash": "script.sh", "sh": "script.sh", "shell": "script.sh", "powershell": "script.ps1", "ps1": "script.ps1",
+    "go": "main.go", "rust": "main.rs", "rs": "main.rs", "java": "Main.java", "c": "main.c",
+    "cpp": "main.cpp", "c++": "main.cpp", "ruby": "main.rb", "rb": "main.rb", "php": "index.php",
+    "html": "index.html", "css": "style.css", "sql": "schema.sql",
+}
+
+
 @dataclass
 class AgentResult:
     agent: str
@@ -71,6 +83,7 @@ class Agent:
         single response are all captured correctly.
         """
         files: dict[str, str] = {}
+        unnamed: list[tuple[str, str]] = []
 
         # Step 1: find every fenced code block ```lang\n...content...```
         # Capture the block's own header line for path attempts, plus
@@ -88,7 +101,16 @@ class Agent:
             if path:
                 content = self._strip_leading_path_comment(body, path)
                 files[path] = content.rstrip()
+            elif body.strip():
+                unnamed.append((lang.lower(), body))
 
+        # Small local models often answer a one-file job with a bare ```python block and no
+        # file name. Name such blocks by their language rather than lose the whole answer.
+        if not files:
+            for lang, body in unnamed:
+                name = DEFAULT_NAMES.get(lang)
+                if name and name not in files:
+                    files[name] = body.rstrip()
         return files
 
     def _extract_path_for_block(self, body: str, preceding_text: str, lang: str) -> str | None:
@@ -141,6 +163,12 @@ class Agent:
         # D) "File: path" or "Filename: path" plain text immediately before the fence
         m = re.search(rf'[Ff]ile(?:name)?:\s*([\w./\-]+{multi_ext})\s*$', pre, re.IGNORECASE)
         if m:
+            return m.group(1).strip()
+
+        # D2) "`path`" or "path:" at the end of the text before the fence
+        m = re.search(rf'`([\w./\-]+{multi_ext})`\s*:?\s*$', pre, re.IGNORECASE) or \
+            re.search(rf'(?:^|\s)([\w./\-]+{multi_ext}):\s*$', pre, re.IGNORECASE)
+        if m and '://' not in m.group(1):
             return m.group(1).strip()
 
         # E) a bare path on its own line right before the fence (no prefix at all)
