@@ -505,6 +505,35 @@ def cmd_forget(args: argparse.Namespace):
     print(f"  Removed: {removed}")
 
 
+def cmd_memory(args: argparse.Namespace):
+    from apex.memory import longterm
+    if args.forget:
+        n = longterm.forget(args.forget)
+        print(f"  Forgot {n} entr{'y' if n == 1 else 'ies'}.")
+        return
+    if args.recall:
+        found = longterm.recall(args.recall, Path(args.repo).resolve() if args.repo else None, k=5)
+        if not found:
+            print("  Nothing similar yet.")
+        for f in found:
+            print(f"  {bold(Path(f['repo']).name)}  {f['summary'][:80]}  {muted(str(f['score']))}")
+        return
+    rs = sorted(longterm.repos().items(), key=lambda kv: kv[1].get("last", 0), reverse=True)
+    print(f"\n  {bold('Repos APEX has worked in')} ({len(rs)})\n")
+    for _path, r in rs[:15]:
+        when = time.strftime("%d %b", time.localtime(r.get("last", 0)))
+        stack = ", ".join(r.get("stack", [])) or "-"
+        print(f"    {teal(r.get('name', '?')):30} {when}  {r.get('runs', 0)} runs  {muted(stack)}")
+        if r.get("about"):
+            print(f"      {dim(r['about'][:90])}")
+    fx = longterm.fixes()
+    print(f"\n  {bold('Fixes that worked')} ({len(fx)}, the newest first)\n")
+    for f in reversed(fx[-8:]):
+        when = time.strftime("%d %b", time.localtime(f.get("ts", 0)))
+        print(f"    {when}  {teal(Path(f.get('repo', '')).name):24} {f.get('summary', '')[:70]}")
+    print(f"\n  {dim('Your style and rules: apex profile. Clear this with apex memory --forget fixes|repos|all|PATH.')}")
+
+
 def cmd_profile(args: argparse.Namespace):
     from apex.memory import profile
     if args.clear:
@@ -1497,6 +1526,12 @@ Examples:
     pf.add_argument("--learn", action="store_true", help="Learn languages and style from the allowed folders")
     pf.add_argument("--clear", action="store_true", help="Forget all rules and habits")
     pf.set_defaults(func=cmd_profile)
+
+    mm = sub.add_parser("memory", help="Repos APEX has worked in and the fixes that worked")
+    mm.add_argument("--recall", metavar="TEXT", help="Find past fixes like this error or ask")
+    mm.add_argument("--repo", help="Prefer this repo's fixes with --recall")
+    mm.add_argument("--forget", metavar="WHAT", help="fixes, repos, all, or a repo's path")
+    mm.set_defaults(func=cmd_memory)
 
     con = sub.add_parser("connect", help="Show how to plug APEX into your editor (Continue, Cursor, Aider)")
     con.add_argument("--host", default="127.0.0.1", help="Where `apex serve` runs")
