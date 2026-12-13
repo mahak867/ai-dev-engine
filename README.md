@@ -241,6 +241,7 @@ Then on any laptop open the stick and run **Start APEX (Windows).bat**, **Start 
 
 - **Offline:** the launcher reads the laptop's RAM, starts [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server` with the best models for it (a main model for planning, code and review, a fast one for docs) and tunes CPU threads. Nothing leaves the laptop and the laptop downloads nothing.
 - **Online:** put a free Groq key (or `HF_TOKEN`) in `keys.env` on the stick. With a network, cloud models answer first and the local models take over if the connection drops. `--offline` forces local only.
+- **Speed:** when the laptop's graphics driver has Vulkan (Intel Iris Xe, AMD and NVIDIA usually do), the launcher runs the models on the graphics chip and falls back to the CPU if that build doesn't start (`--cpu` forces the CPU). The models stay loaded between tasks, and a follow-up or a review round reuses the text the model already read instead of reading it again. `apex speed` measures both on your laptop.
 - Runs, agent memory and generated projects are saved in `data/` on the stick, so your work travels with it.
 
 | Laptop RAM | Main model | Fast model | On the stick |

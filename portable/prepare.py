@@ -44,13 +44,15 @@ UA = {"User-Agent": "apex-portable-prepare/1.0"}
 
 PLATFORMS: dict[str, dict[str, str]] = {
     "win-x64":   {"triple": "x86_64-pc-windows-msvc",   "wheel": "win_amd64",
-                  "llama": r"llama-b\d+-bin-win-cpu-x64\.zip"},
+                  "llama": r"llama-b\d+-bin-win-cpu-x64\.zip",
+                  "llama_gpu": r"llama-b\d+-bin-win-vulkan-x64\.zip"},
     "mac-arm64": {"triple": "aarch64-apple-darwin",     "wheel": "macosx_14_0_arm64",
                   "llama": r"llama-b\d+-bin-macos-arm64\.(zip|tar\.gz)"},
     "mac-x64":   {"triple": "x86_64-apple-darwin",      "wheel": "macosx_13_0_x86_64",
                   "llama": r"llama-b\d+-bin-macos-x64\.(zip|tar\.gz)"},
     "linux-x64": {"triple": "x86_64-unknown-linux-gnu", "wheel": "manylinux_2_28_x86_64",
-                  "llama": r"llama-b\d+-bin-ubuntu-x64\.(zip|tar\.gz)"},
+                  "llama": r"llama-b\d+-bin-ubuntu-x64\.(zip|tar\.gz)",
+                  "llama_gpu": r"llama-b\d+-bin-ubuntu-vulkan-x64\.(zip|tar\.gz)"},
 }
 
 MODELS = usb_models.MODELS
@@ -236,6 +238,27 @@ def add_llama(plat: str, runtime: Path, cache: Path, release: dict) -> str:
     return asset["name"]
 
 
+def add_llama_gpu(plat: str, runtime: Path, cache: Path, release: dict) -> str | None:
+    """llama.cpp's Vulkan build, which runs the model on the laptop's graphics chip (Intel Iris Xe,
+    AMD and NVIDIA alike). Optional: the launcher uses it only when the laptop has Vulkan, and
+    falls back to the CPU build if it doesn't start. macOS builds already use Metal."""
+    pattern = PLATFORMS[plat].get("llama_gpu")
+    if not pattern:
+        return None
+    rx = re.compile(pattern)
+    asset = next((a for a in release.get("assets", []) if rx.fullmatch(a.get("name", ""))), None)
+    if asset is None:
+        print(f"    no GPU build in {release.get('tag_name')}; the stick will use the CPU")
+        return None
+    archive = download(asset["browser_download_url"], cache / asset["name"], asset_sha256(asset))
+    shutil.rmtree(runtime / "llama-gpu", ignore_errors=True)
+    extract(archive, runtime / "llama-gpu")
+    if not any((runtime / "llama-gpu").rglob("llama-server*")):
+        shutil.rmtree(runtime / "llama-gpu", ignore_errors=True)
+        return None
+    return asset["name"]
+
+
 def add_whisper(plats: list[str], dest: Path, cache: Path) -> str | None:
     """Offline voice for Windows: whisper.cpp's server and the small speech model.
     Optional: a missing build only means voice needs Wi-Fi on that stick."""
@@ -339,6 +362,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="one extra model by key (e.g. tiny for a smoke test)")
     ap.add_argument("--no-vision", action="store_true",
                     help="skip each model's vision file (about 1 GB each; screenshots then need Wi-Fi)")
+    ap.add_argument("--no-gpu", action="store_true",
+                    help="leave out the Vulkan build that runs models on the graphics chip")
     ap.add_argument("--no-voice", action="store_true",
                     help="skip offline voice (whisper.cpp and its 0.2 GB model, Windows only)")
     ap.add_argument("--cache", help="where to keep downloads between runs (default: a temp folder)")
@@ -370,6 +395,8 @@ def main(argv: list[str] | None = None) -> int:
             manifest["python"][plat] = add_python(plat, runtime, cache, py_rel)
             add_packages(plat, runtime, wheel)
             manifest["llama"][plat] = add_llama(plat, runtime, cache, llama_rel)
+            if not args.no_gpu:
+                manifest.setdefault("llama_gpu", {})[plat] = add_llama_gpu(plat, runtime, cache, llama_rel)
         if keys and not args.no_voice:
             manifest["whisper"] = add_whisper(plats, dest, cache)
 

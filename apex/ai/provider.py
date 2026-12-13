@@ -630,7 +630,10 @@ class LLMProvider:
         budget = min(max_tokens, int(os.getenv("APEX_LOCAL_MAX_TOKENS", "4096")))
         return self._openai_compat(f"{base}/chat/completions", "local", os.getenv("APEX_LOCAL_MODEL", "local"),
                                    messages, budget, stream,
-                                   timeout=float(os.getenv("APEX_LOCAL_TIMEOUT", "900")), retries=1)
+                                   timeout=float(os.getenv("APEX_LOCAL_TIMEOUT", "900")), retries=1,
+                                   # Reuse the work already done on the same opening text: a review
+                                   # round or a follow-up question skips re-reading what came before.
+                                   extra_body={"cache_prompt": True})
 
     # ── Ollama (FREE / local) ──────────────────────────────────────────────────
     def _ollama(self, model, messages, max_tokens, stream):
@@ -640,6 +643,8 @@ class LLMProvider:
         payload  = {
             "model": model_id, "messages": to_ollama(messages), "stream": stream,
             "options": {"temperature": self.temperature, "num_predict": max_tokens},
+            # Keep the model in memory between agents and tasks, rather than Ollama's five minutes.
+            "keep_alive": os.getenv("APEX_OLLAMA_KEEP_ALIVE", "30m"),
         }
         try:
             r = self._session.post(f"{host}/api/chat", json=payload, stream=stream,
@@ -711,7 +716,7 @@ class LLMProvider:
     # ── OpenAI-compat helper ───────────────────────────────────────────────────
     def _openai_compat(self, url, key, model_id, messages, max_tokens, stream,
                        extra_headers: dict | None = None, timeout: float = 180, retries: int = 3,
-                       switch_on_429: bool = False):
+                       switch_on_429: bool = False, extra_body: dict | None = None):
         import time as _time
         headers = {"Authorization": f"Bearer {key}"}
         if extra_headers:
@@ -719,6 +724,7 @@ class LLMProvider:
         payload = {
             "model": model_id, "messages": messages,
             "max_tokens": max_tokens, "temperature": self.temperature, "stream": stream,
+            **(extra_body or {}),
         }
         last_err = None
         shrunk = False
