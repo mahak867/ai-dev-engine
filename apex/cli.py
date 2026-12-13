@@ -768,6 +768,18 @@ def cmd_computer(args: argparse.Namespace):
         items = safety.allowed(kind)
         print(f"  Allowed {kind}: " + (", ".join(items) if items else "none yet (APEX asks the first time)"))
         return
+    if words == ["failures"]:
+        from apex.computer import agent as cu_agent
+        cases = cu_agent.load_failures()
+        if not cases:
+            print("  No unfinished computer-use runs kept yet.")
+            return
+        print(f"  {len(cases)} unfinished run(s), newest last. Each is kept as a case to test against:")
+        for c in cases[-20:]:
+            print(f"  {c.get('time', '')}  [{c.get('mode', '')}] {c.get('task', '')[:70]}")
+            print(f"      stopped: {str(c.get('stopped', ''))[:100]}  ({len(c.get('steps', []))} steps)")
+        print(f"  File: {cu_agent.failures_path()}")
+        return
     if not words:
         print("  Say what to do: apex computer \"rename the PDFs in Downloads by date\"")
         sys.exit(2)

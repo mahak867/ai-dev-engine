@@ -198,6 +198,54 @@ def _app_ok(title: str, confirm: Confirm, seen: set[str]) -> bool:
     return False
 
 
+# Steps that should change what the page or screen shows; when one doesn't, the Executor is told.
+_EFFECTFUL = {"click", "double_click", "goto", "back", "select", "drag", "key"}
+
+
+def fingerprint(mode: str, snap: dict[str, Any]) -> str:
+    """What the page or window shows, in one line, to tell whether a step changed anything."""
+    import hashlib
+    if mode == "browser":
+        parts = [snap.get("url"), snap.get("title"), snap.get("text"), snap.get("scroll"),
+                 [(e.get("name"), e.get("checked")) for e in snap.get("elements", [])]]
+    else:
+        parts = [snap.get("window"), [(e.get("name"), e.get("x"), e.get("y")) for e in snap.get("elements", [])]]
+    return hashlib.sha1(json.dumps(parts, default=str, sort_keys=True).encode()).hexdigest()
+
+
+def failures_path() -> Path:
+    return safety.config_path().with_name("computer-failures.jsonl")
+
+
+def record_failure(result: RunResult, mode: str, start_url: str, last: dict[str, Any]) -> None:
+    """Keep a run that didn't finish as a case to test against (``apex computer --failures``).
+    Only the task, the steps APEX chose and where it stopped are kept: no screenshots or page text."""
+    case = {"time": time.strftime("%Y-%m-%d %H:%M"), "task": result.task, "mode": mode, "start_url": start_url,
+            "stopped": result.stopped or "the Reviewer said it wasn't done",
+            "where": last.get("url") or last.get("window") or "",
+            "steps": [{"action": s.action, "result": s.result[:160]} for s in result.steps][-20:]}
+    try:
+        path = failures_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(case) + "\n")
+    except OSError:
+        pass
+
+
+def load_failures() -> list[dict[str, Any]]:
+    path = failures_path()
+    if not path.is_file():
+        return []
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            continue
+    return out
+
+
 def _do(n: int, action: dict[str, Any], kind: str, label: str, why: str, driver: Any,
         note: Callable[[str, str], None]) -> Step:
     note("Executor", f"{kind} {label or action.get('url') or action.get('cell') or ''}".strip()
@@ -244,10 +292,18 @@ def run(task: str, driver: Any, *, mode: str = "browser", model: str = "auto", s
     errors = 0
     last: list[str] = []
     apps_seen: set[str] = set()
+    check: tuple[int, str, str] | None = None        # (step, kind, what the screen showed before it)
+    snap: dict[str, Any] = {}
     try:
         for n in range(1, max_steps + 1):
             snap = driver.observe()
             page = str(snap.get("url", ""))
+            if check:
+                done_n, done_kind, before = check
+                if fingerprint(mode, snap) == before:
+                    history.append(f"   (step {done_n}, {done_kind}, changed nothing on the "
+                                   f"{'page' if mode == 'browser' else 'screen'}; don't repeat it, try another way)")
+                check = None
             if mode == "browser" and page.startswith("http") and not _site_ok(page, confirm, say):
                 history.append(f"{n}. landed on {safety.host_of(page)}, which the user didn't allow; went back")
                 driver.act({"action": "back"})
@@ -317,8 +373,11 @@ def run(task: str, driver: Any, *, mode: str = "browser", model: str = "auto", s
                     history.append(f"{n}. {kind} [{action.get('ref', '')}] {label}: the user said no")
                     note("Executor", f"skipped: {reason}")
                 else:
+                    before = fingerprint(mode, snap)
                     step = _do(n, action, kind, label, why, driver, note)
                     errors = 0
+                    if kind in _EFFECTFUL:
+                        check = (n, kind, before)
                     history.append(f"{n}. {kind} [{action.get('ref', action.get('cell', ''))}] {label} -> {step.result}")
             except safety.Blocked as e:
                 step = Step(n, action, f"blocked: {e}", False, 0.0)
@@ -354,4 +413,6 @@ def run(task: str, driver: Any, *, mode: str = "browser", model: str = "auto", s
     finally:
         if log:
             log.close()
+    if not result.done and result.steps:
+        record_failure(result, mode, start_url, snap)
     return result

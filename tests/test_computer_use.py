@@ -207,9 +207,9 @@ def test_desktop_grid_cells(tmp_path):
 
 
 # ── a real browser (CI) ───────────────────────────────────────────────────────
-PAGE = b"""<!doctype html><title>APEX test shop</title>
+PAGE = b"""<!doctype html><title>APEX test shop</title><main><h1>Mug shop</h1>
 <input id=q placeholder="Search"><button onclick="document.getElementById('r').textContent='Found: '+q.value">Go</button>
-<p id=r></p><input type=password placeholder="Password">"""
+<p id=r></p><input type=password placeholder="Password"></main>"""
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
@@ -241,6 +241,8 @@ def test_real_browser_shows_the_cursor_and_types(stick, real_userprofile):
             snap = b.observe()
             refs = {el["placeholder"] or el["name"]: el["ref"] for el in snap["elements"]}
             assert snap["title"] == "APEX test shop"
+            assert {"kind": "h1", "text": "Mug shop"} in snap["outline"]       # headings are told apart
+            assert {"kind": "main", "text": ""} in snap["outline"]
             b.act({"action": "type", "ref": refs["Search"], "text": "mug"})
             b.act({"action": "click", "ref": refs["Go"]})
             assert "Found: mug" in b.observe()["text"]
@@ -472,3 +474,52 @@ def test_run_stops_when_a_secrets_window_is_in_front(stick, fake):
     out = agent.run("tidy my notes", desk, mode="desktop", confirm=lambda q: asked.append(q) or "always")
     assert not out.done and "keys.env" in out.stopped
     assert desk.done == [] and asked == []             # never asked to allow it, never acted
+
+
+# ── page structure, step checks, failures kept ───────────────────────────────
+def test_page_outline_shows_headings():
+    snap = {"url": "https://example.com/", "title": "Example Domain", "elements": [],
+            "outline": [{"kind": "h1", "text": "Example Domain"}, {"kind": "main", "text": ""}],
+            "text": "Example Domain\nThis domain is for use in examples."}
+    text = web.describe(snap)
+    assert 'Page outline:\nh1 "Example Domain"\nmain' in text
+
+
+def test_snapshot_script_collects_an_outline():
+    assert "outline" in web.SNAPSHOT_JS and "h1,h2,h3,h4" in web.SNAPSHOT_JS
+
+
+def test_a_step_that_changes_nothing_is_flagged_and_failures_are_kept(stick, fake):
+    class StillPage(FakePage):
+        def act(self, action):
+            self.done.append(action)
+            return "ok"                                  # the page never changes
+
+    fake["steps"] = [{"action": "click", "ref": 2, "why": "open"},
+                     {"action": "click", "ref": 1, "why": "try the other"},
+                     {"action": "ask", "question": "which mug?"}]
+    seen = []
+    orig = agent._ask
+
+    def spy(name, system, content, model, max_tokens=600):
+        seen.append(content if isinstance(content, str) else content[0]["text"])
+        return orig(name, system, content, model, max_tokens)
+
+    agent._ask = spy
+    try:
+        out = agent.run("open the mug page", StillPage(), start_url="https://shop.example",
+                        confirm=lambda q: "always")
+    finally:
+        agent._ask = orig
+    assert not out.done
+    assert any("changed nothing on the page" in t for t in seen)
+    cases = agent.load_failures()
+    assert cases and cases[-1]["task"] == "open the mug page" and cases[-1]["mode"] == "browser"
+    assert "waiting for you" in cases[-1]["stopped"]
+    assert all("screenshot" not in str(s) for s in cases[-1]["steps"])
+
+
+def test_finished_runs_are_not_kept_as_failures(stick, fake):
+    fake["steps"] = [{"action": "done", "answer": "ok"}]
+    agent.run("look", FakePage(), start_url="https://shop.example", confirm=lambda q: "always")
+    assert agent.load_failures() == []
