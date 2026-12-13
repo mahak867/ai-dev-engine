@@ -148,8 +148,9 @@ def llama_args(binary: Path, model: Path, port: int, ctx: int, alias: str, threa
     args = [str(binary), "-m", str(model), "--host", "127.0.0.1", "--port", str(port), "-c", str(ctx),
             "--alias", alias, "-t", str(threads[0]), "-tb", str(threads[1]), "--jinja",
             # Thinking models (Qwen3.5, Gemma 4) would spend minutes reasoning on a CPU before
-            # answering; the agents already plan in steps, so answer directly.
-            "--reasoning-budget", "0"]
+            # answering; the agents already plan in steps, so answer directly. The budget stops
+            # Qwen; Gemma 4's template only skips its thinking when told so.
+            "--reasoning-budget", "0", "--chat-template-kwargs", '{"enable_thinking": false}']
     if mmproj:                       # the model's vision file: screenshots work offline
         args += ["--mmproj", str(mmproj)]
     return args
@@ -268,7 +269,7 @@ def ask_plugin_api_picture(port: int, timeout: float = 900) -> str:
     """A picture question through the plug-in API: proves the vision file works offline."""
     import base64
     url = "data:image/png;base64," + base64.b64encode(solid_png()).decode()
-    body = json.dumps({"model": "apex/vision", "max_tokens": 16, "messages": [{"role": "user", "content": [
+    body = json.dumps({"model": "apex/vision", "max_tokens": 64, "messages": [{"role": "user", "content": [
         {"type": "text", "text": "What colour is this picture? Answer with one word."},
         {"type": "image_url", "image_url": {"url": url}}]}]}).encode()
     req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", data=body,

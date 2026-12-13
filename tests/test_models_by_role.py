@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -181,6 +182,7 @@ class TestLauncherTuning:
         assert args[args.index("-t") + 1] == "4" and args[args.index("-tb") + 1] == "8"
         assert args[args.index("--alias") + 1] == "local" and "--jinja" in args
         assert args[args.index("--reasoning-budget") + 1] == "0"
+        assert json.loads(args[args.index("--chat-template-kwargs") + 1]) == {"enable_thinking": False}
 
     def test_meminfo(self):
         assert round(launch.meminfo_gb("MemTotal:       32617472 kB\nMemFree: 1 kB\n")) == 31
