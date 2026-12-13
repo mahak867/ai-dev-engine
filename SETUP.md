@@ -52,6 +52,9 @@ python portable\prepare.py --dest E:\APEX --tier 32gb
 
 Have a second Groq key? Add it on the next line as `GROQ_API_KEY_2=...`. APEX
 uses both and moves to the other one when Groq rate-limits the first.
+Both keys usually belong to one Groq account, and Groq's free tier limits the
+account, not the key (8,000 tokens a minute and 200,000 a day for gpt-oss-120b).
+APEX keeps each request inside that minute's allowance and waits when it's used up.
 
 `keys.env` stays on the stick and is never part of the repository. Anyone who
 has the stick can read it, so revoke the key at console.groq.com if you lose

@@ -337,6 +337,85 @@ def _paid_fallback(provider: str, model_key: str) -> list[str]:
 
 _groq_turn = 0
 
+# Groq's free tier gives each model a fixed number of tokens a minute (8,000 for
+# gpt-oss-120b) for the whole account, so every key shares it. Groq counts a request
+# as its prompt plus the max_tokens it asks for, and turns away (HTTP 413) a request
+# that alone is over the limit. APEX_GROQ_TPM sets the limit; 0 turns pacing off
+# (for a paid tier with room to spare).
+GROQ_WINDOW_S = 60.0
+
+
+def groq_tpm() -> int:
+    try:
+        return max(0, int(os.getenv("APEX_GROQ_TPM", "8000")))
+    except ValueError:
+        return 8000
+
+
+def fit_budget(messages: list[dict], max_tokens: int, limit: int) -> tuple[int, int]:
+    """(max_tokens, tokens to reserve): shrink the reply budget so prompt plus reply
+    fits in one minute's allowance. The estimate runs ~15% high on purpose."""
+    prompt = int(telemetry.estimate_tokens(messages) * 1.15) + 64
+    if not limit:
+        return max_tokens, prompt + max_tokens
+    room = limit - prompt
+    if room < max_tokens:
+        max_tokens = max(min(max_tokens, room), 512)
+    return max_tokens, min(prompt + max_tokens, limit)
+
+
+class _TokenWindow:
+    """Tokens sent to each model in the last minute. A call that would go over the
+    limit waits for older calls to age out, instead of being turned away."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._sent: dict[str, list[list[float]]] = {}
+
+    def reserve(self, model: str, tokens: int, limit: int) -> list[float]:
+        while True:
+            with self._lock:
+                now = time.monotonic()
+                sent = [e for e in self._sent.get(model, []) if now - e[0] < GROQ_WINDOW_S]
+                self._sent[model] = sent
+                if not limit or not sent or sum(e[1] for e in sent) + tokens <= limit:
+                    entry = [now, float(tokens)]
+                    sent.append(entry)
+                    return entry
+                wait = sent[0][0] + GROQ_WINDOW_S - now
+            log.info(f"Pacing {model}: waiting {wait:.0f}s for its per-minute token allowance")
+            time.sleep(max(wait, 0.5))
+
+    def settle(self, entry: list[float], tokens: int | None) -> None:
+        """Swap the estimate for what the call really used, once it is known."""
+        if tokens is not None:
+            with self._lock:
+                entry[1] = float(tokens)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._sent.clear()
+
+
+_groq_window = _TokenWindow()
+
+
+def _retry_after(r, attempt: int) -> float:
+    """Seconds to wait after a 429 or 5xx: the server's Retry-After when it sends one
+    (Groq does), else 4s, 8s, 16s..."""
+    raw = (getattr(r, "headers", None) or {}).get("retry-after")
+    try:
+        return min(max(float(str(raw)), 1.0), 60.0)
+    except (TypeError, ValueError):
+        return float((2 ** attempt) * 4)
+
+
+def _tpm_overshoot(text: str) -> int:
+    """How far a 413 says a request went over a per-minute token limit, or 0."""
+    import re
+    m = re.search(r"per minute \(TPM\): Limit (\d+), Requested (\d+)", text or "")
+    return int(m.group(2)) - int(m.group(1)) if m else 0
+
 
 class _NoRetry(Exception):
     """A request error that another attempt cannot fix."""
@@ -500,8 +579,14 @@ class LLMProvider:
             "qwen3.8-27b":   "qwen/qwen3.8-27b",
         }
         model_id = groq_ids.get(model.split("/", 1)[1], model.split("/", 1)[1])
+        # Keep each call inside the model's per-minute allowance, and wait for room
+        # rather than be turned away.
+        limit = groq_tpm()
+        max_tokens, need = fit_budget(messages, max_tokens, limit)
+        slot = _groq_window.reserve(model_id, need, limit)
         # With several keys, a rate limit on one moves straight to the next; the last
-        # key gets the usual back-off. Start where the last success left off.
+        # key waits as long as Groq asks and tries again. Start where the last success
+        # left off.
         global _groq_turn
         order = keys[_groq_turn % len(keys):] + keys[:_groq_turn % len(keys)]
         for i, key in enumerate(order):
@@ -510,8 +595,12 @@ class LLMProvider:
                 out = self._openai_compat(
                     "https://api.groq.com/openai/v1/chat/completions",
                     key, model_id, messages, max_tokens, stream, switch_on_429=spare,
+                    retries=3 if spare else 5,
                 )
                 _groq_turn = (_groq_turn + i) % len(keys)
+                if not stream:
+                    usage = self._usage.value or {}
+                    _groq_window.settle(slot, usage.get("total_tokens"))
                 return out
             except _RateLimited:
                 log.warning(f"Groq key {i + 1} of {len(order)} is rate-limited; trying the next one")
@@ -631,17 +720,29 @@ class LLMProvider:
             "max_tokens": max_tokens, "temperature": self.temperature, "stream": stream,
         }
         last_err = None
-        for attempt in range(retries):
+        shrunk = False
+        attempt = 0
+        while attempt < retries:
             try:
                 r = self._session.post(url, json=payload, headers=headers,
                                        stream=stream, timeout=timeout)
                 if r.status_code == 429 and switch_on_429:
                     raise _RateLimited(model_id)
                 if r.status_code == 429 or r.status_code >= 500:
-                    wait = (2 ** attempt) * 4  # 4s, 8s, 16s
-                    log.warning(f"HTTP {r.status_code} from {model_id}, retry in {wait}s ({attempt+1}/3)")
+                    wait = _retry_after(r, attempt)
+                    log.warning(f"HTTP {r.status_code} from {model_id}, retry in {wait:g}s "
+                                f"({attempt+1}/{retries})")
                     _time.sleep(wait)
                     last_err = f"HTTP {r.status_code}"
+                    attempt += 1
+                    continue
+                over = _tpm_overshoot(r.text) if r.status_code == 413 else 0
+                if over and not shrunk and payload["max_tokens"] - over - 128 >= 256:
+                    # Over the per-minute allowance by a little: ask for a shorter reply.
+                    payload["max_tokens"] -= over + 128
+                    shrunk = True
+                    log.warning(f"{model_id}: request {over} tokens over the per-minute limit; "
+                                f"retrying with max_tokens={payload['max_tokens']}")
                     continue
                 if 400 <= r.status_code < 500:
                     # Bad key, unknown model, prompt too long: retrying won't help.
@@ -673,5 +774,6 @@ class LLMProvider:
                 last_err = str(e)
                 if attempt < retries - 1:
                     _time.sleep(4 * (attempt + 1))
+                attempt += 1
                 continue
         raise RuntimeError(f"{model_id} failed after {retries} attempts: {last_err}")
