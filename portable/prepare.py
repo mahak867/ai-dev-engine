@@ -128,7 +128,10 @@ def pip_platform_args(wheel_tag: str) -> list[str]:
 def platform_extras(plat: str) -> list[str]:
     """pip evaluates environment markers for the machine running prepare, not the
     target, so dependencies that only apply on Windows have to be named here."""
-    return ["colorama"] if plat.startswith("win") else []
+    computer = ["playwright>=1.45,<2", "pillow>=10.0"]          # apex browse, and the desktop grid
+    if plat.startswith("win"):
+        return ["colorama", *computer, "uiautomation>=2.0.18", "comtypes"]
+    return computer
 
 
 # ── network ────────────────────────────────────────────────────────────────────

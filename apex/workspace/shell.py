@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 import shlex
+import typing
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -59,6 +60,8 @@ HELP = {
     "/push": "push this branch (asks first)",
     "/pr": "open a draft pull request (asks first)",
     "/research <question>": "web search and reading, answer with sources (--local: your files)",
+    "/browse <task>": "use a browser you can watch (asks before sends, payments, deletes, sign-ins)",
+    "/computer <task>": "use this computer's mouse and keyboard while you watch",
     "/bg <task>": "run a job in the background; /bg alone lists them",
     "/tools [task]": "list MCP tools, or let the Executor use them for a task",
     "/log": "tokens, cost and time per agent for recent runs",
@@ -314,6 +317,32 @@ class Session:
                 self.say(f"[{src['n']}] {src['title'][:70]}  {src['url']}")
             self.remember("user", f"Research: {q}")
             self.remember("assistant", out["answer"][:3000])
+        elif cmd in ("/browse", "/computer"):
+            from apex.computer import agent
+            if not rest:
+                raise ValueError(f"Say what to do: {cmd} find the cheapest flight to Goa on Friday")
+            driver: typing.Any
+            if cmd == "/browse":
+                from apex.computer.browser import Browser
+                driver = Browser()
+            else:
+                from apex.computer.desktop import Desktop
+                driver = Desktop()
+
+            def confirm(q: str) -> str:
+                hint = " [y/a(lways)/N] " if q.startswith("Let APEX use") else " [y/N] "
+                got = self.ask(q + hint).strip().lower()
+                return "always" if got in ("a", "always") and hint.startswith(" [y/a") else \
+                    ("yes" if got in ("y", "yes") else "no")
+            try:
+                run = agent.run(rest, driver, mode="browser" if cmd == "/browse" else "desktop", model=self.model,
+                                confirm=confirm, ask_user=lambda q: self.ask(q + "\n> ").strip(),
+                                say=lambda a, t: self.say(f"{a}: {t}"))
+            finally:
+                driver.close()
+            self.say(run.answer if run.done else f"Not finished: {run.stopped}")
+            self.remember("user", f"{cmd[1:].title()}: {rest}")
+            self.remember("assistant", run.answer or run.stopped)
         elif cmd == "/bg":
             from apex.tools import background
             if rest:

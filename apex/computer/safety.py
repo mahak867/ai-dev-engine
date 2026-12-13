@@ -1,0 +1,123 @@
+"""What computer use may do without asking.
+
+Three rules hold for every run, whatever the permission level:
+
+1. APEX only works on sites and apps you allowed. A new one is asked about once, and your
+   answer can be kept on the stick (``computer.json`` beside the memory folder).
+2. Steps that send, pay, buy, delete, sign in, submit, publish or change an account wait for
+   your yes, every time. A "yes to all" is never offered.
+3. APEX never types into a password box. Passwords, card numbers and codes are yours to type.
+"""
+from __future__ import annotations
+
+import fnmatch
+import json
+import os
+import re
+import tempfile
+from pathlib import Path
+from urllib.parse import urlparse
+
+RISKY = re.compile(
+    r"\b(send|sent|pay|payment|purchase|buy|checkout|check out|place order|order now|"
+    r"delete|remove|erase|trash|discard|transfer|withdraw|sign in|log in|login|sign up|signup|"
+    r"register|submit|confirm|subscribe|publish|post|tweet|share|invite|accept|agree|"
+    r"uninstall|format|reset|unsubscribe|cancel (?:my )?(?:account|subscription|order)|"
+    r"change password|save card|add card)\b", re.I)
+SECRET_FIELD = re.compile(r"(password|passcode|pin|otp|one.?time|cvv|cvc|card.?number|security code|"
+                          r"secret|api.?key|token|ssn)", re.I)
+RISKY_KEYS = {"delete", "del", "shift+delete", "ctrl+enter", "cmd+enter", "ctrl+s", "cmd+s"}
+
+
+class Blocked(PermissionError):
+    """A step APEX will not take."""
+
+
+def config_path() -> Path:
+    from apex.memory.store import default_memory_dir
+    return Path(default_memory_dir()).parent / "computer.json"
+
+
+def _load() -> dict:
+    try:
+        data = json.loads(config_path().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save(data: dict) -> None:
+    p = config_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".computer-")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    os.replace(tmp, p)
+
+
+def allowed(kind: str) -> list[str]:
+    """Allowed ``sites`` (host patterns like ``*.github.com``) or ``apps`` (window title patterns)."""
+    return [str(x) for x in _load().get(kind, []) if isinstance(x, str)]
+
+
+def allow(kind: str, pattern: str) -> str:
+    pattern = pattern.strip().lower()
+    if kind == "sites":
+        pattern = host_of(pattern) or pattern
+    if not pattern or pattern in ("*", "*.*"):
+        raise ValueError("name one site or app; APEX doesn't take a blanket allow")
+    data = _load()
+    items = [x for x in data.get(kind, []) if isinstance(x, str)]
+    if pattern not in items:
+        items.append(pattern)
+    data[kind] = items
+    _save(data)
+    return pattern
+
+
+def disallow(kind: str, pattern: str) -> bool:
+    data = _load()
+    items = [x for x in data.get(kind, []) if isinstance(x, str)]
+    pattern = pattern.strip().lower()
+    if kind == "sites":
+        pattern = host_of(pattern) or pattern
+    if pattern not in items:
+        return False
+    data[kind] = [x for x in items if x != pattern]
+    _save(data)
+    return True
+
+
+def host_of(url: str) -> str:
+    u = urlparse(url if "://" in url else f"https://{url}")
+    return (u.hostname or "").lower()
+
+
+def matches(kind: str, name: str) -> bool:
+    name = name.lower()
+    for pat in allowed(kind):
+        if fnmatch.fnmatch(name, pat) or (kind == "sites" and name.endswith("." + pat.lstrip("*."))):
+            return True
+        if kind == "apps" and pat in name:
+            return True
+    return False
+
+
+def risky(action: dict, label: str = "", url: str = "") -> str | None:
+    """Why this step needs your yes, or None. ``label`` is the button or field's visible text."""
+    kind = action.get("action", "")
+    if kind in ("type", "key") and SECRET_FIELD.search(f"{label} {action.get('field', '')}"):
+        raise Blocked("that box asks for a password or code; you type those yourself")
+    if kind == "key" and str(action.get("key", "")).lower() in RISKY_KEYS:
+        return f"press {action.get('key')}"
+    if kind in ("click", "double_click", "submit") or (kind in ("type", "key") and action.get("submit")):
+        hit = RISKY.search(label) or RISKY.search(str(action.get("why", "")))
+        if hit:
+            return f"{hit.group(0).lower()} ({label.strip()[:60] or 'this control'})"
+    if kind == "goto":
+        path = urlparse(str(action.get("url", ""))).path.lower()
+        if re.search(r"(checkout|/pay|/delete|/logout|/signout|/unsubscribe)", path):
+            return f"open {action.get('url')}"
+    if kind == "shell":
+        raise Blocked("computer use doesn't run commands; use apex job for that")
+    return None

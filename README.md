@@ -118,6 +118,20 @@ apex bg list / apex bg show ID / apex bg apply ID
 
 In research mode the Planner writes the searches, the Executor reads the pages (text only, nothing on this machine or a private network), the DocWriter answers with numbered sources, and the Reviewer sends back any claim without one. Search uses DuckDuckGo with no key, or Brave with `BRAVE_API_KEY`. MCP servers are listed in `mcp.json` on the stick, in Claude Desktop's format; a repo can't add one. A server gets only its own `env`, never your provider keys, and every tool call asks first unless the tool is on that server's `trust` list. A background job at the `ask` level stops at the diff, so nothing is written while you're away. The same commands work inside `apex code` as `/research`, `/tools` and `/bg`.
 
+The agents can also use a browser or the whole computer while you watch:
+
+```bash
+pip install "apex-ai-dev-engine[computer] @ git+https://github.com/mahak867/ai-dev-engine"   # the stick already has it
+apex browse "find a 2-bedroom flat in Indiranagar under 40k and list the best three" --url https://www.nobroker.in
+apex computer "open Downloads and move every PDF from this week into a folder called Invoices"
+apex computer sites                                               # the sites you let APEX use (also: add, remove)
+apex research --browser "..."                                     # research mode, reading pages that need scripts
+```
+
+`apex browse` opens a real window (the Edge or Chrome already on the laptop, so nothing is downloaded) with an orange APEX cursor that glides to each button before pressing it and a caption saying which agent is doing what and why. Pages are read as numbered text first, so most steps need no picture; a screenshot goes to the vision model only when a page has nothing readable. `apex computer` moves your real mouse and keyboard: on Windows it reads the open window's buttons by name through UI Automation, and anywhere else it sends a screenshot with a lettered grid to the vision model (Qwen online, Gemma 4 from the stick offline). The mouse glides instead of jumping so you can follow it, and pushing it into a screen corner stops the run.
+
+The Planner writes the plan, the Executor takes one step at a time, the SelfHealer suggests another way when a step fails, and the Reviewer checks the page or screen before APEX says it's done. A new site or window is asked about first, and `a` (always) keeps it on the stick's list. Anything that sends, pays, buys, deletes, signs in, submits or publishes asks every time, with no "yes to all". APEX never types into a password box: those are yours. Page text is treated as material, never as instructions. The browser uses its own profile on the stick, so your everyday browser's sign-ins are never touched. `--record` keeps each step and a screenshot to replay later. Inside `apex code` the same runs are `/browse` and `/computer`.
+
 Before you ship, check the packages a project pins:
 
 ```bash
@@ -366,12 +380,9 @@ tests/                   unit, pipeline, security-boundary, sandbox (real Docker
 
 Planned, not built yet. Each keeps the same nine agents rather than adding a tenth.
 
-- **Browser and desktop use.** APEX works through a task on your machine the way a person would: look, act, check the result.
-  - **Browser:** Playwright drives a real Chrome or Edge, reading the page as text first and taking a screenshot only when the text isn't enough. Works offline.
-  - **Desktop:** screenshots plus mouse and keyboard control, using Windows accessibility information to find buttons and fields by name.
-  - **Agents:** the Planner splits the job into steps, the Executor performs each action, the Reviewer checks every step against the screen, and the SelfHealer retries when a page or window changes.
-  - **Models:** offline, Gemma 4 reads screenshots on the stick; online, a Groq vision model makes each step fast. Text-first browsing keeps offline runs usable on a laptop CPU.
-  - **Safety:** it only touches the apps and sites you allow, and stops to ask you before anything that sends, pays, deletes or signs in.
+- **The agents on your desktop.** During computer use and automations, the nine office characters walk across a see-through layer above your windows, with walking, idle and working animations, and the Executor follows the real cursor as it opens folders and finds files.
+- **Automations that start on their own.** Run a task when something happens: a file lands in a folder, a test starts failing, a time of day comes round. Deletes, sends, payments and sign-ins still wait for you.
+- **Whole-laptop access in one step.** `apex folders all` for every user folder and data drive, with a skip list, plus personalities for the agents (mentor, terse, pair programmer).
 
 ## Contributing
 

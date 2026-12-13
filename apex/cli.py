@@ -15,6 +15,7 @@ import logging
 import os
 import sys
 import time
+import typing
 from pathlib import Path
 
 
@@ -595,8 +596,18 @@ def cmd_research(args: argparse.Namespace):
     from apex.tools import research
     q = " ".join(args.question)
     try:
-        out = research.research(q, model=args.model, local=args.local, say=lambda m: print(f"  {muted(m)}"))
-    except ValueError as e:
+        reader = None
+        if getattr(args, "browser", False):
+            from apex.computer.browser import Browser
+            web = Browser(headless=True)
+            reader = web.read
+        try:
+            out = research.research(q, model=args.model, local=args.local, reader=reader,
+                                    say=lambda m: print(f"  {muted(m)}"))
+        finally:
+            if reader:
+                web.close()
+    except (ValueError, RuntimeError) as e:
         print(f"  {red(str(e))}")
         sys.exit(2)
     if not out["sources"]:
@@ -609,6 +620,93 @@ def cmd_research(args: argparse.Namespace):
     if args.save:
         Path(args.save).write_text(research.as_markdown(out, q), encoding="utf-8")
         print(f"  Saved to {args.save}")
+
+
+# ── computer use ──────────────────────────────────────────────────────────────
+def _confirm_tty(question: str) -> str:
+    """yes / always / no. 'always' is only offered for sites and windows, never for risky steps."""
+    if not sys.stdin.isatty():
+        return "no"
+    offer_always = question.startswith("Let APEX use")
+    hint = "[y/a(lways)/N]" if offer_always else "[y/N]"
+    got = input(f"  {bold(question)} {hint} ").strip().lower()
+    if got in ("a", "always") and offer_always:
+        return "always"
+    return "yes" if got in ("y", "yes") else "no"
+
+
+def _ask_tty(question: str) -> str:
+    if not sys.stdin.isatty():
+        return ""
+    return input(f"  {bold('APEX asks:')} {question}\n  > ").strip()
+
+
+def _run_computer(args: argparse.Namespace, mode: str) -> None:
+    import time as _time
+
+    from apex.computer import agent
+    task = " ".join(args.task)
+    record = None
+    if args.record:
+        record = Path(args.record) if args.record != "auto" else \
+            Path.home() / ".apex" / "computer" / _time.strftime("%Y%m%d-%H%M%S")
+    driver: typing.Any
+    try:
+        if mode == "browser":
+            from apex.computer.browser import Browser
+            driver = Browser(headless=args.headless, browser=args.browser)
+        else:
+            from apex.computer.desktop import Desktop
+            driver = Desktop(workdir=record)
+    except RuntimeError as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    print(f"  {bold('APEX is using the ' + ('browser' if mode == 'browser' else 'computer'))} "
+          f"{muted('(watch it work; ' + ('close the window' if mode == 'browser' else 'move the mouse to a corner') + ' or Ctrl+C to stop)')}")
+    try:
+        out = agent.run(task, driver, mode=mode, model=args.model, start_url=getattr(args, "url", "") or "",
+                        confirm=_confirm_tty, ask_user=_ask_tty, max_steps=args.max_steps, record_dir=record,
+                        say=lambda a, t: print(f"  {muted(a.ljust(10))} {t}", flush=True))
+    except KeyboardInterrupt:
+        print(f"\n  {muted('Stopped.')}")
+        sys.exit(130)
+    finally:
+        driver.close()
+    if out.done:
+        print(f"\n  {green('Done.')} {out.answer}")
+    else:
+        print(f"\n  {red('Not finished:')} {out.stopped}")
+    if out.record:
+        print(f"  {muted('Steps and screenshots: ' + out.record)}")
+    sys.exit(0 if out.done else 1)
+
+
+def cmd_browse(args: argparse.Namespace):
+    _run_computer(args, "browser")
+
+
+def cmd_computer(args: argparse.Namespace):
+    from apex.computer import safety
+    words = args.task
+    if words and words[0] in ("sites", "apps"):
+        kind, rest = words[0], words[1:]
+        try:
+            if rest[:1] == ["add"]:
+                for x in rest[1:]:
+                    print(f"  {green('+')} {safety.allow(kind, x)}")
+            elif rest[:1] == ["remove"]:
+                for x in rest[1:]:
+                    print(f"  {'-' if safety.disallow(kind, x) else '?'} {x}")
+        except ValueError as e:
+            print(f"  {red(str(e))}")
+            sys.exit(2)
+        items = safety.allowed(kind)
+        print(f"  Allowed {kind}: " + (", ".join(items) if items else "none yet (APEX asks the first time)"))
+        return
+    if not words:
+        print("  Say what to do: apex computer \"rename the PDFs in Downloads by date\"")
+        sys.exit(2)
+    _run_computer(args, "desktop")
 
 
 def cmd_tools(args: argparse.Namespace):
@@ -1027,8 +1125,26 @@ Examples:
     rs.add_argument("question", nargs="+")
     rs.add_argument("--local", action="store_true", help="Offline: answer from your indexed folders")
     rs.add_argument("--save", help="Also write the answer and sources to this Markdown file")
+    rs.add_argument("--browser", action="store_true", help="Read pages in a real browser (for sites that need scripts)")
     rs.add_argument("--model", default="auto")
     rs.set_defaults(func=cmd_research)
+
+    bw = sub.add_parser("browse", help="Computer use in a browser you can watch: apex browse \"task\" [--url URL]")
+    bw.add_argument("task", nargs="+")
+    bw.add_argument("--url", help="Page to start on")
+    bw.add_argument("--headless", action="store_true", help="Don't show the window")
+    bw.add_argument("--browser", help="msedge, chrome, chromium or a browser program's path")
+    bw.add_argument("--max-steps", type=int, default=25)
+    bw.add_argument("--record", nargs="?", const="auto", help="Keep each step and a screenshot (folder)")
+    bw.add_argument("--model", default="auto")
+    bw.set_defaults(func=cmd_browse)
+
+    cu = sub.add_parser("computer", help="Computer use on this desktop (mouse and keyboard) | sites | apps")
+    cu.add_argument("task", nargs="*")
+    cu.add_argument("--max-steps", type=int, default=25)
+    cu.add_argument("--record", nargs="?", const="auto", help="Keep each step and a screenshot (folder)")
+    cu.add_argument("--model", default="auto")
+    cu.set_defaults(func=cmd_computer)
 
     tl = sub.add_parser("tools", help="MCP servers the agents can call (list, add, remove, call, run)")
     tl.add_argument("action", choices=["list", "add", "remove", "call", "run"], nargs="?", default="list")

@@ -278,8 +278,9 @@ class TestPrepare:
         assert args[:2] == ["--platform", "win_amd64"] and "--only-binary=:all:" in args and "cp312" in args
 
     def test_windows_gets_its_marker_only_dependencies(self):
-        assert prepare.platform_extras("win-x64") == ["colorama"]
-        assert prepare.platform_extras("linux-x64") == []
+        win = prepare.platform_extras("win-x64")
+        assert win[0] == "colorama" and "uiautomation>=2.0.18" in win and any(p.startswith("playwright") for p in win)
+        assert prepare.platform_extras("linux-x64") == ["playwright>=1.45,<2", "pillow>=10.0"]
 
     def test_every_model_lists_gguf_files(self):
         for info in prepare.MODELS.values():
