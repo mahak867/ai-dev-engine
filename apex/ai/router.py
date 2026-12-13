@@ -201,6 +201,9 @@ def smart_cascade(kind: str = "auto") -> list[str]:
     # how to start it, rather than "no models".
     if not chain:
         chain.append(provider.LOCAL_MODEL)
+    if kind in ("coding", "reasoning", "fast"):
+        from apex.ai import tryout  # a model that won `apex models --tryout` goes first
+        chain = tryout.apply_pick(kind, chain)
     return chain
 
 

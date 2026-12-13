@@ -414,11 +414,19 @@ def watch(*, model: str = "auto", say: Callable[[str, str], None] | None = None,
     rules = load()
     stamp = _rules_stamp()
     w = Watcher(rules, time.time())
+    from apex.ai import tryout
     from apex.memory import backup
+    last_tryout = time.time()                          # first quiz ten minutes in, not at start
     while not (stop and stop()):
         made = backup.tick()                           # the nightly backup, when it's switched on
         if made and say:
             say("Reviewer", f"Nightly backup: {made['files']} file(s)")
+        if time.time() - last_tryout > 600:            # a newly installed local model gets its quiz
+            last_tryout = time.time()
+            tried = tryout.tick()
+            if tried and say:
+                won = [f"{k}: {r['winner']}" for k, r in tried.items() if r["switched"]]
+                say("Reviewer", "Tried new local models" + (f", switched {', '.join(won)}" if won else ""))
         if _rules_stamp() != stamp:                    # a rule was added, paused or removed: start over
             stamp = _rules_stamp()
             w = Watcher(load(), time.time())
