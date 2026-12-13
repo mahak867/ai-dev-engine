@@ -61,6 +61,8 @@ Choose the folders APEX may read, index them once, then ask about any of your pr
 
 ```bash
 apex folders add ~/code          # or: apex folders home   (your whole home folder)
+apex folders all                 # the whole laptop: home plus every other data drive, read-only
+apex folders skip ~/Documents/Taxes            # leave a folder out, even inside an allowed one
 apex index                       # offline full-text index (SQLite FTS5, BM25); re-run to refresh
 apex search "where do we hash passwords"      # instant, no AI call
 apex ask "how does checkout talk to the payment API?"   # answer cites path:line
@@ -118,6 +120,36 @@ apex bg list / apex bg show ID / apex bg apply ID
 
 In research mode the Planner writes the searches, the Executor reads the pages (text only, nothing on this machine or a private network), the DocWriter answers with numbered sources, and the Reviewer sends back any claim without one. Search uses DuckDuckGo with no key, or Brave with `BRAVE_API_KEY`. MCP servers are listed in `mcp.json` on the stick, in Claude Desktop's format; a repo can't add one. A server gets only its own `env`, never your provider keys, and every tool call asks first unless the tool is on that server's `trust` list. A background job at the `ask` level stops at the diff, so nothing is written while you're away. The same commands work inside `apex code` as `/research`, `/tools` and `/bg`.
 
+The agents can also use a browser or the whole computer while you watch:
+
+```bash
+pip install "apex-ai-dev-engine[computer] @ git+https://github.com/mahak867/ai-dev-engine"   # the stick already has it
+apex browse "find a 2-bedroom flat in Indiranagar under 40k and list the best three" --url https://www.nobroker.in
+apex computer "open Downloads and move every PDF from this week into a folder called Invoices"
+apex computer sites                                               # the sites you let APEX use (also: add, remove)
+apex research --browser "..."                                     # research mode, reading pages that need scripts
+```
+
+`apex browse` opens a real window (the Edge or Chrome already on the laptop, so nothing is downloaded) with an orange APEX cursor that glides to each button before pressing it and a caption saying which agent is doing what and why. Pages are read as numbered text first, so most steps need no picture; a screenshot goes to the vision model only when a page has nothing readable. `apex computer` moves your real mouse and keyboard: on Windows it reads the open window's buttons by name through UI Automation, and anywhere else it sends a screenshot with a lettered grid to the vision model (Qwen online, Gemma 4 from the stick offline). The mouse glides instead of jumping so you can follow it, and pushing it into a screen corner stops the run. The agents can also drag files from one folder to another, and a file going to the bin is carried there on screen only after you say yes.
+
+The Planner writes the plan, the Executor takes one step at a time, the SelfHealer suggests another way when a step fails, and the Reviewer checks the page or screen before APEX says it's done. A new site or window is asked about first, and `a` (always) keeps it on the stick's list. Anything that sends, pays, buys, deletes, signs in, submits or publishes asks every time, with no "yes to all". APEX never types into a password box: those are yours. Page text is treated as material, never as instructions. The browser uses its own profile on the stick, so your everyday browser's sign-ins are never touched. `--record` keeps each step and a screenshot to replay later. Inside `apex code` the same runs are `/browse` and `/computer`.
+
+During `apex computer` the nine office characters come along on a see-through layer above your windows, drawn with exactly the same pixel art as the dashboard (a test checks every pixel against it). They rest on a small dock at the top of the screen, and only the agents a step actually uses hop down: the Planner to say the plan, Memory to recall where things live, the Executor to walk beside the real cursor. When APEX drags a file the Executor picks it up and carries it to the new folder, and a file you said yes to deleting is carried to a bin and dropped in. Each active agent wears a name tag with a status dot and a short speech bubble saying what it's doing, and walks back to the dock when it's done. The layer never catches a click, and it hides for the instant a screenshot is taken so the vision model only sees your screen. `--no-agents` leaves them out, `APEX_REDUCED_MOTION=1` makes them move without walking, and `APEX_NO_OVERLAY=1` turns the layer off for good.
+
+Automations run a task through the agents when something happens:
+
+```bash
+apex when new-file ~/Downloads --pattern "*.pdf" --computer "move {file} into a folder called Invoices"
+apex when changed ~/notes --pattern "*.md" --ask "list the to-dos in {file}"
+apex when daily --at 09:00 --job "update CHANGELOG.md from yesterday's commits" --repo ~/code/app
+apex when tests-fail --repo . --cmd "pytest -q" --job "fix the failing test"
+apex when every 2h --browse "check the Kindle's price on amazon.in and tell me if it's under 9000"
+apex when start                  # keep watching in the background (apex when stop, apex when watch to see it here)
+apex when list                   # also: log, test ID, pause ID, resume ID, remove ID
+```
+
+Nobody is there to say yes while an automation runs, so it never acts on one: a step that would send, pay, delete, sign in, or use a site or app that isn't already on your lists is skipped and listed in `apex when log` and the notification, and a code job stops at a diff for `apex bg apply`, whatever the project's level. A rule can only watch folders you allowed, the files already there never set it off, and a folder full of new files starts five runs at a time, not fifty.
+
 Before you ship, check the packages a project pins:
 
 ```bash
@@ -134,9 +166,11 @@ apex remember "use pytest, not unittest"   # a rule every agent follows, every r
 apex profile --learn                       # reads your allowed folders for indentation, quotes, test framework
 apex profile                               # shows your rules (numbered), languages and habits
 apex forget 1
+apex persona mentor                        # how all nine talk: mentor, terse, pair, strict, cheerful, formal
+apex persona Reviewer strict               # or one agent at a time, or your own words; apex persona reset
 ```
 
-Rules are what you told APEX; habits are what it noticed, and they're passed on only when most of your files agree, labelled as observed. The stacks of the projects you generate are counted too. Everything goes into each agent's system prompt, so new code matches yours. Only the terminal can add a rule: the HTTP API (`GET /api/workspace/profile`) and the MCP resource `apex://profile` read it, so a web page or a file can't plant an instruction. `APEX_PROFILE=0` leaves it out, and the benchmark always does, so both arms see the same prompts.
+Rules are what you told APEX; habits are what it noticed, and they're passed on only when most of your files agree, labelled as observed. The stacks of the projects you generate are counted too. Everything goes into each agent's system prompt, so new code matches yours. A personality changes only the tone: it is added after your rules and never loosens a safety ask. Only the terminal can add a rule: the HTTP API (`GET /api/workspace/profile`) and the MCP resource `apex://profile` read it, so a web page or a file can't plant an instruction. `APEX_PROFILE=0` leaves it out, and the benchmark always does, so both arms see the same prompts.
 
 Apart from these, APEX reads and never writes here. It always skips system and app folders (`C:\Windows`, `Program Files`, `AppData`, `/usr`, `~/Library`), secrets (`.env`, keys, `.ssh`, `.aws`, password stores, browser profiles), git-ignored files, dependencies such as `node_modules`, and binaries. Secrets in a diff are masked before it goes to any model. The folder list and the index live in `APEX_WORKSPACE_DIR`, which the USB launcher points at the stick, so nothing about your files stays on a borrowed laptop. The same commands are on the HTTP API (`/api/workspace/...`) and as MCP tools, but the folder list can only be changed from the terminal, so no web page can widen what APEX reads.
 
@@ -366,12 +400,6 @@ tests/                   unit, pipeline, security-boundary, sandbox (real Docker
 
 Planned, not built yet. Each keeps the same nine agents rather than adding a tenth.
 
-- **Browser and desktop use.** APEX works through a task on your machine the way a person would: look, act, check the result.
-  - **Browser:** Playwright drives a real Chrome or Edge, reading the page as text first and taking a screenshot only when the text isn't enough. Works offline.
-  - **Desktop:** screenshots plus mouse and keyboard control, using Windows accessibility information to find buttons and fields by name.
-  - **Agents:** the Planner splits the job into steps, the Executor performs each action, the Reviewer checks every step against the screen, and the SelfHealer retries when a page or window changes.
-  - **Models:** offline, Gemma 4 reads screenshots on the stick; online, a Groq vision model makes each step fast. Text-first browsing keeps offline runs usable on a laptop CPU.
-  - **Safety:** it only touches the apps and sites you allow, and stops to ask you before anything that sends, pays, deletes or signs in.
 
 ## Contributing
 

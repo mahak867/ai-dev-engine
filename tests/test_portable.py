@@ -278,8 +278,9 @@ class TestPrepare:
         assert args[:2] == ["--platform", "win_amd64"] and "--only-binary=:all:" in args and "cp312" in args
 
     def test_windows_gets_its_marker_only_dependencies(self):
-        assert prepare.platform_extras("win-x64") == ["colorama"]
-        assert prepare.platform_extras("linux-x64") == []
+        win = prepare.platform_extras("win-x64")
+        assert win[0] == "colorama" and "uiautomation>=2.0.18" in win and any(p.startswith("playwright") for p in win)
+        assert prepare.platform_extras("linux-x64") == ["playwright>=1.45,<2", "pillow>=10.0"]
 
     def test_every_model_lists_gguf_files(self):
         for info in prepare.MODELS.values():
@@ -350,3 +351,22 @@ def test_update_build_has_no_models(tmp_path, monkeypatch):
     assert prepare.main(["--dest", str(tmp_path / "APEX"), "--platforms", "win-x64", "--model", "none"]) == 0
     assert "models" not in called and not (tmp_path / "APEX" / "models").exists()
     assert (tmp_path / "APEX" / "app" / "launch.py").is_file()
+
+
+def test_fonts_css_points_at_files_on_the_stick():
+    css = """/* latin-ext */
+@font-face {
+  font-family: 'Pixelify Sans';
+  font-weight: 400;
+  src: url(https://fonts.gstatic.com/s/pixelifysans/v1/a.woff2) format('woff2');
+}
+/* latin */
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-weight: 500;
+  src: url(https://fonts.gstatic.com/s/ibmplexmono/v1/b.woff2) format('woff2');
+}
+"""
+    out, files = prepare.localize_fonts_css(css)
+    assert [n for _, n in files] == ["PixelifySans-400-latin-ext.woff2", "IBMPlexMono-500-latin.woff2"]
+    assert "gstatic" not in out and "url(IBMPlexMono-500-latin.woff2)" in out

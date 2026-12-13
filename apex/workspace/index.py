@@ -80,6 +80,7 @@ def chunks_of(text: str, size: int = CHUNK_LINES) -> Iterable[tuple[int, str]]:
 def walk(root: str | os.PathLike) -> Iterable[str]:
     """Every readable candidate file under ``root``, skipping what rules forbid."""
     root = str(root)
+    skip = [os.path.normcase(os.path.abspath(x)) for x in folder_list.skipped()]
     ignores: dict[str, list[rules.GitIgnore]] = {}
     for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
         parent = ignores.get(os.path.dirname(dirpath), [])
@@ -89,7 +90,8 @@ def walk(root: str | os.PathLike) -> Iterable[str]:
         keep = []
         for d in dirnames:
             full = os.path.join(dirpath, d)
-            if os.path.islink(full) or rules.skip_dir(d, full) or any(g.ignored(full, True) for g in stack):
+            if os.path.islink(full) or rules.skip_dir(d, full) or any(g.ignored(full, True) for g in stack) \
+                    or os.path.normcase(os.path.abspath(full)) in skip:
                 continue
             keep.append(d)
         dirnames[:] = sorted(keep)

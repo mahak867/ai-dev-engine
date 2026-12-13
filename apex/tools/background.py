@@ -36,7 +36,8 @@ def _write(path: Path, data: dict[str, Any]) -> None:
 
 
 def submit(root: str | os.PathLike, instruction: str, *, model: str = "auto",
-           test_command: str | None = None, spawn: bool = True) -> dict[str, Any]:
+           test_command: str | None = None, spawn: bool = True, level: str | None = None) -> dict[str, Any]:
+    """Queue a job. ``level`` can only make it more careful than the project's own level."""
     instruction = " ".join(instruction.split())
     if not instruction:
         raise ValueError("Say what the background job should do.")
@@ -50,7 +51,7 @@ def submit(root: str | os.PathLike, instruction: str, *, model: str = "auto",
     d = base / jid
     d.mkdir()
     status = {"id": jid, "instruction": instruction, "model": model, "test_command": test_command,
-              "level": project.level(root), "state": "queued", "submitted": time.time()}
+              "level": _stricter(project.level(root), level), "state": "queued", "submitted": time.time()}
     _write(d / "status.json", status)
     if spawn:
         kwargs: dict[str, Any] = {}
@@ -67,6 +68,13 @@ def submit(root: str | os.PathLike, instruction: str, *, model: str = "auto",
         _write(d / "status.json", status)
     _trim(root)
     return status
+
+
+def _stricter(a: str, b: str | None) -> str:
+    order = list(project.LEVELS)
+    if b not in order:
+        return a
+    return a if order.index(a) <= order.index(b) else b
 
 
 def run(root: str | os.PathLike, jid: str) -> dict[str, Any]:

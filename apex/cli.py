@@ -15,6 +15,7 @@ import logging
 import os
 import sys
 import time
+import typing
 from pathlib import Path
 
 
@@ -252,6 +253,17 @@ def cmd_folders(args: argparse.Namespace):
                 print(f"  {green('+')} {folders.add(p)}")
         elif args.action == "home":
             print(f"  {green('+')} {folders.home()}  (system, app, secret and git-ignored files are still skipped)")
+        elif args.action == "all":
+            for f in folders.everything():
+                print(f"  {green('+')} {f}")
+            print(f"  {muted('Read-only. System and app folders, secrets, git-ignored files and the APEX stick are skipped.')}")
+            print(f"  {muted('Leave a folder out with: apex folders skip <folder>')}")
+        elif args.action == "skip":
+            for p in args.paths:
+                print(f"  {muted('skip')} {folders.skip(p)}")
+        elif args.action == "unskip":
+            for p in args.paths:
+                print(f"  {'+' if folders.unskip(p) else '?'} {p}")
         elif args.action == "remove":
             for p in args.paths:
                 print(f"  {'-' if folders.remove(p) else '?'} {p}")
@@ -263,7 +275,11 @@ def cmd_folders(args: argparse.Namespace):
           "\n  No folders yet. Try: apex folders add ~/code   (or: apex folders home)")
     for f in current:
         print(f"    {f}")
-    if args.action in ("add", "home"):
+    if folders.skipped():
+        print("  Skipped inside those:")
+        for f in folders.skipped():
+            print(f"    {muted(f)}")
+    if args.action in ("add", "home", "all"):
         print("\n  Next: apex index")
 
 
@@ -484,6 +500,28 @@ def cmd_profile(args: argparse.Namespace):
         print("  Stacks you use most: " + "; ".join(info["stacks"]))
 
 
+def cmd_persona(args: argparse.Namespace):
+    from apex.memory import persona
+    words = args.words
+    try:
+        if words and words[0] == "reset":
+            persona.reset(words[1] if len(words) > 1 else "all")
+        elif len(words) == 1:
+            persona.set_persona("all", words[0])
+        elif len(words) >= 2:
+            persona.set_persona(words[0], " ".join(words[1:]))
+    except ValueError as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    for agent, value in persona.summary().items():
+        shown = value if value in persona.PRESETS or value == "default" else f'"{value[:60]}"'
+        print(f"  {agent:<11} {shown}")
+    if not words:
+        hint = ("Presets: " + ", ".join(persona.PRESETS) +
+                ". Try: apex persona mentor, apex persona Reviewer strict, apex persona reset")
+        print(f"\n  {muted(hint)}")
+
+
 def cmd_speed(args: argparse.Namespace):
     from apex import speed
     models = [m.strip() for m in (args.models or "").split(",") if m.strip()] or None
@@ -595,8 +633,18 @@ def cmd_research(args: argparse.Namespace):
     from apex.tools import research
     q = " ".join(args.question)
     try:
-        out = research.research(q, model=args.model, local=args.local, say=lambda m: print(f"  {muted(m)}"))
-    except ValueError as e:
+        reader = None
+        if getattr(args, "browser", False):
+            from apex.computer.browser import Browser
+            web = Browser(headless=True)
+            reader = web.read
+        try:
+            out = research.research(q, model=args.model, local=args.local, reader=reader,
+                                    say=lambda m: print(f"  {muted(m)}"))
+        finally:
+            if reader:
+                web.close()
+    except (ValueError, RuntimeError) as e:
         print(f"  {red(str(e))}")
         sys.exit(2)
     if not out["sources"]:
@@ -609,6 +657,103 @@ def cmd_research(args: argparse.Namespace):
     if args.save:
         Path(args.save).write_text(research.as_markdown(out, q), encoding="utf-8")
         print(f"  Saved to {args.save}")
+
+
+# ── computer use ──────────────────────────────────────────────────────────────
+def _confirm_tty(question: str) -> str:
+    """yes / always / no. 'always' is only offered for sites and windows, never for risky steps."""
+    if not sys.stdin.isatty():
+        return "no"
+    offer_always = question.startswith("Let APEX use")
+    hint = "[y/a(lways)/N]" if offer_always else "[y/N]"
+    got = input(f"  {bold(question)} {hint} ").strip().lower()
+    if got in ("a", "always") and offer_always:
+        return "always"
+    return "yes" if got in ("y", "yes") else "no"
+
+
+def _ask_tty(question: str) -> str:
+    if not sys.stdin.isatty():
+        return ""
+    return input(f"  {bold('APEX asks:')} {question}\n  > ").strip()
+
+
+def _run_computer(args: argparse.Namespace, mode: str) -> None:
+    import time as _time
+
+    from apex.computer import agent
+    task = " ".join(args.task)
+    record = None
+    if args.record:
+        record = Path(args.record) if args.record != "auto" else \
+            Path.home() / ".apex" / "computer" / _time.strftime("%Y%m%d-%H%M%S")
+    from apex.computer.overlay import Overlay
+    agents = Overlay(enabled=not args.no_agents and not getattr(args, "headless", False))
+    driver: typing.Any
+    try:
+        if mode == "browser":
+            from apex.computer.browser import Browser
+            driver = Browser(headless=args.headless, browser=args.browser)
+        else:
+            from apex.computer.desktop import Desktop
+            driver = Desktop(workdir=record, overlay=agents)
+    except RuntimeError as e:
+        agents.close()
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+
+    def say(agent_name: str, text: str) -> None:
+        print(f"  {muted(agent_name.ljust(10))} {text}", flush=True)
+        if mode == "browser":
+            agents.say(agent_name, text)                 # the desktop driver captions through the layer itself
+
+    print(f"  {bold('APEX is using the ' + ('browser' if mode == 'browser' else 'computer'))} "
+          f"{muted('(watch it work; ' + ('close the window' if mode == 'browser' else 'move the mouse to a corner') + ' or Ctrl+C to stop)')}")
+    try:
+        out = agent.run(task, driver, mode=mode, model=args.model, start_url=getattr(args, "url", "") or "",
+                        confirm=_confirm_tty, ask_user=_ask_tty, max_steps=args.max_steps, record_dir=record,
+                        say=say)
+    except KeyboardInterrupt:
+        print(f"\n  {muted('Stopped.')}")
+        sys.exit(130)
+    finally:
+        driver.close()
+        agents.close()
+    if out.done:
+        print(f"\n  {green('Done.')} {out.answer}")
+    else:
+        print(f"\n  {red('Not finished:')} {out.stopped}")
+    if out.record:
+        print(f"  {muted('Steps and screenshots: ' + out.record)}")
+    sys.exit(0 if out.done else 1)
+
+
+def cmd_browse(args: argparse.Namespace):
+    _run_computer(args, "browser")
+
+
+def cmd_computer(args: argparse.Namespace):
+    from apex.computer import safety
+    words = args.task
+    if words and words[0] in ("sites", "apps"):
+        kind, rest = words[0], words[1:]
+        try:
+            if rest[:1] == ["add"]:
+                for x in rest[1:]:
+                    print(f"  {green('+')} {safety.allow(kind, x)}")
+            elif rest[:1] == ["remove"]:
+                for x in rest[1:]:
+                    print(f"  {'-' if safety.disallow(kind, x) else '?'} {x}")
+        except ValueError as e:
+            print(f"  {red(str(e))}")
+            sys.exit(2)
+        items = safety.allowed(kind)
+        print(f"  Allowed {kind}: " + (", ".join(items) if items else "none yet (APEX asks the first time)"))
+        return
+    if not words:
+        print("  Say what to do: apex computer \"rename the PDFs in Downloads by date\"")
+        sys.exit(2)
+    _run_computer(args, "desktop")
 
 
 def cmd_tools(args: argparse.Namespace):
@@ -689,6 +834,80 @@ def cmd_bg(args: argparse.Namespace):
     except ValueError as e:
         print(f"  {red(str(e))}")
         sys.exit(2)
+
+
+def cmd_when(args: argparse.Namespace):
+    from apex.tools import automations as auto
+    words = args.words
+    verb = words[0] if words else "list"
+    try:
+        if verb == "list":
+            rules = auto.load()
+            if not rules:
+                print("  No automations yet. Try: apex when new-file ~/Downloads --pattern \"*.pdf\" "
+                      "--ask \"summarise {file}\"")
+            for r in rules:
+                mark = green("●") if r.get("enabled", True) else muted("○")
+                last = f"  last: {r['last_result'][:50]}" if r.get("last_result") else ""
+                print(f"  {mark} {bold(r['id'])}  {r['name'][:70]}  {muted(str(r.get('runs', 0)) + ' runs' + last)}")
+            pid = auto.running_pid()
+            print(f"  {muted('Watching in the background (apex when stop ends it).' if pid else 'Not watching. apex when start (background) or apex when watch (here).')}")
+        elif verb in ("remove", "pause", "resume", "test", "log") and len(words) > 1:
+            rid = words[1]
+            if verb == "remove":
+                print(f"  Removed {bold(auto.remove(rid)['name'])}.")
+            elif verb in ("pause", "resume"):
+                r = auto.set_enabled(rid, verb == "resume")
+                print(f"  {'Paused' if verb == 'pause' else 'Resumed'} {bold(r['name'])}.")
+            elif verb == "test":
+                rule = auto._find(auto.load(), rid)
+                entry = auto.run_rule(rule, {"file": args.file, "name": Path(args.file).name} if args.file else {},
+                                      model=args.model, say=lambda a, t: print(f"  {muted(a.ljust(10))} {t}"))
+                _print_run(entry)
+            else:
+                for e in auto.history(rid):
+                    _print_run(e)
+        elif verb == "log":
+            for e in auto.history():
+                _print_run(e)
+        elif verb == "watch":
+            print(f"  {bold('Watching your automations')} {muted('(Ctrl+C to stop)')}")
+            try:
+                auto.watch(model=args.model, say=lambda a, t: print(f"  {muted(time.strftime('%H:%M'))} "
+                                                                    f"{muted(a.ljust(10))} {t}", flush=True))
+            except KeyboardInterrupt:
+                print(f"\n  {muted('Stopped.')}")
+        elif verb == "start":
+            print(f"  Watching in the background (process {auto.start(args.model)}). apex when stop ends it.")
+        elif verb == "stop":
+            print("  Stopped watching." if auto.stop_watcher() else "  It wasn't watching.")
+        elif verb in auto.TRIGGERS:
+            action = next(((k, v) for k, v in (("job", args.job), ("computer", args.computer),
+                                               ("browse", args.browse), ("ask", args.ask)) if v), (None, None))
+            trigger = {"kind": verb, "folder": words[1] if len(words) > 1 else args.folder, "pattern": args.pattern,
+                       "every": (words[1] if verb == "every" and len(words) > 1 else args.every),
+                       "at": args.at, "cmd": args.cmd, "repo": args.repo}
+            rule = auto.add(trigger, {"kind": action[0], "task": action[1], "repo": args.repo, "url": args.url},
+                            name=args.name or "")
+            print(f"  {green('Added')} {bold(rule['id'])}: {rule['name']}")
+            if not auto.running_pid():
+                print(f"  {muted('It runs while APEX is watching: apex when start (background) or apex when watch.')}")
+            print(f"  {muted('Anything that needs a yes is skipped and reported, and code jobs stop at a diff.')}")
+        else:
+            print("  apex when new-file|changed|every|daily|tests-fail ... --job|--computer|--browse|--ask \"task\"\n"
+                  "  apex when list | watch | start | stop | log [ID] | test ID | pause ID | resume ID | remove ID")
+            sys.exit(2)
+    except ValueError as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+
+
+def _print_run(e: dict) -> None:
+    when = time.strftime("%d %b %H:%M", time.localtime(e.get("at") or 0))
+    mark = green("ok") if e.get("ok") else red("stopped")
+    print(f"  {muted(when)} {bold(e.get('id', ''))} {mark}  {str(e.get('result', ''))[:200]}")
+    for q in e.get("skipped") or []:
+        print(f"      {muted('skipped, needs you:')} {q[:120]}")
 
 
 def cmd_undo(args: argparse.Namespace):
@@ -939,7 +1158,8 @@ Examples:
 
     # your own code
     fol = sub.add_parser("folders", help="Choose which folders APEX may read (read-only)")
-    fol.add_argument("action", nargs="?", choices=["list", "add", "remove", "home"], default="list")
+    fol.add_argument("action", nargs="?", choices=["list", "add", "remove", "home", "all", "skip", "unskip"],
+                     default="list")
     fol.add_argument("paths", nargs="*", help="Folders to add or remove")
     fol.set_defaults(func=cmd_folders)
     idx = sub.add_parser("index", help="Index the allowed folders for offline search")
@@ -1027,8 +1247,28 @@ Examples:
     rs.add_argument("question", nargs="+")
     rs.add_argument("--local", action="store_true", help="Offline: answer from your indexed folders")
     rs.add_argument("--save", help="Also write the answer and sources to this Markdown file")
+    rs.add_argument("--browser", action="store_true", help="Read pages in a real browser (for sites that need scripts)")
     rs.add_argument("--model", default="auto")
     rs.set_defaults(func=cmd_research)
+
+    bw = sub.add_parser("browse", help="Computer use in a browser you can watch: apex browse \"task\" [--url URL]")
+    bw.add_argument("task", nargs="+")
+    bw.add_argument("--url", help="Page to start on")
+    bw.add_argument("--headless", action="store_true", help="Don't show the window")
+    bw.add_argument("--browser", help="msedge, chrome, chromium or a browser program's path")
+    bw.add_argument("--max-steps", type=int, default=25)
+    bw.add_argument("--record", nargs="?", const="auto", help="Keep each step and a screenshot (folder)")
+    bw.add_argument("--no-agents", action="store_true", help="Don't show the nine agents on the desktop")
+    bw.add_argument("--model", default="auto")
+    bw.set_defaults(func=cmd_browse)
+
+    cu = sub.add_parser("computer", help="Computer use on this desktop (mouse and keyboard) | sites | apps")
+    cu.add_argument("task", nargs="*")
+    cu.add_argument("--max-steps", type=int, default=25)
+    cu.add_argument("--record", nargs="?", const="auto", help="Keep each step and a screenshot (folder)")
+    cu.add_argument("--no-agents", action="store_true", help="Don't show the nine agents on the desktop")
+    cu.add_argument("--model", default="auto")
+    cu.set_defaults(func=cmd_computer)
 
     tl = sub.add_parser("tools", help="MCP servers the agents can call (list, add, remove, call, run)")
     tl.add_argument("action", choices=["list", "add", "remove", "call", "run"], nargs="?", default="list")
@@ -1046,6 +1286,24 @@ Examples:
     bg.add_argument("--cmd", help="Test command, if APEX can't find one")
     bg.add_argument("--model", default="auto")
     bg.set_defaults(func=cmd_bg)
+
+    wh = sub.add_parser("when", help="Automations: run a task when something happens (apex when list)")
+    wh.add_argument("words", nargs="*", help="new-file FOLDER | changed FOLDER | every 2h | daily | tests-fail | "
+                                             "list | watch | start | stop | log | test ID | pause ID | resume ID | remove ID")
+    for flag, text in (("--job", "Code job in --repo (stops at a diff)"), ("--computer", "Use the desktop"),
+                       ("--browse", "Use a browser"), ("--ask", "Ask the agents about the file")):
+        wh.add_argument(flag, help=text + "; {file} is the file that set it off")
+    wh.add_argument("--folder")
+    wh.add_argument("--pattern", default="*", help="Which files, like *.pdf")
+    wh.add_argument("--every", help="How often, like 30m or 2h")
+    wh.add_argument("--at", help="Time of day for daily, like 09:00")
+    wh.add_argument("--cmd", help="Test command for tests-fail")
+    wh.add_argument("--repo", help="Project folder for --job and tests-fail")
+    wh.add_argument("--url", help="Page to start on for --browse")
+    wh.add_argument("--name")
+    wh.add_argument("--file", help="With test: pretend this file set it off")
+    wh.add_argument("--model", default="auto")
+    wh.set_defaults(func=cmd_when)
 
     ud = sub.add_parser("undo", help="Put back the files from before the last agent run (or a checkpoint id)")
     ud.add_argument("id", nargs="?")
@@ -1091,6 +1349,9 @@ Examples:
     fg.add_argument("which", nargs="+")
     fg.set_defaults(func=cmd_forget)
 
+    ps = sub.add_parser("persona", help="How the agents talk: apex persona mentor | apex persona Reviewer strict | reset")
+    ps.add_argument("words", nargs="*")
+    ps.set_defaults(func=cmd_persona)
     pf = sub.add_parser("profile", help="Show what APEX knows about you; --learn reads your code style")
     pf.add_argument("--learn", action="store_true", help="Learn languages and style from the allowed folders")
     pf.add_argument("--clear", action="store_true", help="Forget all rules and habits")

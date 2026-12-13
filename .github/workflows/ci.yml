@@ -57,6 +57,41 @@ jobs:
           python -m pytest tests/ -v --tb=short --cov --cov-report=term-missing:skip-covered --cov-fail-under=75
           test ! -d "$GITHUB_WORKSPACE/.apex"
 
+  computer-use:
+    name: Computer use, real browser (${{ matrix.browser }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            browser: chromium
+          - os: windows-latest
+            browser: msedge      # the Edge every Windows laptop already has: nothing downloaded
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: pip install -r requirements-dev.txt "playwright>=1.45,<2" "pillow>=10.0"
+      - name: Install Chromium
+        if: matrix.browser == 'chromium'
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
+        run: python -m playwright install --with-deps chromium
+      - name: Drive a real browser
+        env:
+          APEX_REQUIRE_BROWSER: ${{ matrix.browser }}
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
+          DEBUG: pw:browser          # the browser's own start-up log if a launch stalls
+          APEX_MEMORY_DIR: ${{ runner.temp }}/apex-memory
+        run: python -m pytest tests/test_computer_use.py -v --tb=short
+
   eval-selftest:
     name: Eval harness self-test (no key)
     runs-on: ubuntu-latest
