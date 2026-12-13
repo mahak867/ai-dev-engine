@@ -387,3 +387,88 @@ def test_launch_passes_the_sandbox_choice_to_playwright(monkeypatch):
     web.Browser(headless=True, browser="msedge")
     assert seen["chromium_sandbox"] is True
     assert "--no-sandbox" not in seen["args"]
+
+
+# ── windows that show secrets ────────────────────────────────────────────────
+@pytest.mark.parametrize("title, secret", [
+    ("*keys.env - Notepad", "keys.env"),
+    (r"E:\APEX\keys.env - Notepad++", "keys.env"),
+    (".env.local \u2014 apex \u2014 Visual Studio Code", ".env.local"),
+    ("\u25cf id_rsa - repo - Visual Studio Code", "id_rsa"),
+    ("Passwords.kdbx - KeePassXC", "keepassxc"),
+    ("Bitwarden", "bitwarden"),
+    ("Downloads - File Explorer", None),
+    (".env.example - Notepad", None),
+    ("main.py - repo - Visual Studio Code", None),
+    ("", None),
+])
+def test_secret_windows_are_recognised(title, secret):
+    found = safety.secret_window(title)
+    assert (found.lower() if found else None) == secret
+
+
+def test_secret_file_urls():
+    assert safety.secret_url("file:///E:/APEX/keys.env") == "keys.env"
+    assert safety.secret_url("file:///home/me/notes.txt") is None
+    assert safety.secret_url("https://example.com/.env") is None
+
+
+def test_desktop_never_looks_at_or_types_in_a_secrets_window(tmp_path, monkeypatch):
+    from apex import vision
+    from apex.computer import winput
+    title = {"now": "*keys.env - Notepad"}
+    monkeypatch.setattr(desktop, "_window_title", lambda: title["now"])
+    monkeypatch.setattr(vision, "capture_screen", lambda *a, **k: pytest.fail("took a screenshot"))
+    monkeypatch.setattr(desktop, "_controls", lambda: pytest.fail("read the window's controls"))
+    d = desktop.Desktop(slow=0, workdir=tmp_path, mouse=winput.Mouse(FakeBackend()))
+    snap = d.observe()
+    assert snap["secret"] == "keys.env" and "screenshot" not in snap and snap["elements"] == []
+    for step in ({"action": "type", "text": "hello"}, {"action": "click", "cell": "B2"},
+                 {"action": "key", "key": "ctrl+a"}):
+        with pytest.raises(safety.Blocked):
+            d.act(step)
+    assert not [e for e in d.mouse.b.log if e[0] in ("write", "click", "keys")]
+
+
+def test_typing_stops_if_a_click_brings_a_secrets_window_forward(tmp_path, monkeypatch):
+    from apex.computer import winput
+    title = {"now": "Untitled - Notepad"}
+    backend = FakeBackend()
+    real_click = backend.click
+
+    def click(button="left", clicks=1):
+        real_click(button, clicks)
+        title["now"] = "keys.env - Notepad"           # the click focused the secrets file
+
+    backend.click = click
+    monkeypatch.setattr(desktop, "_window_title", lambda: title["now"])
+    d = desktop.Desktop(slow=0, workdir=tmp_path, mouse=winput.Mouse(backend))
+    with pytest.raises(safety.Blocked):
+        d.act({"action": "type", "cell": "B2", "text": "secret words"})
+    assert not [e for e in backend.log if e[0] == "write"]
+
+
+def test_run_stops_when_a_secrets_window_is_in_front(stick, fake):
+    class SecretDesk:
+        def __init__(self):
+            self.done = []
+
+        def observe(self):
+            return {"window": "keys.env - Notepad", "secret": "keys.env", "size": [1920, 1080], "elements": []}
+
+        def act(self, action):
+            self.done.append(action)
+            return "ok"
+
+        def caption(self, *a):
+            pass
+
+        def close(self):
+            pass
+
+    fake["steps"] = [{"action": "type", "text": "x", "why": "?"}]
+    asked = []
+    desk = SecretDesk()
+    out = agent.run("tidy my notes", desk, mode="desktop", confirm=lambda q: asked.append(q) or "always")
+    assert not out.done and "keys.env" in out.stopped
+    assert desk.done == [] and asked == []             # never asked to allow it, never acted

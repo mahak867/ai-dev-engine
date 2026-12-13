@@ -181,12 +181,18 @@ class Desktop:
 
     def observe(self) -> dict[str, Any]:
         from apex import vision
+        from apex.computer.safety import secret_window
         self._n += 1
+        title = _window_title()
+        secret = secret_window(title)
+        if secret:                   # no screenshot, no controls: nothing of it is seen, saved or sent
+            self._controls = []
+            return {"window": title, "secret": secret, "size": list(self.mouse.size()), "elements": []}
         with self.overlay.hidden() if self.overlay else nullcontext():     # the agents stay out of the picture
             shot = vision.capture_screen(self.workdir / f"screen-{self._n}.png")
         self._controls = _controls()
         w, h = self.mouse.size()
-        snap: dict[str, Any] = {"window": _window_title(), "size": [w, h], "elements": self._controls,
+        snap: dict[str, Any] = {"window": title, "size": [w, h], "elements": self._controls,
                                 "screenshot": str(shot)}
         if len(self._controls) < 3:
             snap["grid"] = str(grid_image(shot, self.workdir / f"grid-{self._n}.png"))
@@ -229,8 +235,18 @@ class Desktop:
             self.on_move(x, y, label)
         self.mouse.glide(x, y, self.slow)
 
+    def _guard(self) -> None:
+        """Stop when a window showing a secrets file (keys.env, id_rsa) or a password vault is in front."""
+        from apex.computer.safety import Blocked, secret_window
+        secret = secret_window(_window_title())
+        if secret:
+            raise Blocked(f"a window showing {secret} is in front; APEX never reads, clicks or types "
+                          "in it. Close it or switch away, then run again")
+
     def act(self, action: dict[str, Any]) -> str:
         kind = action.get("action")
+        if kind != "wait":
+            self._guard()
         if kind in ("click", "double_click", "right_click"):
             x, y, label = self._target(action)
             self._glide(x, y, label)
@@ -264,6 +280,7 @@ class Desktop:
                         raise Blocked("that box is a password box; you type passwords yourself")
                 self._glide(x, y, "typing")
                 self.mouse.click(x, y, duration=0)
+                self._guard()                       # the click may have brought another window forward
             self.mouse.write(str(action.get("text", "")))
             if action.get("submit"):
                 self.mouse.keys("enter")
