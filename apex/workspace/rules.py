@@ -17,7 +17,7 @@ SKIP_DIRS = {
     "dist", "build", ".next", ".nuxt", ".svelte-kit", "target", ".gradle", ".idea", ".terraform",
     ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".password-store", ".mozilla",
     ".thunderbird", "keychains", "$recycle.bin", "system volume information", ".trash",
-    ".local", "appdata", "application data", "cookies",
+    ".local", "appdata", "application data", "cookies", ".apex",
 }
 
 # Folders that belong to the operating system or to apps, not to you. Matched as
