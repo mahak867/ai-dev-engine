@@ -91,6 +91,20 @@ apex job "add rate limiting to the login route" --repo . --apply   # write it, r
 
 APEX ranks your files against the instruction offline, the Planner picks which to change and which few to create, the Coder writes them, and the Reviewer reads the diff (a critical finding goes back to the Coder once). Only planned files are accepted, at most 8, and new files can't land outside the repo or in skipped places like `node_modules` or `.env`. With `--apply` your tests run; a failure gets one SelfHealer round, and if they still fail your files go back byte for byte and new files are removed. Editors get it as the `propose_repo_change` MCP tool, which only ever returns the diff.
 
+It works the way Claude Code does, with the nine agents behind it:
+
+```bash
+apex job "move auth to middleware" --plan   # Planner and Architect only: the plan and its risks, nothing changes
+apex job --go                               # carry out the plan you approved (edit .apex/plan.json first if you like)
+apex mode edits                             # this repo's permission level: ask, edits or auto
+apex undo                                   # put back every file from before the last run (apex undo --list)
+apex log                                    # each run: tokens, cost and time per agent
+apex notes --init                           # start an APEX.md: this repo's rules, read by every agent
+apex git commit src/app.py                  # commit with a message from the DocWriter; apex git push / apex git pr ask first
+```
+
+At the `ask` level (the default) a job shows the diff and asks: yes, no, or edit the files in your editor first. At `edits` it writes and runs your tests without asking. At `auto` a change whose tests pass is also committed to a new `apex/...` branch under your own git name; pushing always asks. Before any run writes, APEX copies the files it will touch into `.apex/checkpoints/`, so `apex undo` puts the repo back exactly, removing files the run created. `.apex/` ignores itself in git, and APEX never reads it as source. An `APEX.md` that holds something that looks like a secret is left out, and no commit goes through if the staged diff adds one.
+
 Before you ship, check the packages a project pins:
 
 ```bash
@@ -339,20 +353,13 @@ tests/                   unit, pipeline, security-boundary, sandbox (real Docker
 
 Planned, not built yet. Each keeps the same nine agents rather than adding a tenth.
 
-- **Claude Code style workflow**, with the nine agents doing the work:
+- **More of the Claude Code style workflow** (diffs, plan mode, permission levels, undo, git, APEX.md and the run log have shipped):
   - **Terminal mode:** `apex` works inside any project folder, alongside the dashboard and VS Code.
-  - **Edits as diffs:** every change is shown before it's written, to approve, reject or edit.
-  - **Plan mode:** the Planner and Architect lay out the plan first, and nothing changes until you approve it.
-  - **Permission levels per project:** ask every time, auto-approve edits, or full auto.
-  - **Undo checkpoints:** roll back any agent run in one step.
-  - **Git built in:** branch, commit message, push and pull request from the pipeline.
-  - **APEX.md:** a notes file per repo that Memory reads, so the agents follow the project's own rules.
   - **Skills and slash commands:** saved recipes such as `/review` or `/test`, and your own.
   - **MCP tools:** agents call MCP servers such as GitHub or a database, as well as serving MCP themselves.
   - **Long jobs:** Memory summarises old context so big tasks don't run out of room.
   - **Research mode:** web search plus page reading, with sources cited.
   - **Background jobs:** queue tasks and get notified when they finish.
-  - **Run log and token meter:** what each agent cost and how long it took, per run.
 - **Browser and desktop use.** APEX works through a task on your machine the way a person would: look, act, check the result.
   - **Browser:** Playwright drives a real Chrome or Edge, reading the page as text first and taking a screenshot only when the text isn't enough. Works offline.
   - **Desktop:** screenshots plus mouse and keyboard control, using Windows accessibility information to find buttons and fields by name.
