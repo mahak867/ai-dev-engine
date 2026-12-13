@@ -252,6 +252,12 @@ def run(task: str, driver: Any, *, mode: str = "browser", model: str = "auto", s
                 history.append(f"{n}. landed on {safety.host_of(page)}, which the user didn't allow; went back")
                 driver.act({"action": "back"})
                 continue
+            secret = snap.get("secret") or (safety.secret_url(page) if mode == "browser" else None)
+            if secret:
+                result.stopped = (f"a window showing {secret} came to the front, and APEX never reads or "
+                                  "types in one. Close it or switch away, then run again")
+                note("Executor", result.stopped)
+                break
             if mode == "desktop" and not _app_ok(str(snap.get("window", "")), confirm, apps_seen):
                 result.stopped = "you didn't allow that window"
                 break

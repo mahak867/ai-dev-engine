@@ -30,6 +30,42 @@ BIN = re.compile(r"\b(recycle bin|bin|trash|wastebasket|deleted items)\b", re.I)
 RISKY_KEYS = {"delete", "del", "shift+delete", "ctrl+enter", "cmd+enter", "ctrl+s", "cmd+s"}
 
 
+# Programs whose whole job is holding secrets: APEX never looks at or touches their windows.
+SECRET_APPS = re.compile(r"\b(keepass(?:xc)?|1password|bitwarden|lastpass|dashlane|credential manager|"
+                         r"keychain access|enpass|proton pass)\b", re.I)
+_TITLE_PARTS = re.compile(r"\s+[-\u2013\u2014|]\s+")
+
+
+def secret_window(title: str) -> str | None:
+    """The secrets file or vault a window shows (``keys.env``, ``id_rsa``, KeePass), else None.
+
+    Window titles name the open file first ("*keys.env - Notepad", "C:\\APEX\\.env - Notepad++",
+    "id_rsa - repo - Visual Studio Code"), so each part of the title is checked against the same
+    secret-file list the file tools skip. Example templates (``.env.example``) are fine.
+    """
+    from apex.workspace.rules import is_secret_file
+    if not title:
+        return None
+    vault = SECRET_APPS.search(title)
+    if vault:
+        return vault.group(1)
+    for part in _TITLE_PARTS.split(title):
+        name = part.strip().lstrip("*\u25cf\u2022 ").strip()
+        name = re.split(r"[\\/]", name)[-1].strip()
+        if name and is_secret_file(name):
+            return name
+    return None
+
+
+def secret_url(url: str) -> str | None:
+    """A file:// address that opens a secrets file, else None."""
+    if not url.lower().startswith("file:"):
+        return None
+    from apex.workspace.rules import is_secret_file
+    name = urlparse(url).path.rstrip("/").split("/")[-1]
+    return name if name and is_secret_file(name) else None
+
+
 class Blocked(PermissionError):
     """A step APEX will not take."""
 
