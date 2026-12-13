@@ -295,6 +295,16 @@ Each agent asks for the kind of model its job needs ([`apex/ai/roles.py`](apex/a
 
 `∥` marks agents that work at the same time: the Planner and Architect, the DocWriter beside everything from the Coder on (it needs only the plan), and the OSV dependency check beside the SelfHealer, Debugger and Executor. If a fix changes a manifest, the final version is checked again.
 
+**Only the agents a job needs.** APEX sizes each request before it starts, for free, from its words:
+
+| Job | Example | Agents that call a model |
+|---|---|---|
+| small | "a script that renames my .txt files" | Coder (offline: the stick's fast model) |
+| medium | "a CLI that tracks expenses", "a REST API for todos" | Planner, Coder, one Reviewer round, DocWriter |
+| large | "full-stack app with auth and a database" | all of them, as above |
+
+The Executor still runs and checks every job, and the SelfHealer still fixes anything that actually fails. A small job costs about what one agent would; the dashboard shows only the agents that work. `apex generate --team full` (or `APEX_TEAM=full`) forces the whole team.
+
 ## Benchmark
 
 `apex eval` runs 30 fixed backend tasks through a single agent and through the team, on the same pinned model, and scores the output **without any LLM**:

@@ -42,6 +42,9 @@ def _hermetic_env(tmp_path_factory, monkeypatch):
     provider._local_probe.clear()
     monkeypatch.setattr(router, "online", lambda ttl=20.0: True)
     monkeypatch.setattr(router, "ollama_models", lambda ttl=15.0: [])
+    # Most pipeline tests check what each of the nine agents does, so they get the whole team.
+    # tests/test_team.py takes this away to test how jobs are sized.
+    monkeypatch.setenv("APEX_TEAM", "large")
     yield
     get_settings.cache_clear()
 

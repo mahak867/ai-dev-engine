@@ -82,7 +82,8 @@ def cmd_generate(args: argparse.Namespace):
         return
 
     from apex.orchestrator import Orchestrator
-    orch = Orchestrator(model=args.model, dry_run=args.dry_run, on_event=_event)
+    orch = Orchestrator(model=args.model, dry_run=args.dry_run, on_event=_event,
+                        team=None if getattr(args, "team", "auto") == "auto" else args.team)
 
     t0   = time.time()
     path = orch.generate_fullstack(
@@ -1149,6 +1150,8 @@ Examples:
     gen.add_argument("--stream",    action="store_true",  help="Stream output token by token")
     gen.add_argument("--no-review", action="store_true",  help="Skip code review step")
     gen.add_argument("--dry-run",   action="store_true",  help="No AI calls, stub output")
+    gen.add_argument("--team", choices=["auto", "small", "medium", "large", "full"], default="auto",
+                     help="Which agents work on it: auto sizes the job (default)")
     gen.set_defaults(func=cmd_generate)
 
     # edit

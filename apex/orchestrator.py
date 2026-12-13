@@ -56,6 +56,7 @@ class _Run:
     arch: AgentResult | None = None
     review: AgentResult | None = None
     review_rounds: int = 0
+    team: Any = None              # apex.team.Team: which agents this job needs
 
 
 def _outcome(future: Future) -> tuple[AgentResult | None, str | None]:
@@ -93,6 +94,7 @@ class Orchestrator:
         sandbox: bool | None = None,
         on_dialogue: Callable[[str, str, str, str], None] | None = None,
         memory_store: MemoryStore | None = None,
+        team: str | None = None,
     ):
         self.dry_run    = dry_run
         self.model      = model
@@ -107,6 +109,9 @@ class Orchestrator:
         self.dialogue_log: list[dict] = []
         self.last_usage: telemetry.UsageTracker | None = None
         self.last_sandbox: dict | None = None
+        # None: size each job (apex/team.py). small, medium, large or full forces a team.
+        self.team_choice = team
+        self.last_team: Any = None
 
         # Each agent asks the router for the kind of model its role needs
         # (apex/ai/roles.py); a model pinned for the whole run wins.
@@ -149,27 +154,67 @@ class Orchestrator:
 
     def _generate_fullstack(self, name, request, output_dir, skip_review) -> str:
         run = self._begin(name, request, output_dir)
+        self._stage_team(run, skip_review)
         self._stage_memory(run)
         self._stage_plan(run)
         if self.dry_run:
             self._stage_code(run)
             self._stage_document(run)
             return self._finish(run)
+        team = run.team
         # Agents that don't need each other's output work at the same time: the DocWriter needs
         # only the plan, so it writes while the Coder, Reviewer and SelfHealer work; the
         # dependency check runs beside the SelfHealer, Debugger and Executor.
         with ThreadPoolExecutor(max_workers=2, thread_name_prefix="apex-side") as pool:
-            docs = self._start_document(run, pool)
+            docs = self._start_document(run, pool) if team.docwriter else None
             self._stage_code(run)
-            if not skip_review:
+            if team.review_rounds > 0:
                 self._stage_review(run)
             audit = self._start_dependencies(run, pool)
-            self._stage_heal(run)
-            self._stage_debug(run)
+            if team.proactive_heal:
+                self._stage_heal(run)
+            if team.proactive_debug:
+                self._stage_debug(run)
             self._stage_execute(run)
             self._stage_dependencies(run, audit)
-            self._collect_document(run, docs)
+            if docs is not None:
+                self._collect_document(run, docs)
+            elif "README.md" not in run.files:
+                from apex.team import readme
+                run.files["README.md"] = readme(run.name, run.request, sorted(run.files))
         return self._finish(run)
+
+    def _stage_team(self, run: _Run, skip_review: bool) -> None:
+        """Size the job and pick the agents it needs, so a small script costs about one agent."""
+        from dataclasses import replace
+
+        from apex import team as team_mod
+        team = team_mod.plan(run.request, self.team_choice)
+        if skip_review and team.review_rounds:
+            team = replace(team, review_rounds=0)
+        run.team = self.last_team = team
+        run.ctx["team"] = team.size
+        if team.fast_coder and not self.dry_run:
+            fast = self._fast_local_model()
+            if fast:
+                from apex.ai.provider import LLMProvider
+                self.coder.llm = LLMProvider(fast)
+        crew = ", ".join(team.agents + ["Executor"])
+        self._emit("System", "running", f"{team.size.capitalize()} job ({team.reason}): {crew}",
+                   {"team": team.to_dict()})
+
+    def _fast_local_model(self) -> str | None:
+        """The stick's fast model, when the Coder would otherwise wait on the big local one."""
+        from apex.ai import provider, router
+        if roles.model_for("Coder", self.model) != "coding":
+            return None   # a model pinned for the run, or APEX_MODEL_CODER, wins
+        try:
+            first = router.smart_cascade("coding")[0]
+        except Exception:   # noqa: BLE001 - no route means keep the default
+            return None
+        if first == provider.LOCAL_MODEL and provider.local_fast_available():
+            return provider.LOCAL_FAST_MODEL
+        return None
 
     # ── Pipeline stages ────────────────────────────────────────────────────────
     def _begin(self, name: str, request: str, output_dir: str) -> _Run:
@@ -209,14 +254,22 @@ class Orchestrator:
             self._emit("Architect", "done", "[dry-run]")
             return
 
-        self._emit("Planner", "running", "Analyzing requirements in parallel...")
-        self._emit("Architect", "running", "Pre-loading architecture patterns...")
+        team = run.team
+        if team is not None and not team.planner and not team.architect:
+            from apex.team import SMALL_PLAN
+            ctx["plan"] = SMALL_PLAN
+            return
+        use_arch = team is None or team.architect
+        self._emit("Planner", "running", "Analyzing requirements in parallel..." if use_arch
+                   else "Planning the files...")
+        if use_arch:
+            self._emit("Architect", "running", "Pre-loading architecture patterns...")
         # in_context copies the caller's context so usage tracking follows the threads
         with ThreadPoolExecutor(max_workers=2, thread_name_prefix="apex-plan") as pool:
             plan_future = pool.submit(telemetry.in_context(self.planner.run, ctx.copy()))
-            arch_future = pool.submit(telemetry.in_context(self.architect.run, ctx.copy()))
+            arch_future = pool.submit(telemetry.in_context(self.architect.run, ctx.copy())) if use_arch else None
         plan, plan_err = _outcome(plan_future)
-        arch, arch_err = _outcome(arch_future)
+        arch, arch_err = _outcome(arch_future) if arch_future else (None, None)
         run.arch = arch
 
         if plan:
@@ -237,7 +290,7 @@ class Orchestrator:
                        f"Architecture ready ({arch.duration:.1f}s) — ran in parallel with Planner")
             self._dialogue("Architect", "Coder", "handoff",
                            f"Architecture complete. Security decisions defined. Key: {arch.output[:200]}")
-        else:
+        elif use_arch:
             self._emit("Architect", "done", f"Arch error: {arch_err}")
 
         if plan and arch:
@@ -259,7 +312,7 @@ class Orchestrator:
         count = len(run.files)
         if not result.success:
             self._emit("Coder", "error", f"Coder failed: {result.error}")
-        elif count < MIN_EXPECTED_FILES:
+        elif count < (run.team.min_files if run.team else MIN_EXPECTED_FILES):
             self._emit("Coder", "error",
                        f"Only {count} file(s) generated — may indicate a parsing "
                        f"or generation issue. Raw output was {len(result.output)} chars.")
@@ -275,13 +328,14 @@ class Orchestrator:
         and resubmits, up to MAX_REVIEW_ROUNDS. From round 2 the Architect is
         pulled back in to rethink the design.
         """
-        for round_num in range(1, MAX_REVIEW_ROUNDS + 1):
+        rounds = min(MAX_REVIEW_ROUNDS, run.team.review_rounds) if run.team else MAX_REVIEW_ROUNDS
+        for round_num in range(1, rounds + 1):
             run.review_rounds = round_num
             self._emit("Reviewer", "running",
                        f"Reviewing code quality & security (round {round_num})...")
             review = run.review = self.reviewer.run({"code": _code_dump(run.files, REVIEW_CONTEXT_CHARS)})
 
-            if review.verdict == "rejected" and round_num < MAX_REVIEW_ROUNDS:
+            if review.verdict == "rejected" and round_num < rounds:
                 self._revise_after_rejection(run, round_num)
                 continue
 
@@ -297,7 +351,7 @@ class Orchestrator:
                            f"Round limit reached — proceeding with score {review.score}/100, "
                            f"{len(review.critical)} unresolved issue(s)")
                 self._dialogue("Reviewer", "SelfHealer", "feedback",
-                               f"Max revision rounds ({MAX_REVIEW_ROUNDS}) reached without full approval. "
+                               f"Max revision rounds ({rounds}) reached without full approval. "
                                f"Score {review.score}/100. Remaining issues handed to SelfHealer as a "
                                f"fallback: {review.critical[:5]}")
             return
