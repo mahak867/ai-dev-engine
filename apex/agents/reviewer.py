@@ -6,6 +6,7 @@ import re
 import time
 
 from apex.agents.core import Agent, AgentResult
+from apex.ai.jsonout import find_key, number, parse_object
 
 
 # ── Reviewer Agent ─────────────────────────────────────────────────────────────
@@ -64,11 +65,13 @@ Output ONLY this JSON:
         msgs = self._messages(self.SYSTEM, f"Review this code:\n\n{code}")
         try:
             raw = self.llm.complete(msgs, max_tokens=4096)
-            raw = re.sub(r"^```json\s*|\s*```$", "", raw.strip())
-            report = json.loads(raw)
+            report = self.read_report(raw)
+            if report is None:
+                raise ValueError("the review had no JSON report")
+            fixed = report.get("fixed_files")
             result = AgentResult(
                 agent=self.name, output=json.dumps(report, indent=2),
-                files=report.get("fixed_files", {}), duration=time.time()-t0
+                files=fixed if isinstance(fixed, dict) else {}, duration=time.time()-t0
             )
             self._attach_verdict(result, report)
             return result
@@ -80,6 +83,46 @@ Output ONLY this JSON:
             result.score = 75
             result.critical = []
             return result
+
+    @staticmethod
+    def read_report(raw: str) -> dict | None:
+        """The review as a clean report, from whatever shape the model answered in.
+
+        A small local model may wrap the JSON in thinking or prose, nest it ("review": {...}),
+        capitalise keys, write the score as "85/100", or leave the score out. A missing score
+        is not a zero: with nothing critical the code passes at the threshold, otherwise it
+        gets 60, so the Coder hears the real issues instead of a 0 that means nothing.
+        """
+        obj = parse_object(raw, want=("score", "critical", "warnings"))
+        if not obj:
+            m = re.search(r"score\W{0,12}(\d{1,3})", raw or "", re.I)
+            if not m:
+                return None
+            obj = {"score": int(m.group(1))}
+
+        def strings(*names: str) -> list[str]:
+            v = find_key(obj, names)
+            if isinstance(v, str):
+                v = [v] if v.strip() and v.strip().lower() not in ("none", "n/a", "[]") else []
+            return [str(x) for x in v if str(x).strip()] if isinstance(v, list) else []
+
+        report: dict = {
+            "critical": strings("critical", "critical_issues", "blocking"),
+            "warnings": strings("warnings", "warning"),
+            "suggestions": strings("suggestions", "suggestion"),
+            "security_issues": strings("security_issues", "security"),
+        }
+        score = number(find_key(obj, ("score", "overall_score", "rating", "quality_score")))
+        if score is not None and 0 < score <= 10 and not re.search(r"score\W{0,12}\d{2}", raw or "", re.I):
+            score *= 10                                     # a model that scored out of 10
+        if score is None:
+            report["warnings"].append("The Reviewer gave no score.")
+            score = ReviewerAgent.APPROVAL_THRESHOLD if not (report["critical"] or report["security_issues"]) else 60
+        report["score"] = int(max(0, min(100, score)))
+        fixed = find_key(obj, ("fixed_files",), depth=0)
+        if isinstance(fixed, dict) and all(isinstance(v, str) for v in fixed.values()):
+            report["fixed_files"] = fixed
+        return report
 
     def _attach_verdict(self, result: AgentResult, report: dict) -> None:
         """Decide approve vs reject from the structured report and stash
