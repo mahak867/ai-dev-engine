@@ -7,7 +7,7 @@ public demo.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Body
+from fastapi import APIRouter, Body, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
@@ -102,6 +102,31 @@ async def look(body: dict = Body(...)):
                             status_code=400)
     parts = [{"type": "image_url", "image_url": {"url": u}} for u in urls]
     return await _call(vision.look, question, parts, model=str(body.get("model") or "apex/vision")[:200])
+
+
+@router.get("/voice")
+async def voice_status():
+    """Which speech engines can take a recording right now (the dashboard hides its
+    microphone button when there are none)."""
+    if (off := _off()) is not None:
+        return off
+    from apex import voice
+    return {"engines": await run_in_threadpool(voice.engines)}
+
+
+@router.post("/voice")
+async def voice_to_text(request: Request, language: str | None = None):
+    """Speech -> text. The body is the recording itself (WAV from the dashboard)."""
+    if (off := _off()) is not None:
+        return off
+    from apex import voice
+    size = int(request.headers.get("content-length") or 0)
+    if size > voice.MAX_AUDIO_BYTES:
+        return JSONResponse({"error": "the recording is over 24 MB"}, status_code=413)
+    data = await request.body()
+    if len(data) > voice.MAX_AUDIO_BYTES:
+        return JSONResponse({"error": "the recording is over 24 MB"}, status_code=413)
+    return await _call(voice.transcribe, data, language)
 
 
 @router.post("/explain")

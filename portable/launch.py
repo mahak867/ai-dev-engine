@@ -188,6 +188,21 @@ def find_llama_server(llama_dir: Path) -> Path | None:
     return None
 
 
+WHISPER_PORT = 8679
+
+
+def find_whisper(runtime: Path, models_dir: Path) -> tuple[Path, Path] | None:
+    """whisper.cpp's server and the speech model, when the stick carries both."""
+    servers = sorted((runtime / "whisper").rglob("whisper-server.exe")) + \
+        sorted((runtime / "whisper").rglob("whisper-server"))
+    voices = sorted(models_dir.glob("ggml-*.bin"))
+    return (servers[0], voices[0]) if servers and voices else None
+
+
+def whisper_args(server: Path, model: Path, port: int, threads: int) -> list[str]:
+    return [str(server), "-m", str(model), "--host", "127.0.0.1", "--port", str(port), "-t", str(threads)]
+
+
 def python_in(runtime: Path) -> Path:
     win = runtime / "python" / "python.exe"
     return win if win.exists() else runtime / "python" / "bin" / "python3"
@@ -279,6 +294,27 @@ def ask_plugin_api_picture(port: int, timeout: float = 900) -> str:
     return str(data["choices"][0]["message"]["content"])
 
 
+def silent_wav(seconds: float = 1.0, rate: int = 16000) -> bytes:
+    """A short silent 16 kHz mono WAV (for the offline voice check)."""
+    import io
+    import wave
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"\x00\x00" * int(rate * seconds))
+    return buf.getvalue()
+
+
+def ask_voice_api(port: int, timeout: float = 300) -> dict:
+    """Send a recording through APEX's voice endpoint, the way the dashboard does."""
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/workspace/voice", data=silent_wav(),
+                                 headers={"Content-Type": "audio/wav", "Authorization": "Bearer apex"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 (loopback only)
+        return dict(json.loads(r.read().decode()))
+
+
 def ask_plugin_api(port: int, timeout: float = 600) -> str:
     """One question through the OpenAI-compatible API, the way an editor asks it."""
     body = json.dumps({"model": "apex/auto", "max_tokens": 12,
@@ -339,6 +375,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--model", help="GGUF file in models/ to load instead of the default")
     ap.add_argument("--main", help="model key to use as the main model, e.g. qwen3-coder-30b-a3b")
     ap.add_argument("--no-fast", action="store_true", help="run only the main model (saves RAM)")
+    ap.add_argument("--no-voice", action="store_true", help="don't start the offline speech model")
     ap.add_argument("--no-vision", action="store_true",
                     help="don't load the model's vision file (saves about 1 GB of RAM; no screenshots offline)")
     ap.add_argument("--ctx", type=int, default=0, help="main model context window (default: by RAM tier)")
@@ -402,6 +439,7 @@ def main(argv: list[str] | None = None) -> int:
     llama: subprocess.Popen | None = None
     fast: subprocess.Popen | None = None
     server: subprocess.Popen | None = None
+    whisper: subprocess.Popen | None = None
     try:
         models_dir = ROOT / "models"
         binary = find_llama_server(runtime / "llama")
@@ -478,6 +516,20 @@ def main(argv: list[str] | None = None) -> int:
         else:
             say("No local model on this stick" + ("" if binary else " (llama-server missing)") + ".")
 
+        found_voice = None if args.no_voice else find_whisper(runtime, models_dir)
+        if found_voice:
+            wport = free_port(WHISPER_PORT)
+            wlog = open(data / "logs" / "whisper-server.log", "ab")  # noqa: SIM115
+            whisper = subprocess.Popen(whisper_args(found_voice[0], found_voice[1], wport, threads[0]),
+                                       stdout=wlog, stderr=subprocess.STDOUT, cwd=str(found_voice[0].parent))
+            if wait_http(f"http://127.0.0.1:{wport}/", 120, whisper):
+                env["APEX_WHISPER_URL"] = f"http://127.0.0.1:{wport}"
+                say("Offline voice ready (speak into the dashboard's microphone button).")
+            else:
+                say("The offline speech model did not start; voice will use Groq when online.")
+                stop(whisper)
+                whisper = None
+
         have_keys = any(env.get(k) for k in CLOUD_KEYS)
         online = (not args.offline) and have_keys and internet_ok()
         mode = choose_mode(have_local, have_keys, online, args.offline)
@@ -523,6 +575,11 @@ def main(argv: list[str] | None = None) -> int:
             say("plug-in API reply: " + reply[:80])
             if not reply.strip():
                 return 1
+            if env.get("APEX_WHISPER_URL"):
+                heard = ask_voice_api(port)
+                say(f"offline voice: {heard.get('engine')} answered ({heard.get('text', '')[:40]!r} for silence)")
+                if heard.get("engine") != "local":
+                    return 1
             if env.get("APEX_LOCAL_VISION") == "1":
                 seen = ask_plugin_api_picture(port)
                 say("picture reply (a red square): " + seen[:80])
@@ -537,7 +594,7 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         return 0
     finally:
-        stop(server, fast, llama)
+        stop(server, fast, llama, whisper)
 
 
 if __name__ == "__main__":

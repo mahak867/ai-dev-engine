@@ -70,7 +70,11 @@ table.ut th{color:var(--sub)}
 .tl-cap b{font-weight:600}
 .ubar{display:block;height:4px;margin-top:3px;border-radius:2px;background:var(--violet);transform-origin:left;animation:ugrow 240ms cubic-bezier(.23,1,.32,1) both}
 @keyframes ugrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
-@media (prefers-reduced-motion:reduce){.ubar{animation:none}.tl-seg{transition:none}}
+#micBtn{padding:7px 11px;transition:transform .18s ease-out,background-color .18s ease-out}
+#micBtn[aria-pressed="true"]{background:#7a1f2b;border-color:#e0465a;animation:micPulse 1.2s ease-out infinite}
+#micBtn.busy{opacity:.6;cursor:progress}
+@keyframes micPulse{0%{transform:scale(1)}50%{transform:scale(1.06)}100%{transform:scale(1)}}
+@media (prefers-reduced-motion:reduce){.ubar{animation:none}.tl-seg{transition:none}#micBtn[aria-pressed="true"]{animation:none}}
 </style>
 </head>
 <body>
@@ -93,6 +97,7 @@ table.ut th{color:var(--sub)}
 
 <div class="controls">
   <input id="task" type="text" maxlength="500" placeholder="Describe an app to build, like: todo API with auth and tests">
+  <button id="micBtn" hidden aria-pressed="false" title="Speak the task (click again to stop)" aria-label="Speak the task">🎙</button>
   <button class="primary" id="runBtn">Run</button>
   <select id="kprov" title="Provider for your key"><option value="groq">Groq</option><option value="openrouter">OpenRouter</option><option value="qwen">Qwen</option></select>
   <input id="kkey" type="password" autocomplete="off" spellcheck="false" placeholder="Your API key (used for this run only)">
@@ -884,6 +889,42 @@ $('runBtn').onclick=()=>{
   else offlineDemo(task);
 };
 $('task').addEventListener('keydown',e=>{if(e.key==='Enter')$('runBtn').click()});
+// ── Voice: record 16 kHz mono WAV in the browser, turn it into text on this computer ──
+const voice={ctx:null,src:null,node:null,stream:null,chunks:[],rate:48000};
+function wavOf(chunks,inRate,outRate=16000){
+  let n=0;for(const c of chunks)n+=c.length;const all=new Float32Array(n);let o=0;for(const c of chunks){all.set(c,o);o+=c.length}
+  const step=inRate/outRate,len=Math.floor(all.length/step),pcm=new Int16Array(len);
+  for(let i=0;i<len;i++){const v=Math.max(-1,Math.min(1,all[Math.floor(i*step)]));pcm[i]=v<0?v*0x8000:v*0x7fff}
+  const buf=new ArrayBuffer(44+pcm.length*2),d=new DataView(buf),w=(p,t)=>{for(let i=0;i<t.length;i++)d.setUint8(p+i,t.charCodeAt(i))};
+  w(0,'RIFF');d.setUint32(4,36+pcm.length*2,true);w(8,'WAVE');w(12,'fmt ');d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,1,true);
+  d.setUint32(24,outRate,true);d.setUint32(28,outRate*2,true);d.setUint16(32,2,true);d.setUint16(34,16,true);w(36,'data');d.setUint32(40,pcm.length*2,true);
+  new Int16Array(buf,44).set(pcm);return new Blob([buf],{type:'audio/wav'});
+}
+async function micStart(){
+  voice.stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
+  voice.ctx=new (window.AudioContext||window.webkitAudioContext)();voice.rate=voice.ctx.sampleRate;voice.chunks=[];
+  voice.src=voice.ctx.createMediaStreamSource(voice.stream);voice.node=voice.ctx.createScriptProcessor(4096,1,1);
+  voice.node.onaudioprocess=e=>voice.chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+  voice.src.connect(voice.node);voice.node.connect(voice.ctx.destination);
+  $('micBtn').setAttribute('aria-pressed','true');$('micBtn').title='Listening… click to stop';
+}
+async function micStop(){
+  const b=$('micBtn');b.setAttribute('aria-pressed','false');b.classList.add('busy');b.title='Turning speech into text…';
+  try{voice.node&&voice.node.disconnect();voice.src&&voice.src.disconnect();voice.stream&&voice.stream.getTracks().forEach(t=>t.stop());
+    if(voice.ctx)await voice.ctx.close();
+    const r=await apiFetch('/api/workspace/voice',{method:'POST',headers:{'Content-Type':'audio/wav'},body:wavOf(voice.chunks,voice.rate)});
+    const j=await r.json();if(!r.ok)throw new Error(j.error||('HTTP '+r.status));
+    if(j.text){$('task').value=j.text.slice(0,500);$('task').focus()}
+  }catch(e){alert('Voice: '+e.message)}finally{b.classList.remove('busy');b.title='Speak the task (click again to stop)';voice.chunks=[]}
+}
+$('micBtn').addEventListener('click',()=>{
+  if($('micBtn').classList.contains('busy'))return;
+  if($('micBtn').getAttribute('aria-pressed')==='true')micStop();
+  else micStart().catch(e=>alert('Microphone: '+e.message));
+});
+if(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)
+  apiFetch('/api/workspace/voice').then(r=>r.ok?r.json():{engines:[]}).then(j=>{if((j.engines||[]).length)$('micBtn').hidden=false}).catch(()=>{});
+
 fetch('/api/health').then(r=>r.json()).then(h=>{if(h.public_demo)$('kreplay').checked=true;showRuntime(h.runtime)}).catch(()=>{});
 // Tell the user where the model runs: on this laptop (offline / USB) or in the cloud.
 function showRuntime(rt){

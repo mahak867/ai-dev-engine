@@ -72,6 +72,10 @@ MODELS: dict[str, dict] = {
               "files": ["embeddinggemma-2-Q8_0.gguf"], "gb": 0.3, "licence": "Apache-2.0", "embedding": True},
 }
 
+# Offline speech to text: whisper.cpp's small multilingual model, 5-bit (MIT licence).
+VOICE = {"name": "Whisper small (q5_1)", "repo": "ggerganov/whisper.cpp", "file": "ggml-small-q5_1.bin",
+         "gb": 0.2, "licence": "MIT"}
+
 # Laptop RAM in GB -> models. Thresholds sit a little under 8/16/32 because
 # Windows reports slightly less than the installed amount.
 TIERS: list[dict] = [
@@ -255,3 +259,12 @@ def fetch(key: str, models_dir: Path, vision: bool = True, model: bool = True) -
         download(f"https://huggingface.co/{info['repo']}/resolve/main/{info['mmproj']}",
                  models_dir / local, shas.get(info["mmproj"]))
     return info
+
+
+def fetch_voice(models_dir: Path) -> dict:
+    """Download the offline speech model, checked against Hugging Face's SHA-256."""
+    tree = _json(f"https://huggingface.co/api/models/{VOICE['repo']}/tree/main")
+    shas = {e["path"]: (e.get("lfs") or {}).get("oid") for e in tree if isinstance(e, dict)}
+    download(f"https://huggingface.co/{VOICE['repo']}/resolve/main/{VOICE['file']}",
+             models_dir / VOICE["file"], shas.get(VOICE["file"]))
+    return VOICE
