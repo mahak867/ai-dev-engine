@@ -27,6 +27,7 @@ import uuid
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from fastapi import Body, FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
@@ -497,6 +498,102 @@ async def start_run(body: dict = Body(...)):
         _set_status(session_id, "rejected")
         return JSONResponse({"error": "busy — too many jobs running", "session_id": session_id}, status_code=429)
     return JSONResponse({"session_id": session_id, "task": task}, status_code=202)
+
+
+# ── Computer use from the dashboard ───────────────────────────────────────────
+def _computer_allowed():
+    """Only the person at this laptop may drive its mouse: never in the public demo,
+    and only when the server listens on this machine alone."""
+    settings = get_settings()
+    if settings.public_demo:
+        return _demo_forbidden()
+    if not web_security.is_loopback_host(settings.host):
+        return JSONResponse({"error": "computer use runs only when APEX listens on this laptop alone "
+                                      "(APEX_HOST=127.0.0.1)"}, status_code=403)
+    return None
+
+
+def _computer_work(run) -> tuple[bool, str]:
+    """Drive one run the same way `apex computer` / `apex browse` does."""
+    from apex.computer import agent
+    from apex.computer.overlay import Overlay
+    agents = Overlay(enabled=run.mode == "desktop")
+    driver: Any = None
+    try:
+        if run.mode == "browser":
+            from apex.computer.browser import Browser
+            driver = Browser()
+        else:
+            from apex.computer.desktop import Desktop
+            driver = Desktop(overlay=agents)
+        out = agent.run(run.task, driver, mode=run.mode, confirm=run.confirm, ask_user=run.ask_user,
+                        say=run.say)
+        return out.done, out.answer if out.done else out.stopped
+    finally:
+        if driver is not None:
+            driver.close()
+        agents.close()
+
+
+@app.post("/api/computer")
+async def computer_start(body: dict = Body(...)):
+    """Start computer use (mode "desktop") or browser use (mode "browser") on this laptop."""
+    if (refused := _computer_allowed()) is not None:
+        return refused
+    task = body.get("task")
+    mode = body.get("mode") or "desktop"
+    if not isinstance(task, str) or not task.strip():
+        return JSONResponse({"error": "task must be a non-empty string"}, status_code=400)
+    if mode not in ("desktop", "browser"):
+        return JSONResponse({"error": "mode is desktop or browser"}, status_code=400)
+    from apex.computer.session import sessions as computer_sessions
+    try:
+        run = computer_sessions.start(task.strip()[: get_settings().max_task_chars], mode, _computer_work)
+    except RuntimeError as e:
+        return JSONResponse({"error": str(e)}, status_code=409)
+    return JSONResponse({"id": run.id, "task": run.task, "mode": mode}, status_code=202)
+
+
+def _computer_run(run_id: str):
+    from apex.computer.session import sessions as computer_sessions
+    return computer_sessions.get(run_id)
+
+
+@app.get("/api/computer/{run_id}")
+async def computer_status(run_id: str, since: int = 0):
+    if (refused := _computer_allowed()) is not None:
+        return refused
+    run = _computer_run(run_id)
+    if run is None:
+        return JSONResponse({"error": "no such run"}, status_code=404)
+    return run.to_dict(max(0, since))
+
+
+@app.post("/api/computer/{run_id}/answer")
+async def computer_answer(run_id: str, body: dict = Body(...)):
+    """The dashboard's answer to the question the run is waiting on."""
+    if (refused := _computer_allowed()) is not None:
+        return refused
+    run = _computer_run(run_id)
+    if run is None:
+        return JSONResponse({"error": "no such run"}, status_code=404)
+    answer = body.get("answer")
+    if not isinstance(answer, str):
+        return JSONResponse({"error": "answer must be a string"}, status_code=400)
+    if not run.reply(answer):
+        return JSONResponse({"error": "nothing is waiting for an answer"}, status_code=409)
+    return {"ok": True}
+
+
+@app.post("/api/computer/{run_id}/stop")
+async def computer_stop(run_id: str):
+    if (refused := _computer_allowed()) is not None:
+        return refused
+    run = _computer_run(run_id)
+    if run is None:
+        return JSONResponse({"error": "no such run"}, status_code=404)
+    run.stop()
+    return {"ok": True}
 
 
 @app.get("/api/sessions/{session_id}/file")

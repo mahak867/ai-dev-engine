@@ -76,6 +76,18 @@ table.ut th{color:var(--sub)}
 #micBtn.busy{opacity:.6;cursor:progress}
 @keyframes micPulse{0%{transform:scale(1)}50%{transform:scale(1.06)}100%{transform:scale(1)}}
 @media (prefers-reduced-motion:reduce){.ubar{animation:none}.tl-seg{transition:none}#micBtn[aria-pressed="true"]{animation:none}}
+.comp{position:relative;margin:10px 18px 0;padding:12px 14px;background:var(--panel);border:1px solid var(--violet);border-radius:8px;box-shadow:0 6px 24px rgba(83,80,209,.25)}
+.comp h3{margin:0 0 6px;font-family:var(--pix);font-size:15px;font-weight:500;display:flex;gap:10px;align-items:center}
+.comp h3 .st{font-family:var(--mono);font-size:11px;color:var(--sub);font-weight:400}
+.comp .task{color:var(--sub);font-size:12px;margin-bottom:8px}
+.comp .log{max-height:170px;overflow:auto;font-size:12px;line-height:1.55;background:#0a0b17;border:1px solid var(--line);border-radius:6px;padding:8px 10px}
+.comp .log div b{color:var(--violet);font-weight:500;display:inline-block;min-width:84px}
+.comp .ask{margin-top:10px;padding:10px;border:1px solid var(--amber);border-radius:6px;background:rgba(251,191,36,.06)}
+.comp .ask p{margin:0 0 8px;color:var(--text)}
+.comp .ask .row{display:flex;gap:8px;flex-wrap:wrap}
+.comp .ask input{flex:1;min-width:220px}
+.comp .result{margin-top:8px;font-size:12px}
+.comp .stop{position:absolute;top:10px;right:12px}
 </style>
 </head>
 <body>
@@ -100,12 +112,24 @@ table.ut th{color:var(--sub)}
   <input id="task" type="text" maxlength="500" placeholder="Describe an app to build, like: todo API with auth and tests">
   <button id="micBtn" hidden aria-pressed="false" title="Speak the task (click again to stop)" aria-label="Speak the task">🎙</button>
   <button class="primary" id="runBtn">Run</button>
+  <button id="compBtn" title="Let the agents do this task on this laptop with its mouse and keyboard, while you watch">Computer</button>
   <select id="kprov" title="Provider for your key"><option value="groq">Groq</option><option value="openrouter">OpenRouter</option><option value="qwen">Qwen</option></select>
   <input id="kkey" type="password" autocomplete="off" spellcheck="false" placeholder="Your API key (used for this run only)">
   <label class="chk" title="Canned agent outputs through the real pipeline, no key needed"><input type="checkbox" id="kreplay"> demo replay</label>
   <button id="dlBtn" style="display:none">Download ZIP</button>
 </div>
 
+<section class="comp" id="compPanel" hidden aria-live="polite">
+  <h3>APEX is using this laptop <span class="st" id="compSt">starting</span></h3>
+  <button class="stop" id="compStop" title="Stop now (pushing the mouse into a screen corner also stops it)">Stop</button>
+  <div class="task" id="compTask"></div>
+  <div class="log" id="compLog"></div>
+  <div class="ask" id="compAsk" hidden>
+    <p id="compQ"></p>
+    <div class="row" id="compBtns"></div>
+  </div>
+  <div class="result" id="compResult" hidden></div>
+</section>
 <div class="stage"><div class="wrap"><canvas id="world" aria-label="Isometric office with nine agents"></canvas>
   <div class="zoom"><button id="zIn" aria-label="Zoom in">+</button><button id="zOut" aria-label="Zoom out">−</button><button id="zReset" aria-label="Reset view">⟲</button></div></div>
   <div class="hint">Click a worker to inspect and follow · then click the floor to send them there · double-click to zoom · drag to pan · keys 1–9 select, Esc resets</div></div>
@@ -890,6 +914,63 @@ $('runBtn').onclick=()=>{
   else offlineDemo(task);
 };
 $('task').addEventListener('keydown',e=>{if(e.key==='Enter')$('runBtn').click()});
+
+// ── Computer use: the agents work on this laptop while you watch; questions are answered here ──
+const comp={id:null,next:0,q:''};
+const COMP_DONE={done:'Done',not_finished:'Not finished',stopped:'Stopped',failed:'Could not run'};
+function compAnswer(a){
+  if(!comp.id)return;
+  $('compAsk').hidden=true;comp.q='';
+  apiFetch('/api/computer/'+comp.id+'/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({answer:a})}).catch(()=>{});
+}
+function compButton(label,cls,fn){const b=document.createElement('button');b.textContent=label;if(cls)b.className=cls;b.onclick=fn;return b}
+function compShowQuestion(q){
+  if(!q){$('compAsk').hidden=true;comp.q='';return}
+  const key=q.kind+'|'+q.text;if(key===comp.q)return;comp.q=key;
+  $('compQ').textContent=q.text;const row=$('compBtns');row.textContent='';
+  if(q.kind==='confirm'){
+    row.append(compButton('Yes','primary',()=>compAnswer('yes')));
+    if(q.offer_always)row.append(compButton('Always','',()=>compAnswer('always')));
+    row.append(compButton('No','',()=>compAnswer('no')));
+  }else{
+    const inp=document.createElement('input');inp.type='text';inp.placeholder='Your answer';
+    const send=()=>compAnswer(inp.value||'');
+    inp.addEventListener('keydown',e=>{if(e.key==='Enter')send()});
+    row.append(inp,compButton('Send','primary',send));setTimeout(()=>inp.focus(),0);
+  }
+  $('compAsk').hidden=false;
+}
+async function compPoll(){
+  if(!comp.id)return;
+  let j;
+  try{const r=await apiFetch('/api/computer/'+comp.id+'?since='+comp.next);j=await r.json();if(!r.ok)throw new Error(j.error||'error')}
+  catch(e){setTimeout(compPoll,1500);return}
+  for(const ev of j.events||[]){
+    const d=document.createElement('div'),b=document.createElement('b');b.textContent=ev.agent;d.append(b,document.createTextNode(' '+ev.text));
+    $('compLog').append(d);feed(ev.agent,ev.text);
+  }
+  comp.next=j.next||comp.next;$('compLog').scrollTop=$('compLog').scrollHeight;
+  $('compSt').textContent=j.status==='asking'?'waiting for you':(COMP_DONE[j.status]||j.status);
+  compShowQuestion(j.question);
+  if(COMP_DONE[j.status]){
+    $('compResult').hidden=false;$('compResult').textContent=COMP_DONE[j.status]+(j.answer?': '+j.answer:'');
+    $('compBtn').disabled=false;$('compStop').hidden=true;setStatus(j.status==='done'?'DONE':'IDLE');comp.id=null;return;
+  }
+  setTimeout(compPoll,700);
+}
+$('compBtn').onclick=async()=>{
+  const task=($('task').value||'').trim();
+  if(!task){$('task').placeholder='Say what to do on this laptop, like: open my Downloads folder';$('task').focus();return}
+  let r,j={};
+  try{r=await apiFetch('/api/computer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task,mode:'desktop'})});j=await r.json()}
+  catch(e){feed('System','Computer use needs APEX running on this laptop');return}
+  if(!r.ok){feed('System',j.error||'Computer use could not start');return}
+  comp.id=j.id;comp.next=0;comp.q='';
+  $('compLog').textContent='';$('compTask').textContent=task;$('compResult').hidden=true;$('compAsk').hidden=true;
+  $('compStop').hidden=false;$('compPanel').hidden=false;$('compBtn').disabled=true;$('compSt').textContent='starting';setStatus('USING COMPUTER');
+  compPoll();
+};
+$('compStop').onclick=()=>{if(comp.id)apiFetch('/api/computer/'+comp.id+'/stop',{method:'POST'}).catch(()=>{})};
 // ── Voice: record 16 kHz mono WAV in the browser, turn it into text on this computer ──
 const voice={ctx:null,src:null,node:null,stream:null,chunks:[],rate:48000};
 function wavOf(chunks,inRate,outRate=16000){
@@ -926,7 +1007,7 @@ $('micBtn').addEventListener('click',()=>{
 if(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)
   apiFetch('/api/workspace/voice').then(r=>r.ok?r.json():{engines:[]}).then(j=>{if((j.engines||[]).length)$('micBtn').hidden=false}).catch(()=>{});
 
-fetch('/api/health').then(r=>r.json()).then(h=>{if(h.public_demo)$('kreplay').checked=true;showRuntime(h.runtime)}).catch(()=>{});
+fetch('/api/health').then(r=>r.json()).then(h=>{if(h.public_demo){$('kreplay').checked=true;$('compBtn').hidden=true}showRuntime(h.runtime)}).catch(()=>{});
 // Tell the user where the model runs: on this laptop (offline / USB) or in the cloud.
 function showRuntime(rt){
   if(!rt)return;const el=$('pRuntime'),m=rt.local_model?' · '+esc(rt.local_model):'';
