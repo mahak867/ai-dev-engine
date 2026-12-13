@@ -602,7 +602,7 @@ def cmd_job(args: argparse.Namespace):
         sys.exit(2)
     _print_job(out)
     if out.status == "proposed" and sys.stdin.isatty() and not args.yes_no_prompt:
-        answer = input(f"  {bold('Write this change?')} [y]es, [n]o, [e]dit first: ").strip().lower()
+        answer = _read(f"  {bold('Write this change?')} [y]es, [n]o, [e]dit first: ").strip().lower()
         if answer in ("e", "edit"):
             out.contents = _edit_contents(out.contents)
             answer = "y"
@@ -660,13 +660,26 @@ def cmd_research(args: argparse.Namespace):
 
 
 # ── computer use ──────────────────────────────────────────────────────────────
+def _read(prompt: str) -> str:
+    """input(), but a closed input (a pipe, or a console with nothing to read) is an empty answer."""
+    try:
+        return input(prompt)
+    except EOFError:
+        print()
+        return ""
+
+
 def _confirm_tty(question: str) -> str:
     """yes / always / no. 'always' is only offered for sites and windows, never for risky steps."""
     if not sys.stdin.isatty():
         return "no"
     offer_always = question.startswith("Let APEX use")
     hint = "[y/a(lways)/N]" if offer_always else "[y/N]"
-    got = input(f"  {bold(question)} {hint} ").strip().lower()
+    try:
+        got = input(f"  {bold(question)} {hint} ").strip().lower()
+    except EOFError:          # input closed (a pipe or a console with nothing to read): that's a no
+        print()
+        return "no"
     if got in ("a", "always") and offer_always:
         return "always"
     return "yes" if got in ("y", "yes") else "no"
@@ -675,7 +688,11 @@ def _confirm_tty(question: str) -> str:
 def _ask_tty(question: str) -> str:
     if not sys.stdin.isatty():
         return ""
-    return input(f"  {bold('APEX asks:')} {question}\n  > ").strip()
+    try:
+        return input(f"  {bold('APEX asks:')} {question}\n  > ").strip()
+    except EOFError:
+        print()
+        return ""
 
 
 def _run_computer(args: argparse.Namespace, mode: str) -> None:
@@ -799,7 +816,7 @@ def cmd_tools(args: argparse.Namespace):
 def _yes(question: str) -> bool:
     if not sys.stdin.isatty():
         return False
-    return input(f"  {question} [y/N] ").strip().lower() in ("y", "yes")
+    return _read(f"  {question} [y/N] ").strip().lower() in ("y", "yes")
 
 
 def cmd_bg(args: argparse.Namespace):
@@ -988,13 +1005,13 @@ def cmd_git(args: argparse.Namespace):
             print(f"  Committed {res['sha']}: {res['message'].splitlines()[0]}" if res["committed"] else f"  {res['note']}")
         elif args.action == "push":
             name = gitops.branch(root)
-            if input(f"  Push {name} to origin? [y/N] ").strip().lower() not in ("y", "yes"):
+            if _read(f"  Push {name} to origin? [y/N] ").strip().lower() not in ("y", "yes"):
                 print("  Not pushed.")
                 return
             print(f"  Pushed {gitops.push(root, name)}.")
         elif args.action == "pr":
             name = gitops.branch(root)
-            if input(f"  Open a draft pull request for {name}? [y/N] ").strip().lower() not in ("y", "yes"):
+            if _read(f"  Open a draft pull request for {name}? [y/N] ").strip().lower() not in ("y", "yes"):
                 print("  No pull request opened.")
                 return
             print(f"  {gitops.open_pr(root, args.title or name.replace('apex/', '').replace('-', ' '))}")
