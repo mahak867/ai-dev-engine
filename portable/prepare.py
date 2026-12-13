@@ -54,6 +54,9 @@ PLATFORMS: dict[str, dict[str, str]] = {
 }
 
 MODELS = usb_models.MODELS
+# whisper.cpp publishes a ready-made Windows build with whisper-server; other systems
+# use Groq for voice (or their own whisper server via APEX_WHISPER_URL).
+WHISPER_ASSET = r"whisper-bin-x64\.zip"
 
 LAUNCHERS = ("Start APEX (Windows).bat", "Start APEX (Mac).command", "start-apex.sh",
              "Get models for this laptop (Windows).bat", "Let APEX read my files (Windows).bat")
@@ -224,6 +227,30 @@ def add_llama(plat: str, runtime: Path, cache: Path, release: dict) -> str:
     return asset["name"]
 
 
+def add_whisper(plats: list[str], dest: Path, cache: Path) -> str | None:
+    """Offline voice for Windows: whisper.cpp's server and the small speech model.
+    Optional: a missing build only means voice needs Wi-Fi on that stick."""
+    if "win-x64" not in plats:
+        return None
+    try:
+        rel = pick_release(recent_releases("ggml-org/whisper.cpp", 10), [WHISPER_ASSET])
+    except SystemExit as e:
+        print(f"  [voice] skipped offline voice: {e}")
+        return None
+    asset = pick_asset(rel["assets"], WHISPER_ASSET)
+    print(f"  [voice] {asset['name']} ({rel.get('tag_name')})")
+    archive = download(asset["browser_download_url"], cache / asset["name"], asset_sha256(asset))
+    target = dest / "runtime" / "win-x64" / "whisper"
+    shutil.rmtree(target, ignore_errors=True)
+    extract(archive, target)
+    if not any(target.rglob("whisper-server.exe")):
+        print(f"  [voice] {asset['name']} has no whisper-server.exe; skipped offline voice")
+        shutil.rmtree(target, ignore_errors=True)
+        return None
+    usb_models.fetch_voice(dest / "models")
+    return asset["name"]
+
+
 def add_models(keys: list[str], dest: Path, vision: bool = True) -> list[dict]:
     models = dest / "models"
     out = []
@@ -261,6 +288,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="one extra model by key (e.g. tiny for a smoke test)")
     ap.add_argument("--no-vision", action="store_true",
                     help="skip each model's vision file (about 1 GB each; screenshots then need Wi-Fi)")
+    ap.add_argument("--no-voice", action="store_true",
+                    help="skip offline voice (whisper.cpp and its 0.2 GB model, Windows only)")
     ap.add_argument("--cache", help="where to keep downloads between runs (default: a temp folder)")
     args = ap.parse_args(argv)
 
@@ -290,6 +319,8 @@ def main(argv: list[str] | None = None) -> int:
             manifest["python"][plat] = add_python(plat, runtime, cache, py_rel)
             add_packages(plat, runtime, wheel)
             manifest["llama"][plat] = add_llama(plat, runtime, cache, llama_rel)
+        if keys and not args.no_voice:
+            manifest["whisper"] = add_whisper(plats, dest, cache)
 
     if keys:
         manifest["models"] = add_models(keys, dest, vision=not args.no_vision)

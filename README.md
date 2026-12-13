@@ -48,7 +48,7 @@ More in [`examples/`](examples/): progress callbacks, local models, using one ag
 
 ```bash
 apex generate "blog API" --name blog     # run the team
-apex serve                               # live office dashboard on http://localhost:8000
+apex serve                               # live office dashboard on http://localhost:8000 (🎙 speak the task)
 apex mcp                                 # MCP server (stdio)
 apex eval --sandbox                      # benchmark: single agent vs the team
 apex doctor                              # check providers, Docker and extras
@@ -66,6 +66,7 @@ apex search "where do we hash passwords"      # instant, no AI call
 apex ask "how does checkout talk to the payment API?"   # answer cites path:line
 apex explain src/cart.py         # Architect explains one file
 apex look --screenshot "why does this build fail?"   # reads your screen (or --image error.png)
+apex transcribe standup.wav       # speech to text: Groq Whisper online, whisper.cpp offline
 apex review                      # secret scan + Reviewer on your uncommitted changes
 apex commit-msg                  # DocWriter writes the message for what you staged
 ```
@@ -338,7 +339,6 @@ tests/                   unit, pipeline, security-boundary, sandbox (real Docker
 
 Planned, not built yet. Each keeps the same nine agents rather than adding a tenth.
 
-- **Voice.** Ask out loud, online or offline. (Screenshots and pictures shipped: `apex look`, the `apex/vision` model, and offline vision files on the stick.)
 - **Claude Code style workflow**, with the nine agents doing the work:
   - **Terminal mode:** `apex` works inside any project folder, alongside the dashboard and VS Code.
   - **Edits as diffs:** every change is shown before it's written, to approve, reject or edit.

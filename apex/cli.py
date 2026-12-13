@@ -322,6 +322,17 @@ def cmd_look(args: argparse.Namespace):
     _print_model(out["model"])
 
 
+def cmd_transcribe(args: argparse.Namespace):
+    from apex import voice
+    try:
+        out = voice.transcribe(Path(args.file).read_bytes(), language=args.language)
+    except (OSError, voice.VoiceError) as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    print(out["text"])
+    print("\n  " + dim(f"transcribed by {'Groq Whisper' if out['engine'] == 'groq' else 'the local speech model'}"))
+
+
 def cmd_explain(args: argparse.Namespace):
     from apex.workspace import assist, folders
     try:
@@ -688,6 +699,10 @@ Examples:
     lk.add_argument("--screenshot", "-s", action="store_true", help="Take a screenshot of this screen and ask about it")
     lk.add_argument("--model", default="apex/vision")
     lk.set_defaults(func=cmd_look)
+    tr = sub.add_parser("transcribe", help="Turn a voice recording into text (Groq online, whisper.cpp offline)")
+    tr.add_argument("file")
+    tr.add_argument("--language", help="Language code like en or hi (default: detect)")
+    tr.set_defaults(func=cmd_transcribe)
     ex = sub.add_parser("explain", help="Explain a file")
     ex.add_argument("file")
     ex.add_argument("--model", default="auto")
