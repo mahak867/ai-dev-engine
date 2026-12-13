@@ -332,6 +332,18 @@ examples/                runnable usage examples
 tests/                   unit, pipeline, security-boundary, sandbox (real Docker), MCP and demo tests
 ```
 
+## What's next
+
+Planned, not built yet. Each keeps the same nine agents rather than adding a tenth.
+
+- **Voice and screenshots.** Ask out loud and paste a screenshot into a question, online or offline.
+- **Browser and desktop use.** APEX works through a task on your machine the way a person would: look, act, check the result.
+  - **Browser:** Playwright drives a real Chrome or Edge, reading the page as text first and taking a screenshot only when the text isn't enough. Works offline.
+  - **Desktop:** screenshots plus mouse and keyboard control, using Windows accessibility information to find buttons and fields by name.
+  - **Agents:** the Planner splits the job into steps, the Executor performs each action, the Reviewer checks every step against the screen, and the SelfHealer retries when a page or window changes.
+  - **Models:** offline, Gemma 4 reads screenshots on the stick; online, a Groq vision model makes each step fast. Text-first browsing keeps offline runs usable on a laptop CPU.
+  - **Safety:** it only touches the apps and sites you allow, and stops to ask you before anything that sends, pays, deletes or signs in.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). In short: `pip install -e ".[server,mcp,eval,dev]"`, then `ruff check .`, `mypy` and `pytest --cov` must pass. No API key is needed to run the tests.
