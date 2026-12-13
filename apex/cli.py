@@ -586,6 +586,11 @@ def cmd_job(args: argparse.Namespace):
     sys.exit(0 if out.status in ("proposed", "applied", "planned") else 1)
 
 
+def cmd_code(args: argparse.Namespace):
+    from apex.workspace import shell
+    shell.run(args.repo, args.model, edit=_edit_contents)
+
+
 def cmd_undo(args: argparse.Namespace):
     from apex.workspace import project
     root = Path(args.repo).resolve()
@@ -913,6 +918,11 @@ Examples:
     jb.add_argument("--model", default="auto")
     jb.set_defaults(func=cmd_job)
 
+    cd = sub.add_parser("code", help="Terminal mode: ask about this repo or say what to change (/help inside)")
+    cd.add_argument("repo", nargs="?", default=".")
+    cd.add_argument("--model", default="auto")
+    cd.set_defaults(func=cmd_code)
+
     ud = sub.add_parser("undo", help="Put back the files from before the last agent run (or a checkpoint id)")
     ud.add_argument("id", nargs="?")
     ud.add_argument("--repo", default=".")
@@ -993,6 +1003,11 @@ def main():
     parser = _build_parser()
     args   = parser.parse_args()
     if not args.command:
+        if sys.stdin.isatty() and sys.stdout.isatty() and os.environ.get("APEX_NO_SHELL") != "1":
+            print(BANNER)
+            from apex.workspace import shell
+            shell.run(".", edit=_edit_contents)   # plain `apex` in a project folder: terminal mode
+            sys.exit(0)
         print(BANNER)
         parser.print_help()
         sys.exit(0)
