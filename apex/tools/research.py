@@ -135,31 +135,106 @@ class SearchBlocked(RuntimeError):
     """The search engine refused this request (rate limit or bot check)."""
 
 
-def search_web(query: str, k: int = PER_QUERY) -> list[tuple[str, str]]:
-    """(title, url) pairs. DuckDuckGo's HTML page needs no key; set BRAVE_API_KEY to use Brave."""
-    import os
-    key = os.environ.get("BRAVE_API_KEY")
-    if key:
-        r = requests.get("https://api.search.brave.com/res/v1/web/search", timeout=TIMEOUT,
-                         params={"q": query, "count": str(k)}, headers={"X-Subscription-Token": key})
-        r.raise_for_status()
-        return [(x.get("title", ""), x.get("url", "")) for x in r.json().get("web", {}).get("results", [])][:k]
-    r = requests.get(f"https://html.duckduckgo.com/html/?q={quote_plus(query)}", timeout=TIMEOUT,
-                     headers={"User-Agent": UA})
+def _brave(query: str, k: int, key: str) -> list[tuple[str, str]]:
+    r = requests.get("https://api.search.brave.com/res/v1/web/search", timeout=TIMEOUT,
+                     params={"q": query, "count": str(k)}, headers={"X-Subscription-Token": key})
     r.raise_for_status()
-    if r.status_code == 202 or "anomaly" in r.text[:20000].lower():
-        raise SearchBlocked("DuckDuckGo asked for a bot check and returned no results. "
-                            "Try again later, or set BRAVE_API_KEY to search with Brave.")
+    return [(x.get("title", ""), x.get("url", "")) for x in r.json().get("web", {}).get("results", [])][:k]
+
+
+def _links(markup: str, pattern: str, k: int) -> list[tuple[str, str]]:
     out = []
-    for href, title in re.findall(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', r.text, re.S):
+    for href, title in re.findall(pattern, markup, re.S):
         href = html.unescape(href)
         if "uddg=" in href:
             href = parse_qs(urlparse(href).query).get("uddg", [href])[0]
-        if href.startswith("http"):
+        if href.startswith("http") and "duckduckgo.com" not in urlparse(href).netloc:
             out.append((re.sub(r"<[^>]+>", "", html.unescape(title)).strip(), href))
         if len(out) >= k:
             break
     return out
+
+
+def _blocked(r: requests.Response) -> bool:
+    return r.status_code == 202 or "anomaly" in r.text[:20000].lower()
+
+
+def _ddg_html(query: str, k: int) -> list[tuple[str, str]]:
+    r = requests.get(f"https://html.duckduckgo.com/html/?q={quote_plus(query)}", timeout=TIMEOUT,
+                     headers={"User-Agent": UA})
+    r.raise_for_status()
+    if _blocked(r):
+        raise SearchBlocked("DuckDuckGo asked for a bot check")
+    return _links(r.text, r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', k)
+
+
+def _ddg_lite(query: str, k: int) -> list[tuple[str, str]]:
+    r = requests.post("https://lite.duckduckgo.com/lite/", data={"q": query}, timeout=TIMEOUT,
+                      headers={"User-Agent": UA})
+    r.raise_for_status()
+    if _blocked(r):
+        raise SearchBlocked("DuckDuckGo Lite asked for a bot check")
+    return _links(r.text, r"""<a[^>]+href=["']([^"']+)["'][^>]*class=["']result-link["'][^>]*>(.*?)</a>""", k) or \
+        _links(r.text, r"""<a[^>]+class=["']result-link["'][^>]*href=["']([^"']+)["'][^>]*>(.*?)</a>""", k)
+
+
+def _wikipedia(query: str, k: int) -> list[tuple[str, str]]:
+    r = requests.get("https://en.wikipedia.org/w/api.php", timeout=TIMEOUT, headers={"User-Agent": UA},
+                     params={"action": "query", "list": "search", "srsearch": query, "srlimit": str(k),
+                             "format": "json"})
+    r.raise_for_status()
+    hits = r.json().get("query", {}).get("search", [])
+    return [(h["title"], "https://en.wikipedia.org/wiki/" + quote_plus(h["title"].replace(" ", "_"), safe="_()"))
+            for h in hits if h.get("title")][:k]
+
+
+def _stackoverflow(query: str, k: int) -> list[tuple[str, str]]:
+    r = requests.get("https://api.stackexchange.com/2.3/search/advanced", timeout=TIMEOUT,
+                     headers={"User-Agent": UA},
+                     params={"order": "desc", "sort": "relevance", "q": query, "site": "stackoverflow",
+                             "pagesize": str(k), "answers": "1"})
+    r.raise_for_status()
+    return [(html.unescape(i.get("title", "")), i["link"]) for i in r.json().get("items", [])
+            if str(i.get("link", "")).startswith("https://")][:k]
+
+
+# Searches that need no key, tried in order until one gives results. DuckDuckGo often asks
+# for a bot check from a home connection; Wikipedia and Stack Overflow have public APIs.
+KEYLESS: list[tuple[str, Callable[[str, int], list[tuple[str, str]]]]] = [
+    ("DuckDuckGo", _ddg_html), ("DuckDuckGo Lite", _ddg_lite),
+    ("Stack Overflow", _stackoverflow), ("Wikipedia", _wikipedia),
+]
+
+
+def search_web(query: str, k: int = PER_QUERY) -> list[tuple[str, str]]:
+    """(title, url) pairs. Uses Brave with BRAVE_API_KEY; otherwise DuckDuckGo, then the
+    keyless Stack Overflow and Wikipedia APIs, so research still finds sources with no key."""
+    import os
+    key = os.environ.get("BRAVE_API_KEY")
+    if key:
+        try:
+            found = _brave(query, k, key)
+            if found:
+                return found
+        except requests.RequestException:
+            pass
+    problems = []
+    for name, search in KEYLESS:
+        try:
+            found = search(query, k)
+        except SearchBlocked:
+            problems.append(f"{name} asked for a bot check")
+            continue
+        except Exception as e:  # noqa: BLE001 - one search failing moves on to the next
+            problems.append(f"{name} failed ({type(e).__name__})")
+            continue
+        if found:
+            return found
+        problems.append(f"{name} found nothing")
+    if problems and all("bot check" in p or "failed" in p for p in problems):
+        raise SearchBlocked("No search answered: " + "; ".join(problems) +
+                            ". Check the connection, or set BRAVE_API_KEY to search with Brave.")
+    return []
 
 
 def _ask(agent: str, system: str, user: str, model: str, max_tokens: int) -> tuple[str, str]:
