@@ -362,6 +362,12 @@ python -m apex.evals.personal --history history/personal.jsonl      # the person
 python -m apex.evals.swebench_lite --count 20                        # all 20 issues (needs Docker)
 ```
 
+### APEX picks its own models
+
+`apex models --tryout` gives every model APEX can reach a short graded quiz for each kind of agent: three coding tasks run against hidden tests in a throwaway folder with no keys in it, three reasoning questions and three quick lookups with exact answers. A model takes over a kind only when it beats the one in front: more answers right, or the same score at least 30% quicker. `apex models --picks` shows what won, `--dry` shows what would switch, `--add ollama/qwen3:8b` tries one more, and `--forget all` goes back to the usual order. `APEX_MODEL_<AGENT>` and `--model` still win over a pick.
+
+When you install a new Ollama model or put a different model on the stick, the dashboard and `apex when run` quiz it on their own about ten minutes later, without touching your cloud allowance. `APEX_AUTO_TRYOUT=0` turns that off.
+
 ### Speed on your own machine
 
 ```bash

@@ -171,13 +171,17 @@ async def _cleanup_sessions():
 
 
 async def _nightly_backup():
-    """While the dashboard is open, make the nightly backup of memory and settings when it's due."""
+    """While the dashboard is open: the nightly backup when it's due, and a quiz for new local models."""
+    from apex.ai import tryout
     from apex.memory import backup
     while True:
+        await asyncio.sleep(600)                        # nothing heavy while the dashboard is starting
         made = await asyncio.to_thread(backup.tick)
         if made:
             log.info("Nightly backup: %s", made["path"])
-        await asyncio.sleep(600)
+        tried = await asyncio.to_thread(tryout.tick)    # quiz a newly installed local model
+        if tried:
+            log.info("Tried new local models: %s", {k: r["winner"] for k, r in tried.items()})
 
 
 @asynccontextmanager
