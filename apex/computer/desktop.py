@@ -128,7 +128,40 @@ def _window_title() -> str:
     hwnd = user32.GetForegroundWindow()
     buf = ctypes.create_unicode_buffer(512)
     user32.GetWindowTextW(hwnd, buf, 512)
-    return buf.value
+    return with_app_name(buf.value, _process_name(ctypes, user32, hwnd))
+
+
+# Programs whose windows don't say what they are (File Explorer shows only "Home" or "Downloads").
+APP_NAMES = {"explorer": "File Explorer"}
+
+
+def with_app_name(title: str, exe: str) -> str:
+    """The title, plus " - <app>" when it doesn't already name the program, so an allowed
+    app ("File Explorer", "Notepad") matches its windows whatever the title says."""
+    app = APP_NAMES.get(exe.lower(), exe)
+    if not app or app.lower() in title.lower():
+        return title
+    return f"{title} - {app}" if title else app
+
+
+def _process_name(ctypes, user32, hwnd) -> str:
+    """The foreground window's program, like "explorer" for explorer.exe ("" if unknown)."""
+    try:
+        pid = ctypes.c_ulong()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        kernel32 = ctypes.WinDLL("kernel32")
+        h = kernel32.OpenProcess(0x1000, False, pid.value)   # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return ""
+        try:
+            buf, size = ctypes.create_unicode_buffer(1024), ctypes.c_ulong(1024)
+            if not kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                return ""
+            return Path(buf.value).stem
+        finally:
+            kernel32.CloseHandle(h)
+    except (OSError, AttributeError):
+        return ""
 
 
 class Desktop:
