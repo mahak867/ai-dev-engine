@@ -134,6 +134,8 @@ apex research --browser "..."                                     # research mod
 
 The Planner writes the plan, the Executor takes one step at a time, the SelfHealer suggests another way when a step fails, and the Reviewer checks the page or screen before APEX says it's done. A new site or window is asked about first, and `a` (always) keeps it on the stick's list. Anything that sends, pays, buys, deletes, signs in, submits or publishes asks every time, with no "yes to all". APEX never types into a password box: those are yours. Page text is treated as material, never as instructions. The browser uses its own profile on the stick, so your everyday browser's sign-ins are never touched. `--record` keeps each step and a screenshot to replay later. Inside `apex code` the same runs are `/browse` and `/computer`.
 
+During `apex computer` the nine office characters come along on a see-through layer above your windows: they stand in a row at the bottom of the screen, the Executor walks to wherever the real cursor is heading, and whichever agent is speaking steps forward with a speech bubble saying what it's doing. They walk, idle, blink and type with proper frames, the layer never catches a click, and it hides for the instant a screenshot is taken so the vision model only sees your screen. `--no-agents` leaves them out, `APEX_REDUCED_MOTION=1` makes them move without walking, and `APEX_NO_OVERLAY=1` turns the layer off for good.
+
 Before you ship, check the packages a project pins:
 
 ```bash
@@ -384,7 +386,6 @@ tests/                   unit, pipeline, security-boundary, sandbox (real Docker
 
 Planned, not built yet. Each keeps the same nine agents rather than adding a tenth.
 
-- **The agents on your desktop.** During computer use and automations, the nine office characters walk across a see-through layer above your windows, with walking, idle and working animations, and the Executor follows the real cursor as it opens folders and finds files.
 - **Automations that start on their own.** Run a task when something happens: a file lands in a folder, a test starts failing, a time of day comes round. Deletes, sends, payments and sign-ins still wait for you.
 
 ## Contributing

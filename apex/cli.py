@@ -687,6 +687,8 @@ def _run_computer(args: argparse.Namespace, mode: str) -> None:
     if args.record:
         record = Path(args.record) if args.record != "auto" else \
             Path.home() / ".apex" / "computer" / _time.strftime("%Y%m%d-%H%M%S")
+    from apex.computer.overlay import Overlay
+    agents = Overlay(enabled=not args.no_agents and not getattr(args, "headless", False))
     driver: typing.Any
     try:
         if mode == "browser":
@@ -694,21 +696,29 @@ def _run_computer(args: argparse.Namespace, mode: str) -> None:
             driver = Browser(headless=args.headless, browser=args.browser)
         else:
             from apex.computer.desktop import Desktop
-            driver = Desktop(workdir=record)
+            driver = Desktop(workdir=record, overlay=agents)
     except RuntimeError as e:
+        agents.close()
         print(f"  {red(str(e))}")
         sys.exit(2)
+
+    def say(agent_name: str, text: str) -> None:
+        print(f"  {muted(agent_name.ljust(10))} {text}", flush=True)
+        if mode == "browser":
+            agents.say(agent_name, text)                 # the desktop driver captions through the layer itself
+
     print(f"  {bold('APEX is using the ' + ('browser' if mode == 'browser' else 'computer'))} "
           f"{muted('(watch it work; ' + ('close the window' if mode == 'browser' else 'move the mouse to a corner') + ' or Ctrl+C to stop)')}")
     try:
         out = agent.run(task, driver, mode=mode, model=args.model, start_url=getattr(args, "url", "") or "",
                         confirm=_confirm_tty, ask_user=_ask_tty, max_steps=args.max_steps, record_dir=record,
-                        say=lambda a, t: print(f"  {muted(a.ljust(10))} {t}", flush=True))
+                        say=say)
     except KeyboardInterrupt:
         print(f"\n  {muted('Stopped.')}")
         sys.exit(130)
     finally:
         driver.close()
+        agents.close()
     if out.done:
         print(f"\n  {green('Done.')} {out.answer}")
     else:
@@ -1174,6 +1184,7 @@ Examples:
     bw.add_argument("--browser", help="msedge, chrome, chromium or a browser program's path")
     bw.add_argument("--max-steps", type=int, default=25)
     bw.add_argument("--record", nargs="?", const="auto", help="Keep each step and a screenshot (folder)")
+    bw.add_argument("--no-agents", action="store_true", help="Don't show the nine agents on the desktop")
     bw.add_argument("--model", default="auto")
     bw.set_defaults(func=cmd_browse)
 
@@ -1181,6 +1192,7 @@ Examples:
     cu.add_argument("task", nargs="*")
     cu.add_argument("--max-steps", type=int, default=25)
     cu.add_argument("--record", nargs="?", const="auto", help="Keep each step and a screenshot (folder)")
+    cu.add_argument("--no-agents", action="store_true", help="Don't show the nine agents on the desktop")
     cu.add_argument("--model", default="auto")
     cu.set_defaults(func=cmd_computer)
 

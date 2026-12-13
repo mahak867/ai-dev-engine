@@ -17,6 +17,7 @@ from __future__ import annotations
 import sys
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -107,19 +108,22 @@ class Desktop:
     """Mouse, keyboard and screen. ``on_move`` lets the agents overlay follow the cursor."""
 
     def __init__(self, slow: float = 0.35, workdir: Path | None = None,
-                 on_move: Callable[[int, int, str], None] | None = None, mouse: Any = None) -> None:
+                 on_move: Callable[[int, int, str], None] | None = None, mouse: Any = None,
+                 overlay: Any = None) -> None:
         from apex.computer.winput import Mouse
         self.mouse = mouse or Mouse()
         self.slow = slow
         self.workdir = workdir or Path.home() / ".apex" / "computer"
-        self.on_move = on_move
+        self.overlay = overlay
+        self.on_move = on_move or (overlay.move if overlay else None)
         self._controls: list[dict[str, Any]] = []
         self._n = 0
 
     def observe(self) -> dict[str, Any]:
         from apex import vision
         self._n += 1
-        shot = vision.capture_screen(self.workdir / f"screen-{self._n}.png")
+        with self.overlay.hidden() if self.overlay else nullcontext():     # the agents stay out of the picture
+            shot = vision.capture_screen(self.workdir / f"screen-{self._n}.png")
         self._controls = _controls()
         w, h = self.mouse.size()
         snap: dict[str, Any] = {"window": _window_title(), "size": [w, h], "elements": self._controls,
@@ -133,7 +137,8 @@ class Desktop:
         return vision.capture_screen(path)
 
     def caption(self, agent: str, text: str) -> None:
-        print(f"    {agent}: {text}", flush=True)
+        if self.overlay:
+            self.overlay.say(agent, text)
 
     def _target(self, action: dict[str, Any]) -> tuple[int, int, str]:
         if action.get("ref") is not None:
