@@ -23,7 +23,10 @@ Sizes are the Q4_K_M files on Hugging Face (checked December 2026).
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -216,6 +219,35 @@ def sha256_of(path: Path) -> str:
     return h.hexdigest()
 
 
+DOWNLOAD_ATTEMPTS = 5
+
+
+def _fetch_part(url: str, part: Path) -> None:
+    """Download ``url`` into ``part``, carrying on from what is already there when the
+    server allows it (HTTP Range), so a dropped connection doesn't start a 16 GB file over."""
+    have = part.stat().st_size if part.exists() else 0
+    headers = dict(UA, Range=f"bytes={have}-") if have else UA
+    try:
+        r = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120)  # noqa: S310
+    except urllib.error.HTTPError as e:
+        if e.code != 416 or not have:      # 416: the part is already whole
+            raise
+        return
+    with r:
+        if have and r.status != 206:       # the server ignored Range: start over
+            have = 0
+        total = have + int(r.headers.get("Content-Length") or 0)
+        done, last = have, -1
+        with part.open("ab" if have else "wb") as out:
+            for chunk in iter(lambda: r.read(1 << 20), b""):
+                out.write(chunk)
+                done += len(chunk)
+                pct = done * 100 // total if total > have else -1
+                if pct >= 0 and pct // 10 != last:
+                    last = pct // 10
+                    print(f"      {pct:3d}%  {done >> 20} / {total >> 20} MB", flush=True)
+
+
 def download(url: str, dest: Path, sha256: str | None = None) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists() and sha256 and sha256_of(dest) == sha256:
@@ -223,21 +255,25 @@ def download(url: str, dest: Path, sha256: str | None = None) -> Path:
         return dest
     part = dest.with_name(dest.name + ".part")
     print(f"    downloading {dest.name}")
-    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120) as r, part.open("wb") as out:  # noqa: S310
-        total = int(r.headers.get("Content-Length") or 0)
-        done, last = 0, -1
-        for chunk in iter(lambda: r.read(1 << 20), b""):
-            out.write(chunk)
-            done += len(chunk)
-            pct = done * 100 // total if total else -1
-            if total and pct // 10 != last:
-                last = pct // 10
-                print(f"      {pct:3d}%  {done >> 20} / {total >> 20} MB", flush=True)
-    if sha256:
-        got = sha256_of(part)
-        if got != sha256:
-            part.unlink()
-            raise SystemExit(f"checksum mismatch for {dest.name}: expected {sha256}, got {got}")
+    for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+        try:
+            _fetch_part(url, part)
+        except (OSError, http.client.HTTPException) as e:  # URLError is an OSError
+            if attempt == DOWNLOAD_ATTEMPTS:
+                raise SystemExit(f"could not download {dest.name} after {attempt} tries: {e}") from e
+            wait = min(60, 5 * attempt)
+            print(f"      network error ({type(e).__name__}); trying again in {wait}s", flush=True)
+            time.sleep(wait)
+            continue
+        if sha256:
+            got = sha256_of(part)
+            if got != sha256:
+                part.unlink()
+                if attempt < DOWNLOAD_ATTEMPTS:
+                    print("      checksum mismatch; downloading it again", flush=True)
+                    continue
+                raise SystemExit(f"checksum mismatch for {dest.name}: expected {sha256}, got {got}")
+        break
     try:
         part.replace(dest)
     except OSError as e:  # FAT32 can't hold files over 4 GB
