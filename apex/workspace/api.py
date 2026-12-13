@@ -82,6 +82,28 @@ async def ask(body: dict = Body(...)):
     return await _call(assist.ask, q, model=str(body.get("model") or "auto")[:200])
 
 
+@router.post("/look")
+async def look(body: dict = Body(...)):
+    """Ask about pictures sent as base64 data URLs (``images``). The server never takes a
+    screenshot for a web request: the dashboard captures the screen in the browser, which
+    asks the user first, and sends the picture here."""
+    if (off := _off()) is not None:
+        return off
+    from apex import vision
+    from apex.openai_api import IMAGE_PREFIXES, MAX_IMAGE_CHARS
+    question = body.get("question") or ""
+    if not isinstance(question, str) or len(question) > MAX_QUERY:
+        return JSONResponse({"error": f"question must be under {MAX_QUERY} characters"}, status_code=400)
+    urls = body.get("images") or []
+    if not isinstance(urls, list) or not all(isinstance(u, str) for u in urls):
+        return JSONResponse({"error": "images must be a list of data URLs"}, status_code=400)
+    if any(not u.lower().startswith(IMAGE_PREFIXES) for u in urls) or sum(map(len, urls)) > MAX_IMAGE_CHARS:
+        return JSONResponse({"error": "images must be base64 PNG, JPEG, WebP or GIF, about 9 MB in all"},
+                            status_code=400)
+    parts = [{"type": "image_url", "image_url": {"url": u}} for u in urls]
+    return await _call(vision.look, question, parts, model=str(body.get("model") or "apex/vision")[:200])
+
+
 @router.post("/explain")
 async def explain(body: dict = Body(...)):
     if (off := _off()) is not None:

@@ -106,8 +106,9 @@ class TestCatalogue:
         for t in usb.TIERS:
             assert t["main"] in usb.MODELS
             assert t["fast"] is None or t["fast"] in usb.MODELS
-            used = usb.total_gb([t["main"]] + ([t["fast"]] if t["fast"] else []))
-            ram = max(t["min_ram"], 8)
+            # In memory: both models, plus the main model's vision file (the fast one loads none).
+            used = usb.total_gb([t["main"]]) + (usb.total_gb([t["fast"]], vision=False) if t["fast"] else 0)
+            ram = int(t["key"].removesuffix("gb"))      # installed RAM for the tier
             assert used <= ram * 0.75, t["key"]
 
     def test_full_stick_stays_under_100_gb(self):
@@ -201,5 +202,12 @@ class TestLauncherTuning:
         monkeypatch.setattr(launch, "ROOT", tmp_path)
         assert launch.get_models("64gb") == 2
         _put(tmp_path / "models", "qwen3.5-4b")
+        fetched = []
+        monkeypatch.setattr(launch.usb_models, "fetch", lambda key, d, vision=True, model=True: fetched.append((key, model)))
         assert launch.get_models("8gb") == 0
-        assert "already" in capsys.readouterr().out
+        out = capsys.readouterr().out
+        assert "already" in out and "vision file" in out
+        assert fetched == [("qwen3.5-4b", False)]        # only the missing vision file
+        (tmp_path / "models" / str(usb.vision_name("qwen3.5-4b"))).write_bytes(b"x")
+        fetched.clear()
+        assert launch.get_models("8gb") == 0 and fetched == []

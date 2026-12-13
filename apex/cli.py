@@ -306,6 +306,22 @@ def cmd_ask(args: argparse.Namespace):
     _print_model(out["model"])
 
 
+def cmd_look(args: argparse.Namespace):
+    from apex import vision
+    try:
+        parts = [vision.image_part(p) for p in (args.image or [])]
+        if args.screenshot:
+            shot = vision.capture_screen()
+            print("  " + dim(f"screenshot: {shot}"))
+            parts.append(vision.image_part(shot))
+        out = vision.look(" ".join(args.question), parts, model=args.model)
+    except vision.VisionError as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    print(out["answer"])
+    _print_model(out["model"])
+
+
 def cmd_explain(args: argparse.Namespace):
     from apex.workspace import assist, folders
     try:
@@ -666,6 +682,12 @@ Examples:
     ask.add_argument("-k", type=int, default=8, help="How many excerpts to read")
     ask.add_argument("--model", default="auto")
     ask.set_defaults(func=cmd_ask)
+    lk = sub.add_parser("look", help="Ask about a screenshot or picture (error dialog, diagram, wireframe)")
+    lk.add_argument("question", nargs="*")
+    lk.add_argument("--image", "-i", action="append", metavar="PATH", help="A PNG, JPEG, WebP or GIF (repeat for more)")
+    lk.add_argument("--screenshot", "-s", action="store_true", help="Take a screenshot of this screen and ask about it")
+    lk.add_argument("--model", default="apex/vision")
+    lk.set_defaults(func=cmd_look)
     ex = sub.add_parser("explain", help="Explain a file")
     ex.add_argument("file")
     ex.add_argument("--model", default="auto")

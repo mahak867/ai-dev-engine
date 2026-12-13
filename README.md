@@ -65,6 +65,7 @@ apex index                       # offline full-text index (SQLite FTS5, BM25); 
 apex search "where do we hash passwords"      # instant, no AI call
 apex ask "how does checkout talk to the payment API?"   # answer cites path:line
 apex explain src/cart.py         # Architect explains one file
+apex look --screenshot "why does this build fail?"   # reads your screen (or --image error.png)
 apex review                      # secret scan + Reviewer on your uncommitted changes
 apex commit-msg                  # DocWriter writes the message for what you staged
 ```
@@ -132,6 +133,7 @@ Ask for one of these models and APEX picks what to run, per request:
 | `apex/auto` | best general model |
 | `apex/reason` | best reasoning model |
 | `apex/fast` | lowest latency, for quick edits and commit messages |
+| `apex/vision` | a model that reads pictures: Qwen 3.7 Plus or Groq's Qwen 3.8 online, an Ollama vision model (Gemma, Qwen-VL, LLaVA) or the stick's own model offline. Any routed model switches here when a message carries an image |
 | `apex/ask` | the reasoning model, given excerpts from your indexed folders first, so the editor's chat can answer about any of your projects |
 
 The order is: cloud models whose key is set (when the internet answers), then models in a running [Ollama](https://ollama.com), then the bundled llama.cpp model from the USB stick. When Wi-Fi drops mid-day the same editor setting keeps working, just on a local model. Every concrete model works too: `GET /v1/models` lists them, including each installed `ollama/<tag>` (any tag, not only the ones APEX knows about). On localhost no key is needed; bound beyond it, `APEX_API_TOKEN` is the bearer key.
@@ -336,7 +338,7 @@ tests/                   unit, pipeline, security-boundary, sandbox (real Docker
 
 Planned, not built yet. Each keeps the same nine agents rather than adding a tenth.
 
-- **Voice and screenshots.** Ask out loud and paste a screenshot into a question, online or offline.
+- **Voice.** Ask out loud, online or offline. (Screenshots and pictures shipped: `apex look`, the `apex/vision` model, and offline vision files on the stick.)
 - **Claude Code style workflow**, with the nine agents doing the work:
   - **Terminal mode:** `apex` works inside any project folder, alongside the dashboard and VS Code.
   - **Edits as diffs:** every change is shown before it's written, to approve, reject or edit.

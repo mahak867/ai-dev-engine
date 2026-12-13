@@ -141,7 +141,7 @@ class TestProviderRouting:
                 raise RuntimeError("cut off")
             return gen()
         monkeypatch.setattr(provider.LLMProvider, "_call", call)
-        monkeypatch.setattr(provider.LLMProvider, "_resolve_cascade", lambda self: ["a/1", "b/2", "c/3"])
+        monkeypatch.setattr(provider.LLMProvider, "_resolve_cascade", lambda self, messages=None: ["a/1", "b/2", "c/3"])
         p = provider.LLMProvider()
         got = []
         with pytest.raises(RuntimeError, match="cut off"):
@@ -213,14 +213,15 @@ class TestOpenAIAPI:
             r = client.post("/v1/chat/completions", json={"model": "fake/canned", "messages": [
                 {"role": "developer", "content": "be brief"},
                 {"role": "user", "content": [{"type": "text", "text": "line 1"},
-                                             {"type": "image_url", "image_url": {"url": "x"}},
+                                             {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBO"}},
                                              {"type": "text", "text": "line 2"}]},
             ]})
         finally:
             provider.set_fake_responder(None)
         assert r.status_code == 200
-        assert seen["messages"] == [{"role": "system", "content": "be brief"},
-                                    {"role": "user", "content": "line 1\nline 2"}]
+        # fake/canned reads no pictures, so it gets the text and a note in place of the image.
+        assert seen["messages"] == [{"role": "system", "content": "be brief"}, {"role": "user", "content":
+                                    "line 1\nline 2\n[1 image(s) left out: this model cannot read images]"}]
 
     @pytest.mark.parametrize("body", [
         {},

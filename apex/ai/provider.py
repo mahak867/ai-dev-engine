@@ -41,7 +41,7 @@ MODELS: dict[str, dict[str, Any]] = {
     "qwen/qwen-long":             {"provider": "qwen",  "ctx": 10_000_000, "free": True},
     # ── FREE: Groq (fast fallback). Groq retired its Llama 3.x models on 16 Aug 2026.
     "groq/gpt-oss-120b":         {"provider": "groq",  "ctx": 131_072, "free": True},
-    "groq/qwen3.8-27b":          {"provider": "groq",  "ctx": 131_072, "free": True},
+    "groq/qwen3.8-27b":          {"provider": "groq",  "ctx": 131_072, "free": True, "vision": True},
     "groq/minimax-m2.7":         {"provider": "groq",  "ctx": 196_608, "free": True},
     "groq/gpt-oss-20b":          {"provider": "groq",  "ctx": 131_072, "free": True},
     # ── FREE tier: Hugging Face Inference Providers (HF_TOKEN) ────────────────
@@ -177,10 +177,58 @@ FAST_CASCADE = [
     "qwen/qwen-turbo",
     "local/auto",
 ]
-# Vision-capable cascade — for the wireframe-screenshot -> frontend code feature.
+# Vision-capable cascade: screenshots, diagrams, wireframes -> answers and code.
 VISION_CASCADE = [
     "qwen/qwen3.7-plus",
+    "groq/qwen3.8-27b",
 ]
+
+
+def has_images(messages: list[dict]) -> bool:
+    """Does any message carry an image part (OpenAI ``image_url`` format)?"""
+    for m in messages:
+        c = m.get("content")
+        if isinstance(c, list) and any(isinstance(p, dict) and p.get("type") == "image_url" for p in c):
+            return True
+    return False
+
+
+def content_text(content: Any) -> str:
+    """The text of a message's content, whether a string or a list of parts."""
+    if isinstance(content, list):
+        return "\n".join(str(p.get("text", "")) for p in content
+                         if isinstance(p, dict) and p.get("type") == "text")
+    return "" if content is None else str(content)
+
+
+def without_images(messages: list[dict]) -> list[dict]:
+    """Text-only copy for a model that cannot read images (each image becomes a note)."""
+    out = []
+    for m in messages:
+        c = m.get("content")
+        if isinstance(c, list):
+            n = sum(1 for p in c if isinstance(p, dict) and p.get("type") == "image_url")
+            text = content_text(c) + (f"\n[{n} image(s) left out: this model cannot read images]" if n else "")
+            m = {**m, "content": text}
+        out.append(m)
+    return out
+
+
+def to_ollama(messages: list[dict]) -> list[dict]:
+    """Ollama's /api/chat wants text in ``content`` and base64 pictures in ``images``."""
+    out = []
+    for m in messages:
+        c = m.get("content")
+        if isinstance(c, list):
+            images = []
+            for p in c:
+                if isinstance(p, dict) and p.get("type") == "image_url":
+                    url = (p.get("image_url") or {}).get("url", "")
+                    if url.startswith("data:") and "," in url:
+                        images.append(url.split(",", 1)[1])
+            m = {"role": m.get("role"), "content": content_text(c), **({"images": images} if images else {})}
+        out.append(m)
+    return out
 
 
 # ── Local / offline runtime ────────────────────────────────────────────────────
@@ -191,6 +239,23 @@ _local_probe: dict[str, tuple[float, bool]] = {}
 
 
 LOCAL_FAST_MODEL = "local/fast"
+
+
+def local_vision() -> bool:
+    """The USB launcher sets this when the stick's model was started with its vision file."""
+    return os.getenv("APEX_LOCAL_VISION", "").strip().lower() in ("1", "true", "yes")
+
+
+def reads_images(model: str) -> bool:
+    """Can this model take image parts? Unknown endpoints (openai/...) are trusted."""
+    if model.startswith("openai/"):
+        return True
+    if model.startswith("ollama/"):
+        from apex.ai.router import ollama_reads_images
+        return ollama_reads_images(model.split("/", 1)[1])
+    if model == LOCAL_MODEL:
+        return local_vision()
+    return bool(MODELS.get(model, {}).get("vision"))
 
 
 def local_url() -> str:
@@ -297,7 +362,7 @@ class LLMProvider:
 
     # ── Public API ─────────────────────────────────────────────────────────────
     def complete(self, messages: list[dict], max_tokens: int = 8192) -> str:
-        for model in self._resolve_cascade():
+        for model in self._resolve_cascade(messages):
             self._usage.value = None
             t0 = time.time()
             try:
@@ -326,7 +391,7 @@ class LLMProvider:
         """Yield tokens. Falls back to the next model only if nothing was sent yet,
         so a reply never restarts half-way through with a different model."""
         errors: list[str] = []
-        for model in self._resolve_cascade():
+        for model in self._resolve_cascade(messages):
             sent = False
             try:
                 for token in self._call(model, messages, max_tokens, stream=True):
@@ -345,7 +410,7 @@ class LLMProvider:
         raise RuntimeError("All providers exhausted — " + "; ".join(errors[-3:]))
 
     # ── Cascade resolution ─────────────────────────────────────────────────────
-    def _resolve_cascade(self) -> list[str]:
+    def _resolve_cascade(self, messages: list[dict] | None = None) -> list[str]:
         # APEX_MODEL pins every agent to one model (used by the eval harness so
         # single-agent and society runs are compared on the same model).
         pinned = _model_override.get() or os.getenv("APEX_MODEL", "").strip()
@@ -353,6 +418,9 @@ class LLMProvider:
             return [pinned]
         from apex.ai import router
         kind = router.ALIASES.get(self.model) or (self.model if self.model in router.KINDS else "")
+        # A picture in the chat sends any routed request to a model that can read it.
+        if kind and messages and has_images(messages):
+            kind = "vision"
         if not kind:
             if offline_mode() and not self.model.startswith(("ollama/", "local/")):
                 return [LOCAL_MODEL]
@@ -368,6 +436,8 @@ class LLMProvider:
 
     # ── Internal dispatch ──────────────────────────────────────────────────────
     def _call(self, model: str, messages: list, max_tokens: int, stream: bool):
+        if has_images(messages) and not reads_images(model):
+            messages = without_images(messages)
         if model.startswith("openai/"):
             return self._openai(model, messages, max_tokens, stream)
         if model in MODELS:
@@ -481,7 +551,7 @@ class LLMProvider:
         host     = ollama_host()
         model_id = model.split("/", 1)[1]
         payload  = {
-            "model": model_id, "messages": messages, "stream": stream,
+            "model": model_id, "messages": to_ollama(messages), "stream": stream,
             "options": {"temperature": self.temperature, "num_predict": max_tokens},
         }
         try:

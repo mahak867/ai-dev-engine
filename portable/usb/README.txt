@@ -54,6 +54,7 @@ Useful options (add after the launcher name)
   --cache-on-laptop    copy the models to this laptop once; later starts are fast
   --main KEY           use another model as main, e.g. qwen3-coder-30b-a3b
   --no-fast            run one model only (saves RAM)
+  --no-vision          skip the vision file (saves about 1 GB of RAM; pictures then need Wi-Fi)
   --connect            print settings for Continue, Cursor and Aider
 
 Troubleshooting

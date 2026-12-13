@@ -46,12 +46,27 @@ class CallRecord:
     ts: float = field(default_factory=time.time)
 
 
+IMAGE_TOKENS = 800   # rough prompt cost of one image
+
+
 def estimate_tokens(text_or_messages) -> int:
+    images = 0
     if isinstance(text_or_messages, list):
-        text = "".join(str(m.get("content", "")) for m in text_or_messages)
+        parts = []
+        for m in text_or_messages:
+            c = m.get("content", "") if isinstance(m, dict) else m
+            if isinstance(c, list):          # OpenAI parts: count text, price each image flat
+                for p in c:
+                    if isinstance(p, dict) and p.get("type") == "image_url":
+                        images += 1
+                    elif isinstance(p, dict):
+                        parts.append(str(p.get("text", "")))
+            else:
+                parts.append(str(c))
+        text = "".join(parts)
     else:
         text = str(text_or_messages or "")
-    return max(1, len(text) // 4) if text else 0
+    return (max(1, len(text) // 4) if text else 0) + images * IMAGE_TOKENS
 
 
 @functools.lru_cache(maxsize=1)

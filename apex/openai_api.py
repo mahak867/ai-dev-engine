@@ -37,6 +37,9 @@ MAX_MESSAGES = 400
 MAX_CHARS = 400_000          # whole conversation; big enough for an editor's file context
 MAX_OUTPUT_TOKENS = 16_384
 VALID_ROLES = {"system", "user", "assistant", "tool", "developer"}
+MAX_IMAGES = 4
+MAX_IMAGE_CHARS = 12_000_000   # all images together, base64 (about 9 MB of pictures)
+IMAGE_PREFIXES = tuple(f"data:image/{t};base64," for t in ("png", "jpeg", "jpg", "webp", "gif"))
 
 
 def _error(message: str, status: int, kind: str = "invalid_request_error") -> JSONResponse:
@@ -60,14 +63,34 @@ def _text(content: Any) -> str:
     return str(content)
 
 
+def _images(content: Any) -> list[str]:
+    """Image data URLs in a user message's parts (``image_url``, or ``input_image``)."""
+    if not isinstance(content, list):
+        return []
+    out = []
+    for part in content:
+        if not isinstance(part, dict):
+            continue
+        if part.get("type") == "image_url":
+            val = part.get("image_url")
+            out.append(val.get("url", "") if isinstance(val, dict) else str(val or ""))
+        elif part.get("type") == "input_image":
+            out.append(str(part.get("image_url") or ""))
+    return out
+
+
 def normalize_messages(raw: Any) -> tuple[list[dict], str | None]:
-    """Validate and flatten an OpenAI ``messages`` array. Returns (messages, error)."""
+    """Validate and flatten an OpenAI ``messages`` array. Returns (messages, error).
+
+    Text parts are joined. Pictures in user messages are kept as ``image_url`` parts so a
+    vision model can read them; only inline base64 PNG, JPEG, WebP or GIF is accepted, so
+    APEX never fetches a URL on a client's behalf."""
     if not isinstance(raw, list) or not raw:
         return [], "messages must be a non-empty list"
     if len(raw) > MAX_MESSAGES:
         return [], f"too many messages (max {MAX_MESSAGES})"
     out: list[dict] = []
-    total = 0
+    total = image_chars = image_count = 0
     for m in raw:
         if not isinstance(m, dict):
             return [], "each message must be an object"
@@ -81,9 +104,24 @@ def normalize_messages(raw: Any) -> tuple[list[dict], str | None]:
             # Most local models have no tool role; keep the result as context.
             role, text = "user", f"[tool result]\n{text}"
         total += len(text)
-        out.append({"role": role, "content": text})
+        images = _images(m.get("content")) if role == "user" else []
+        for url in images:
+            if not url.lower().startswith(IMAGE_PREFIXES):
+                return [], "images must be inline base64 data URLs (PNG, JPEG, WebP or GIF)"
+            image_count += 1
+            image_chars += len(url)
+        if images:
+            parts: list[dict] = [{"type": "text", "text": text}] if text else []
+            parts += [{"type": "image_url", "image_url": {"url": u}} for u in images]
+            out.append({"role": role, "content": parts})
+        else:
+            out.append({"role": role, "content": text})
     if total > MAX_CHARS:
         return [], f"conversation too long ({total} chars, max {MAX_CHARS})"
+    if image_count > MAX_IMAGES:
+        return [], f"too many images ({image_count}, max {MAX_IMAGES})"
+    if image_chars > MAX_IMAGE_CHARS:
+        return [], "images too large (about 9 MB in all at most)"
     return out, None
 
 
@@ -108,8 +146,9 @@ WORKSPACE_MODEL = "apex/ask"      # answers from the folders you allowed (see ap
 def ground_in_workspace(messages: list[dict], k: int = 8) -> list[dict]:
     """For ``apex/ask``: put excerpts from the user's indexed folders in front of the chat, so an
     editor's chat box can answer questions about any of their projects, offline too."""
+    from apex.ai.provider import content_text
     from apex.workspace import assist, index
-    question = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
+    question = next((content_text(m["content"]) for m in reversed(messages) if m["role"] == "user"), "")
     hits = index.search(question[-4000:], k=k)
     if not hits:
         note = "No excerpts from the user's indexed folders matched this question."
@@ -130,9 +169,10 @@ async def list_models():
         return _error("disabled in the public demo", 403, "permission_error")
     from apex.ai import router as model_router
     rows = await run_in_threadpool(model_router.list_models)
-    # Right after the four routing aliases (apex/auto, code, reason, fast).
-    rows = [*rows[:4], {"id": WORKSPACE_MODEL, "kind": "reasoning", "note": "answers from your indexed folders"},
-            *rows[4:]]
+    # Right after the routing aliases (apex/auto, code, reason, fast, vision).
+    n = len(model_router.ALIAS_INFO)
+    rows = [*rows[:n], {"id": WORKSPACE_MODEL, "kind": "reasoning", "note": "answers from your indexed folders"},
+            *rows[n:]]
     now = int(time.time())
     return {"object": "list", "data": [
         {"id": r["id"], "object": "model", "created": now, "owned_by": "apex",
