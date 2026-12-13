@@ -14,6 +14,7 @@ profile folder on the stick, so your normal browser's sign-ins and cookies are n
 from __future__ import annotations
 
 import os
+import sys
 import time
 from pathlib import Path
 from typing import Any, Protocol
@@ -104,6 +105,20 @@ def profile_dir(opts: dict[str, Any] | None = None) -> Path:
     return d
 
 
+def use_sandbox() -> bool:
+    """Keep the browser's own sandbox on. Playwright turns it off by default, which
+    makes Edge and Chrome warn about --no-sandbox. Only Linux running as root or in a
+    CI container really needs it off. APEX_BROWSER_SANDBOX=0 or 1 overrides."""
+    forced = os.environ.get("APEX_BROWSER_SANDBOX", "").strip()
+    if forced in ("0", "1"):
+        return forced == "1"
+    if sys.platform in ("win32", "darwin"):
+        return True
+    as_root = hasattr(os, "geteuid") and os.geteuid() == 0
+    in_ci = bool(os.environ.get("CI")) or Path("/.dockerenv").exists()
+    return not (as_root or in_ci)
+
+
 def _launch_options(choice: str | None) -> list[dict[str, Any]]:
     choice = (choice or os.environ.get("APEX_BROWSER") or "").strip()
     if choice and (os.sep in choice or choice.endswith(".exe")):
@@ -132,7 +147,8 @@ class Browser:
             try:
                 self._ctx = self._pw.chromium.launch_persistent_context(
                     str(profile_dir(opts)), headless=headless, viewport={"width": width, "height": height},
-                    accept_downloads=False, timeout=LAUNCH_TIMEOUT_MS, args=QUIET_START, **opts)
+                    accept_downloads=False, timeout=LAUNCH_TIMEOUT_MS, args=QUIET_START,
+                    chromium_sandbox=use_sandbox(), **opts)
                 break
             except Exception as e:  # noqa: BLE001 - try the next browser
                 errors.append(f"{opts.get('channel') or opts.get('executable_path') or 'chromium'}: "

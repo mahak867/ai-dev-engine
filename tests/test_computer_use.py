@@ -330,3 +330,60 @@ def test_windows_mouse_moves_with_nothing_installed():
     m.b.move(w // 2, h // 2)
     m.glide(w // 2 + 40, h // 2 + 30, 0.05)
     assert m.b.position() == (w // 2 + 40, h // 2 + 30)
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+def test_browser_keeps_its_sandbox_on_windows_and_mac(monkeypatch, platform):
+    monkeypatch.delenv("APEX_BROWSER_SANDBOX", raising=False)
+    monkeypatch.setenv("CI", "true")          # even on a CI runner
+    monkeypatch.setattr(web.sys, "platform", platform)
+    assert web.use_sandbox() is True
+
+
+def test_browser_sandbox_off_only_for_linux_root_or_ci(monkeypatch):
+    monkeypatch.delenv("APEX_BROWSER_SANDBOX", raising=False)
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr(web.sys, "platform", "linux")
+    monkeypatch.setattr(web.Path, "exists", lambda self: False)
+    monkeypatch.setattr(web.os, "geteuid", lambda: 1000, raising=False)
+    assert web.use_sandbox() is True
+    monkeypatch.setattr(web.os, "geteuid", lambda: 0, raising=False)
+    assert web.use_sandbox() is False
+    monkeypatch.setattr(web.os, "geteuid", lambda: 1000, raising=False)
+    monkeypatch.setenv("CI", "true")
+    assert web.use_sandbox() is False
+    monkeypatch.setenv("APEX_BROWSER_SANDBOX", "1")
+    assert web.use_sandbox() is True
+
+
+def test_launch_passes_the_sandbox_choice_to_playwright(monkeypatch):
+    seen = {}
+
+    class Ctx:
+        pages = []
+
+        def add_init_script(self, js):
+            pass
+
+        def new_page(self):
+            return object()
+
+    class Chromium:
+        def launch_persistent_context(self, path, **kw):
+            seen.update(kw)
+            return Ctx()
+
+    class PW:
+        chromium = Chromium()
+
+        def start(self):
+            return self
+
+    import types
+    fake = types.ModuleType("playwright.sync_api")
+    fake.sync_playwright = lambda: PW()
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", fake)
+    monkeypatch.setenv("APEX_BROWSER_SANDBOX", "1")
+    web.Browser(headless=True, browser="msedge")
+    assert seen["chromium_sandbox"] is True
+    assert "--no-sandbox" not in seen["args"]
