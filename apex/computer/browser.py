@@ -73,7 +73,24 @@ SNAPSHOT_JS = r"""
     if (out.length >= limit) break;
   }
   const text = (document.body ? document.body.innerText : '').replace(/\n{3,}/g, '\n\n').slice(0, 5000);
-  return {url: location.href, title: document.title, text, elements: out,
+  // The page's structure: headings, landmarks and anything shouting for attention, so the
+  // Executor knows what is a heading and what is body text.
+  const outline = [];
+  const seen = (el) => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+                         return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  for (const el of document.querySelectorAll(
+      'h1,h2,h3,h4,[role=heading],main,[role=main],nav,[role=navigation],form,[role=search],' +
+      'dialog[open],[role=dialog],[role=alert],[aria-live=assertive]')) {
+    if (outline.length >= 40 || el.closest('#apex-caption') || !seen(el)) continue;
+    const tag = el.tagName.toLowerCase(), role = el.getAttribute('role') || '';
+    let kind = /^h[1-6]$/.test(tag) ? tag : role === 'heading' ? 'h' + (el.getAttribute('aria-level') || '2')
+             : role || ({main: 'main', nav: 'navigation', form: 'form', dialog: 'dialog'}[tag] || tag);
+    if (el.getAttribute('aria-live') === 'assertive' && !role) kind = 'alert';
+    const words = (el.getAttribute('aria-label') || (/^h|alert|dialog/.test(kind) ? el.innerText : '') || '')
+                  .replace(/\s+/g, ' ').trim().slice(0, 100);
+    outline.push({kind, text: words});
+  }
+  return {url: location.href, title: document.title, text, elements: out, outline,
           scroll: Math.round(scrollY), height: document.documentElement.scrollHeight};
 }
 """
@@ -291,6 +308,11 @@ def describe(snap: dict[str, Any], max_elements: int = 80) -> str:
         extra += " (checked)" if el.get("checked") else ""
         href = f" -> {el['href']}" if el.get("href") else ""
         lines.append(f"[{el.get('ref')}] {' '.join(bits)} \"{name}\"{href}{extra}")
+    if snap.get("outline"):
+        lines += ["", "Page outline:"]
+        for item in snap["outline"][:40]:
+            kind, words = item.get("kind", ""), item.get("text", "")
+            lines.append(f"{kind} \"{words}\"" if words else kind)
     lines += ["", "Page text:", str(snap.get("text", ""))[:3000]]
     return "\n".join(lines)
 
