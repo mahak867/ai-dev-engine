@@ -362,6 +362,12 @@ python -m apex.evals.personal --history history/personal.jsonl      # the person
 python -m apex.evals.swebench_lite --count 20                        # all 20 issues (needs Docker)
 ```
 
+### APEX picks its own models
+
+`apex models --tryout` gives every model APEX can reach a short graded quiz for each kind of agent: three coding tasks run against hidden tests in a throwaway folder with no keys in it, three reasoning questions and three quick lookups with exact answers. A model takes over a kind only when it beats the one in front: more answers right, or the same score at least 30% quicker. `apex models --picks` shows what won, `--dry` shows what would switch, `--add ollama/qwen3:8b` tries one more, and `--forget all` goes back to the usual order. `APEX_MODEL_<AGENT>` and `--model` still win over a pick.
+
+When you install a new Ollama model or put a different model on the stick, the dashboard and `apex when run` quiz it on their own about ten minutes later, without touching your cloud allowance. `APEX_AUTO_TRYOUT=0` turns that off.
+
 ### It remembers your work
 
 APEX keeps a short record of every repo it has worked in (stack, test command, what it's about, your last few asks) and of every fix that turned failing tests green: the gist of the error, what changed and a short diff. When a similar error shows up later, in any of your repos, the Debugger and the Planner see the closest past fixes first, and the Planner sees what it remembers about the repo it's in. `apex memory` shows both, `apex memory --recall "TypeError ..."` finds fixes like an error, and `apex memory --forget fixes|repos|all|PATH` clears them. Output is redacted before it's kept, a fix that touches a secret file or carries a key is never kept, and it all lives beside the memory, on the stick when APEX runs from one. Your style and rules stay in `apex profile`.

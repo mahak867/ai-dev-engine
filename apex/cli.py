@@ -141,7 +141,43 @@ def cmd_list(args: argparse.Namespace):
 
 
 # ── subcommand: models ─────────────────────────────────────────────────────────
+def _models_tryout(args: argparse.Namespace) -> None:
+    from apex.ai import tryout
+    if args.forget:
+        tryout.forget(None if args.forget == "all" else args.forget)
+        print("  Forgot the picks, so each kind goes back to the usual order.")
+        return
+    if args.picks:
+        kinds = tryout.load_picks().get("kinds", {})
+        if not kinds:
+            print("  No picks yet. Run apex models --tryout.")
+        for kind, p in kinds.items():
+            print(f"    {kind:10} {teal(p['model'])}  {p['score']} right, {p['seconds']}s each "
+                  f"{muted('(beat ' + p['beat'] + ')')}")
+        return
+    kinds = args.kind or list(tryout.KINDS)
+    print(f"\n  {bold('Trying the models APEX can reach')} for {', '.join(kinds)}. Cloud answers use your free allowance.\n")
+    report = tryout.tryout(kinds, extra=args.add or None, switch=not args.dry, pause=args.pause,
+                           say=lambda kind, m: print(f"    {muted(kind):12} {m} ..."))
+    for kind, r in report.items():
+        print(f"\n  {bold(kind)}")
+        for sc in r["scores"]:
+            line = f"{sc['passed']}/{sc['total']} right" + (f", {sc['seconds']}s each" if sc["seconds"] else "")
+            if sc["error"]:
+                line = red("failed: " + sc["error"][:80])
+            mark = green("●") if sc["model"] == r["winner"] else muted("○")
+            print(f"    {mark} {teal(sc['model']):45} {line}")
+        if r["switched"]:
+            print(f"    {green('Switched:')} {r['winner']} now goes first for {kind} (it beat {r['holder']}).")
+        elif args.dry and r["winner"] != r["holder"]:
+            print(f"    {amber('Would switch')} to {r['winner']} (left as it is: --dry).")
+        else:
+            print(f"    {muted('Kept')} {r['holder']}.")
+
+
 def cmd_models(args: argparse.Namespace):
+    if args.tryout or args.picks or args.forget:
+        return _models_tryout(args)
     from apex.ai import router
     from apex.ai.provider import MODELS
     print(f"\n  {bold('Ready on this machine now:')}\n")
@@ -1272,6 +1308,13 @@ Examples:
     # models
     mdl = sub.add_parser("models", help="List available models")
     mdl.add_argument("action", nargs="?", choices=["list"], default="list", help=argparse.SUPPRESS)
+    mdl.add_argument("--tryout", action="store_true", help="Quiz the models APEX can reach and switch to winners")
+    mdl.add_argument("--kind", action="append", choices=["coding", "reasoning", "fast"], help="Only this kind")
+    mdl.add_argument("--add", action="append", metavar="MODEL", help="Also try this model, e.g. ollama/qwen3:8b")
+    mdl.add_argument("--dry", action="store_true", help="Show what would switch, and change nothing")
+    mdl.add_argument("--pause", type=float, default=0.0, help="Seconds between answers (for rate limits)")
+    mdl.add_argument("--picks", action="store_true", help="Show which models won and switched")
+    mdl.add_argument("--forget", choices=["all", "coding", "reasoning", "fast"], help="Drop the picks")
     mdl.set_defaults(func=cmd_models)
 
     # your own code
