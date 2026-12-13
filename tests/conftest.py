@@ -46,6 +46,13 @@ def _hermetic_env(tmp_path_factory, monkeypatch):
     get_settings.cache_clear()
 
 
+@pytest.fixture
+def real_userprofile(monkeypatch):
+    """Put the machine's own USERPROFILE back for a test that starts a real browser."""
+    if REAL_USERPROFILE:
+        monkeypatch.setenv("USERPROFILE", REAL_USERPROFILE)
+
+
 @pytest.fixture(autouse=True)
 def _no_osv_network():
     """The dependency check never reaches osv.dev in tests; test_deps.py installs fakes."""
