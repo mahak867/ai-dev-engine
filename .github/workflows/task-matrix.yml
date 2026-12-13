@@ -44,6 +44,7 @@ jobs:
       - name: Build the USB folder with one small model
         env:
           HF_HUB_DISABLE_TELEMETRY: "1"
+          GITHUB_TOKEN: ${{ github.token }}   # llama.cpp's release list; anonymous calls hit GitHub's rate limit
         run: python portable/prepare.py --dest usb --platforms host --tier "${{ inputs.tier }}"
       - name: Start the stick offline, as on a laptop
         run: |
