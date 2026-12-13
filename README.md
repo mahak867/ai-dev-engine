@@ -362,6 +362,7 @@ Generated code and model output are untrusted (OWASP LLM05 / LLM06).
 | `APEX_LOCAL_URL` / `APEX_OFFLINE` | Local llama.cpp server URL; `1` skips cloud providers |
 | `OLLAMA_HOST` / `APEX_OLLAMA_MODEL` | Where Ollama runs (default `http://localhost:11434`); an Ollama model to try first |
 | `APEX_ONLINE_PROBE` | Hosts the router checks to decide it's online (default `api.groq.com:443,huggingface.co:443,1.1.1.1:443`) |
+| `APEX_GROQ_TPM` | Groq tokens per minute per model (default 8000, the free tier). APEX sizes each reply to fit and waits for room instead of being refused; `0` turns pacing off |
 | `APEX_LOCAL_MAX_TOKENS` / `APEX_LOCAL_TIMEOUT` | Reply budget and timeout for the local model (4096 / 900s) |
 | `APEX_MEMORY_DIR` | Where lessons are stored (default `~/.apex/memory`) |
 | `APEX_HOST` / `APEX_PORT` / `APEX_API_TOKEN` | Server bind address and bearer token |
