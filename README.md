@@ -91,7 +91,7 @@ apex job "add rate limiting to the login route" --repo . --apply   # write it, r
 
 APEX ranks your files against the instruction offline, the Planner picks which to change and which few to create, the Coder writes them, and the Reviewer reads the diff (a critical finding goes back to the Coder once). Only planned files are accepted, at most 8, and new files can't land outside the repo or in skipped places like `node_modules` or `.env`. With `--apply` your tests run; a failure gets one SelfHealer round, and if they still fail your files go back byte for byte and new files are removed. Editors get it as the `propose_repo_change` MCP tool, which only ever returns the diff.
 
-It works the way Claude Code does, with the nine agents behind it:
+It works the way Claude Code does, with the nine agents behind it. Run `apex code` (or plain `apex`) in a project folder and talk to it: a question gets an answer that points at `path:line`, a change comes back as a diff to approve, reject or edit. Slash commands cover the rest (`/plan`, `/go`, `/undo`, `/diff`, `/review`, `/test`, `/commit`, `/push`, `/pr`, `/log`, `/mode`), and `/skill save review-api Check each route for missing validation` turns a prompt you reuse into its own `/review-api` command. Skills in `.apex/skills/` are shared through git; personal ones live on the stick. When the conversation gets long, the Memory agent folds the older turns into a summary, so a long session fits even a small offline model's context. The same steps from the shell:
 
 ```bash
 apex job "move auth to middleware" --plan   # Planner and Architect only: the plan and its risks, nothing changes
@@ -353,11 +353,8 @@ tests/                   unit, pipeline, security-boundary, sandbox (real Docker
 
 Planned, not built yet. Each keeps the same nine agents rather than adding a tenth.
 
-- **More of the Claude Code style workflow** (diffs, plan mode, permission levels, undo, git, APEX.md and the run log have shipped):
-  - **Terminal mode:** `apex` works inside any project folder, alongside the dashboard and VS Code.
-  - **Skills and slash commands:** saved recipes such as `/review` or `/test`, and your own.
+- **More of the Claude Code style workflow** (terminal mode, diffs, plan mode, permission levels, undo, git, APEX.md, skills, long chats and the run log have shipped):
   - **MCP tools:** agents call MCP servers such as GitHub or a database, as well as serving MCP themselves.
-  - **Long jobs:** Memory summarises old context so big tasks don't run out of room.
   - **Research mode:** web search plus page reading, with sources cited.
   - **Background jobs:** queue tasks and get notified when they finish.
 - **Browser and desktop use.** APEX works through a task on your machine the way a person would: look, act, check the result.
