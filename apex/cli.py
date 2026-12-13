@@ -943,6 +943,25 @@ def _print_run(e: dict) -> None:
 def cmd_undo(args: argparse.Namespace):
     from apex.workspace import project
     root = Path(args.repo).resolve()
+    if args.all:
+        if args.list:
+            cps = project.all_checkpoints()
+            if not cps:
+                print("  No checkpoints anywhere yet.")
+            for c in cps[:40]:
+                when = time.strftime("%d %b %H:%M", time.localtime(c["ts"] or 0))
+                print(f"  {bold(c['id'])}  {when}  {c['label'][:50]}  {muted(c['root'])}")
+            return
+        try:
+            out = project.undo_last_anywhere()
+        except ValueError as e:
+            print(f"  {red(str(e))}")
+            sys.exit(2)
+        print(f"  In {out['root']}:")
+        print(f"  Put back {len(out['restored'])} file(s) from before \"{out['label'][:60]}\".")
+        if out["removed"]:
+            print(f"  Removed the files that run created: {', '.join(out['removed'])}")
+        return
     if args.list:
         cps = project.checkpoints(root)
         if not cps:
@@ -959,6 +978,43 @@ def cmd_undo(args: argparse.Namespace):
     print(f"  Put back {len(out['restored'])} file(s) from before \"{out['label'][:60]}\".")
     if out["removed"]:
         print(f"  Removed the files that run created: {', '.join(out['removed'])}")
+
+
+def cmd_backup(args: argparse.Namespace):
+    from apex.memory import backup
+    if args.nightly:
+        try:
+            data = backup.set_nightly(args.nightly == "on", args.at)
+        except ValueError as e:
+            print(f"  {red(str(e))}")
+            sys.exit(2)
+        if data["nightly"]:
+            print(f"  Nightly backup is {green('on')}, at {data['at']} while APEX is open "
+                  f"(the dashboard or apex when run). Backups go to {backup.folder()}")
+        else:
+            print("  Nightly backup is off.")
+        return
+    if args.list:
+        found = backup.backups()
+        if not found:
+            print("  No backups yet. Make one with apex backup.")
+        for b in found:
+            when = time.strftime("%d %b %H:%M", time.localtime(b["ts"]))
+            size = f"{b['bytes'] // 1024} KB"
+            print(f"  {bold(b['name'])}  {when}  {muted(size)}")
+        return
+    if args.restore:
+        try:
+            out = backup.restore(args.restore)
+        except (ValueError, OSError) as e:
+            print(f"  {red(str(e))}")
+            sys.exit(2)
+        print(f"  Put back {out['restored']} file(s) from {out['from']}.")
+        print(f"  What was there before is in {out['saved_first']}, so this can be undone the same way.")
+        return
+    out = backup.make(args.label or "")
+    print(f"  {green('Backed up')} {out['files']} file(s) to {out['path']} ({out['bytes'] // 1024} KB).")
+    print(f"  {dim('Keys and .env files are never included.')}")
 
 
 def cmd_mode(args: argparse.Namespace):
@@ -1342,7 +1398,16 @@ Examples:
     ud.add_argument("id", nargs="?")
     ud.add_argument("--repo", default=".")
     ud.add_argument("--list", action="store_true", help="List the checkpoints")
+    ud.add_argument("--all", action="store_true", help="Every folder APEX has changed, not just this one")
     ud.set_defaults(func=cmd_undo)
+
+    bk = sub.add_parser("backup", help="Back up APEX's memory and settings (never keys), or restore one")
+    bk.add_argument("--label", default="", help="A word to put in the file name")
+    bk.add_argument("--list", action="store_true", help="List the backups")
+    bk.add_argument("--restore", metavar="FILE", help="Put a backup back (what's there now is saved first)")
+    bk.add_argument("--nightly", choices=["on", "off"], help="Make one every night while APEX is open")
+    bk.add_argument("--at", default="02:00", help="Time for the nightly backup, like 02:00 or 11pm")
+    bk.set_defaults(func=cmd_backup)
 
     md = sub.add_parser("mode", help="Permission level for this repo: ask, edits or auto")
     md.add_argument("level", nargs="?", choices=["ask", "edits", "auto"])

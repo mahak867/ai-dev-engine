@@ -149,7 +149,60 @@ def checkpoint(root: str | os.PathLike, rels: list[str], label: str) -> str:
                                                   "files": files}, indent=2), encoding="utf-8")
     for old in checkpoints(root)[MAX_CHECKPOINTS:]:
         drop_checkpoint(root, old["id"])
+    _journal_add(root, cid, label)
     return cid
+
+
+# Every checkpoint is also noted in one journal beside APEX's memory, so `apex undo --all` can
+# list and undo runs in any folder, not just the one you're in.
+MAX_JOURNAL = 500
+
+
+def _journal_path() -> Path:
+    from apex.memory.store import default_memory_dir
+    return Path(default_memory_dir()).expanduser().parent / "undo.jsonl"
+
+
+def _journal_add(root: Path, cid: str, label: str) -> None:
+    try:
+        p = _journal_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        lines = p.read_text(encoding="utf-8").splitlines() if p.is_file() else []
+        lines.append(json.dumps({"root": str(Path(root).resolve()), "id": cid, "ts": time.time(),
+                                 "label": label[:200]}))
+        p.write_text("\n".join(lines[-MAX_JOURNAL:]) + "\n", encoding="utf-8")
+    except OSError:
+        pass                                            # the journal helps; it must never stop a run
+
+
+def all_checkpoints() -> list[dict[str, Any]]:
+    """Checkpoints in every folder APEX has changed, newest first, each with its ``root``."""
+    try:
+        lines = _journal_path().read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    roots: list[str] = []
+    for line in lines:
+        try:
+            r = str(json.loads(line).get("root") or "")
+        except ValueError:
+            continue
+        if r and r not in roots:
+            roots.append(r)
+    out: list[dict[str, Any]] = []
+    for r in roots:
+        if Path(r).is_dir():
+            out.extend({**c, "root": r} for c in checkpoints(r))
+    out.sort(key=lambda c: c.get("ts") or 0, reverse=True)
+    return out
+
+
+def undo_last_anywhere() -> dict[str, Any]:
+    found = all_checkpoints()
+    if not found:
+        raise ValueError("No checkpoints anywhere yet. APEX makes one before every change it writes.")
+    out = undo(found[0]["root"], found[0]["id"])
+    return {**out, "root": found[0]["root"]}
 
 
 def drop_checkpoint(root: str | os.PathLike, cid: str) -> None:

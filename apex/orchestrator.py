@@ -701,9 +701,10 @@ class Orchestrator:
                     continue
             keep[rel] = content
         replaced = [rel for rel in keep if rel in existing]
-        if replaced:
+        if keep:
+            # New files go in the checkpoint too, so undo removes them as well as putting edits back.
             from apex.workspace import project
-            cid = project.checkpoint(path, replaced, f"edit: {instruction}")
+            cid = project.checkpoint(path, list(keep), f"edit: {instruction}")
             self._emit("Coder", "running", f"Saved {len(replaced)} file(s) first (undo: apex undo {cid})")
         changed, rejected = write_files_contained(path, keep, log)
         if rejected:

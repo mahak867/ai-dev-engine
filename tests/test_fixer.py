@@ -65,6 +65,23 @@ def test_apply_writes_the_patch_when_tests_pass(repo, model):
     out = fixer.fix_tests(repo, PYTEST, apply=True, check_allowed=False)
     assert out.status == "fixed"
     assert (repo / "shop.py").read_text() == FIXED
+    assert out.checkpoint and out.checkpoint in out.note
+
+
+def test_a_written_fix_can_be_undone(repo, model):
+    from apex.workspace import project
+    model[1].append(block("shop.py", FIXED))
+    out = fixer.fix_tests(repo, PYTEST, apply=True, check_allowed=False)
+    project.undo(repo, out.checkpoint)
+    assert (repo / "shop.py").read_text() == BROKEN
+
+
+def test_a_reverted_fix_leaves_no_checkpoint(repo, model):
+    from apex.workspace import project
+    still_wrong = "def total(prices):\n    return sum(prices) + 1\n"
+    model[1].extend([block("shop.py", still_wrong), block("shop.py", still_wrong)])
+    assert fixer.fix_tests(repo, PYTEST, apply=True, check_allowed=False).status == "reverted"
+    assert project.checkpoints(repo) == []
 
 
 def test_apply_puts_files_back_when_tests_still_fail(repo, model):
@@ -100,6 +117,15 @@ def test_write_tests_never_overwrites(repo, model):
     again = fixer.write_tests(repo / "shop.py", save=True, repo=repo, check_allowed=False)
     assert not again["saved"] and "already exists" in again["note"]
     assert (repo / "tests" / "test_shop.py").read_text() == TEST
+
+
+def test_saved_tests_can_be_undone(repo, model):
+    from apex.workspace import project
+    model[1].append(block("tests/test_shop.py", TEST))
+    out = fixer.write_tests(repo / "shop.py", save=True, repo=repo, check_allowed=False)
+    assert out["checkpoint"]
+    assert project.undo(repo)["removed"] == ["tests/test_shop.py"]
+    assert not (repo / "tests" / "test_shop.py").exists()
 
 
 def test_document_reads_a_folder_but_skips_secrets(repo, model):
