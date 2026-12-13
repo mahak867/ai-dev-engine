@@ -81,10 +81,13 @@ jobs:
         run: pip install -r requirements-dev.txt "playwright>=1.45,<2" "pillow>=10.0"
       - name: Install Chromium
         if: matrix.browser == 'chromium'
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
         run: python -m playwright install --with-deps chromium
       - name: Drive a real browser
         env:
           APEX_REQUIRE_BROWSER: ${{ matrix.browser }}
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
           APEX_MEMORY_DIR: ${{ runner.temp }}/apex-memory
         run: python -m pytest tests/test_computer_use.py -v --tb=short
 

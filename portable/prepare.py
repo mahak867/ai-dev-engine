@@ -121,8 +121,14 @@ def asset_sha256(asset: dict) -> str | None:
 
 
 def pip_platform_args(wheel_tag: str) -> list[str]:
-    return ["--platform", wheel_tag, "--python-version", PY_VERSION, "--implementation", "cp",
-            "--abi", "cp" + PY_VERSION.replace(".", ""), "--only-binary=:all:"]
+    tags = [wheel_tag]
+    if wheel_tag.startswith("manylinux_2_28_"):
+        # Older manylinux wheels (Playwright ships manylinux1) also run on a 2.28 system, but pip
+        # only takes the tags it is given when --platform is set.
+        arch = wheel_tag.removeprefix("manylinux_2_28_")
+        tags += [f"manylinux2014_{arch}", f"manylinux1_{arch}"]
+    return [*(x for t in tags for x in ("--platform", t)), "--python-version", PY_VERSION,
+            "--implementation", "cp", "--abi", "cp" + PY_VERSION.replace(".", ""), "--only-binary=:all:"]
 
 
 def platform_extras(plat: str) -> list[str]:
