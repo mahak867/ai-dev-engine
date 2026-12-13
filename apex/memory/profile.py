@@ -262,7 +262,9 @@ def with_profile(system: str) -> str:
     if os.getenv("APEX_PROFILE", "1").strip().lower() in ("0", "false", "no", "off"):
         return system
     try:
-        extra = context()
+        from apex import telemetry
+        from apex.memory import persona
+        extra = "\n\n".join(x for x in (context(), persona.for_agent(telemetry.current_agent())) if x)
     except Exception:  # a broken profile file must never break a model call
         return system
     return f"{system}\n\n{extra}" if extra else system

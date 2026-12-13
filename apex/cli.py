@@ -253,6 +253,17 @@ def cmd_folders(args: argparse.Namespace):
                 print(f"  {green('+')} {folders.add(p)}")
         elif args.action == "home":
             print(f"  {green('+')} {folders.home()}  (system, app, secret and git-ignored files are still skipped)")
+        elif args.action == "all":
+            for f in folders.everything():
+                print(f"  {green('+')} {f}")
+            print(f"  {muted('Read-only. System and app folders, secrets, git-ignored files and the APEX stick are skipped.')}")
+            print(f"  {muted('Leave a folder out with: apex folders skip <folder>')}")
+        elif args.action == "skip":
+            for p in args.paths:
+                print(f"  {muted('skip')} {folders.skip(p)}")
+        elif args.action == "unskip":
+            for p in args.paths:
+                print(f"  {'+' if folders.unskip(p) else '?'} {p}")
         elif args.action == "remove":
             for p in args.paths:
                 print(f"  {'-' if folders.remove(p) else '?'} {p}")
@@ -264,7 +275,11 @@ def cmd_folders(args: argparse.Namespace):
           "\n  No folders yet. Try: apex folders add ~/code   (or: apex folders home)")
     for f in current:
         print(f"    {f}")
-    if args.action in ("add", "home"):
+    if folders.skipped():
+        print("  Skipped inside those:")
+        for f in folders.skipped():
+            print(f"    {muted(f)}")
+    if args.action in ("add", "home", "all"):
         print("\n  Next: apex index")
 
 
@@ -483,6 +498,28 @@ def cmd_profile(args: argparse.Namespace):
         print("  No habits learned yet. apex profile --learn reads your allowed folders for them.")
     if info["stacks"]:
         print("  Stacks you use most: " + "; ".join(info["stacks"]))
+
+
+def cmd_persona(args: argparse.Namespace):
+    from apex.memory import persona
+    words = args.words
+    try:
+        if words and words[0] == "reset":
+            persona.reset(words[1] if len(words) > 1 else "all")
+        elif len(words) == 1:
+            persona.set_persona("all", words[0])
+        elif len(words) >= 2:
+            persona.set_persona(words[0], " ".join(words[1:]))
+    except ValueError as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    for agent, value in persona.summary().items():
+        shown = value if value in persona.PRESETS or value == "default" else f'"{value[:60]}"'
+        print(f"  {agent:<11} {shown}")
+    if not words:
+        hint = ("Presets: " + ", ".join(persona.PRESETS) +
+                ". Try: apex persona mentor, apex persona Reviewer strict, apex persona reset")
+        print(f"\n  {muted(hint)}")
 
 
 def cmd_speed(args: argparse.Namespace):
@@ -1037,7 +1074,8 @@ Examples:
 
     # your own code
     fol = sub.add_parser("folders", help="Choose which folders APEX may read (read-only)")
-    fol.add_argument("action", nargs="?", choices=["list", "add", "remove", "home"], default="list")
+    fol.add_argument("action", nargs="?", choices=["list", "add", "remove", "home", "all", "skip", "unskip"],
+                     default="list")
     fol.add_argument("paths", nargs="*", help="Folders to add or remove")
     fol.set_defaults(func=cmd_folders)
     idx = sub.add_parser("index", help="Index the allowed folders for offline search")
@@ -1207,6 +1245,9 @@ Examples:
     fg.add_argument("which", nargs="+")
     fg.set_defaults(func=cmd_forget)
 
+    ps = sub.add_parser("persona", help="How the agents talk: apex persona mentor | apex persona Reviewer strict | reset")
+    ps.add_argument("words", nargs="*")
+    ps.set_defaults(func=cmd_persona)
     pf = sub.add_parser("profile", help="Show what APEX knows about you; --learn reads your code style")
     pf.add_argument("--learn", action="store_true", help="Learn languages and style from the allowed folders")
     pf.add_argument("--clear", action="store_true", help="Forget all rules and habits")

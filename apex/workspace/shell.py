@@ -60,6 +60,7 @@ HELP = {
     "/push": "push this branch (asks first)",
     "/pr": "open a draft pull request (asks first)",
     "/research <question>": "web search and reading, answer with sources (--local: your files)",
+    "/persona [agent] <style>": "how the agents talk: mentor, terse, pair, strict, cheerful, formal",
     "/browse <task>": "use a browser you can watch (asks before sends, payments, deletes, sign-ins)",
     "/computer <task>": "use this computer's mouse and keyboard while you watch",
     "/bg <task>": "run a job in the background; /bg alone lists them",
@@ -317,6 +318,13 @@ class Session:
                 self.say(f"[{src['n']}] {src['title'][:70]}  {src['url']}")
             self.remember("user", f"Research: {q}")
             self.remember("assistant", out["answer"][:3000])
+        elif cmd == "/persona":
+            from apex.memory import persona
+            if len(args) == 1:
+                persona.set_persona("all", args[0]) if args[0] != "reset" else persona.reset()
+            elif len(args) >= 2:
+                persona.set_persona(args[0], " ".join(args[1:]))
+            self.say(", ".join(f"{a} {v}" for a, v in persona.summary().items()))
         elif cmd in ("/browse", "/computer"):
             from apex.computer import agent
             if not rest:

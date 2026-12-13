@@ -61,6 +61,8 @@ Choose the folders APEX may read, index them once, then ask about any of your pr
 
 ```bash
 apex folders add ~/code          # or: apex folders home   (your whole home folder)
+apex folders all                 # the whole laptop: home plus every other data drive, read-only
+apex folders skip ~/Documents/Taxes            # leave a folder out, even inside an allowed one
 apex index                       # offline full-text index (SQLite FTS5, BM25); re-run to refresh
 apex search "where do we hash passwords"      # instant, no AI call
 apex ask "how does checkout talk to the payment API?"   # answer cites path:line
@@ -148,9 +150,11 @@ apex remember "use pytest, not unittest"   # a rule every agent follows, every r
 apex profile --learn                       # reads your allowed folders for indentation, quotes, test framework
 apex profile                               # shows your rules (numbered), languages and habits
 apex forget 1
+apex persona mentor                        # how all nine talk: mentor, terse, pair, strict, cheerful, formal
+apex persona Reviewer strict               # or one agent at a time, or your own words; apex persona reset
 ```
 
-Rules are what you told APEX; habits are what it noticed, and they're passed on only when most of your files agree, labelled as observed. The stacks of the projects you generate are counted too. Everything goes into each agent's system prompt, so new code matches yours. Only the terminal can add a rule: the HTTP API (`GET /api/workspace/profile`) and the MCP resource `apex://profile` read it, so a web page or a file can't plant an instruction. `APEX_PROFILE=0` leaves it out, and the benchmark always does, so both arms see the same prompts.
+Rules are what you told APEX; habits are what it noticed, and they're passed on only when most of your files agree, labelled as observed. The stacks of the projects you generate are counted too. Everything goes into each agent's system prompt, so new code matches yours. A personality changes only the tone: it is added after your rules and never loosens a safety ask. Only the terminal can add a rule: the HTTP API (`GET /api/workspace/profile`) and the MCP resource `apex://profile` read it, so a web page or a file can't plant an instruction. `APEX_PROFILE=0` leaves it out, and the benchmark always does, so both arms see the same prompts.
 
 Apart from these, APEX reads and never writes here. It always skips system and app folders (`C:\Windows`, `Program Files`, `AppData`, `/usr`, `~/Library`), secrets (`.env`, keys, `.ssh`, `.aws`, password stores, browser profiles), git-ignored files, dependencies such as `node_modules`, and binaries. Secrets in a diff are masked before it goes to any model. The folder list and the index live in `APEX_WORKSPACE_DIR`, which the USB launcher points at the stick, so nothing about your files stays on a borrowed laptop. The same commands are on the HTTP API (`/api/workspace/...`) and as MCP tools, but the folder list can only be changed from the terminal, so no web page can widen what APEX reads.
 
@@ -382,7 +386,6 @@ Planned, not built yet. Each keeps the same nine agents rather than adding a ten
 
 - **The agents on your desktop.** During computer use and automations, the nine office characters walk across a see-through layer above your windows, with walking, idle and working animations, and the Executor follows the real cursor as it opens folders and finds files.
 - **Automations that start on their own.** Run a task when something happens: a file lands in a folder, a test starts failing, a time of day comes round. Deletes, sends, payments and sign-ins still wait for you.
-- **Whole-laptop access in one step.** `apex folders all` for every user folder and data drive, with a skip list, plus personalities for the agents (mentor, terse, pair programmer).
 
 ## Contributing
 
