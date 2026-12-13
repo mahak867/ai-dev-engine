@@ -65,6 +65,7 @@ MODELS: dict[str, dict[str, Any]] = {
     "mistral/codestral":         {"provider": "mistral",    "ctx": 256_000, "free": False},
     # ── Deterministic fake (tests / eval self-check only; never in a cascade) ──
     "fake/canned":               {"provider": "fake",       "ctx": 1_000_000, "free": True},
+    "fake/vision":               {"provider": "fake",       "ctx": 1_000_000, "free": True, "vision": True},
 }
 
 # ── Per-request API keys (bring-your-own-key) ──────────────────────────────────

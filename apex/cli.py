@@ -1171,6 +1171,7 @@ Examples:
 
     # models
     mdl = sub.add_parser("models", help="List available models")
+    mdl.add_argument("action", nargs="?", choices=["list"], default="list", help=argparse.SUPPRESS)
     mdl.set_defaults(func=cmd_models)
 
     # your own code

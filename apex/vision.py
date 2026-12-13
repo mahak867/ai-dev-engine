@@ -104,16 +104,29 @@ def capture_screen(out: str | os.PathLike | None = None, platform: str | None = 
     raise VisionError("could not take a screenshot here; tried " + ", ".join(tried or ["nothing"]))
 
 
+NO_VISION = ("no model that can read pictures is ready: start the stick without --no-vision so its "
+             "vision file loads, pull a vision model in Ollama (for example gemma3), or add GROQ_API_KEY")
+
+
 def look(question: str, images: list[dict], model: str = "apex/vision", max_tokens: int = 1500) -> dict:
     """Ask about pictures. ``images`` are parts from ``image_part``."""
     if not images:
         raise VisionError("give at least one picture (a file or --screenshot)")
     if len(images) > MAX_IMAGES:
         raise VisionError(f"at most {MAX_IMAGES} pictures at a time")
-    from apex.ai.provider import LLMProvider
+    from apex.ai import router
+    from apex.ai.provider import LLMProvider, reads_images
     from apex.memory.profile import with_profile
-    llm = LLMProvider(model or "apex/vision")
+    model = model or "apex/vision"
+    pinned = bool(os.getenv("APEX_MODEL", "").strip())
+    if model == "apex/vision" and not pinned and not any(reads_images(m) for m in router.smart_cascade("vision")):
+        raise VisionError(NO_VISION)
+    llm = LLMProvider(model)
     content = [{"type": "text", "text": question.strip() or "What does this show?"}, *images]
     text = llm.complete([{"role": "system", "content": with_profile(LOOK_SYSTEM)},
                          {"role": "user", "content": content}], max_tokens=max_tokens)
-    return {"answer": text.strip(), "model": llm.last_model or model, "images": len(images)}
+    used = llm.last_model or model
+    if not reads_images(used):
+        # The picture was left out for this model, so its answer would be a guess.
+        raise VisionError(f"{used} cannot read pictures, so it never saw them. " + NO_VISION)
+    return {"answer": text.strip(), "model": used, "images": len(images)}
