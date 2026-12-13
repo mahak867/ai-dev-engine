@@ -42,7 +42,6 @@ MODELS: dict[str, dict[str, Any]] = {
     # ── FREE: Groq (fast fallback). Groq retired its Llama 3.x models on 16 Aug 2026.
     "groq/gpt-oss-120b":         {"provider": "groq",  "ctx": 131_072, "free": True},
     "groq/qwen3.8-27b":          {"provider": "groq",  "ctx": 131_072, "free": True, "vision": True},
-    "groq/minimax-m2.7":         {"provider": "groq",  "ctx": 196_608, "free": True},
     "groq/gpt-oss-20b":          {"provider": "groq",  "ctx": 131_072, "free": True},
     # ── FREE tier: Hugging Face Inference Providers (HF_TOKEN) ────────────────
     "hf/qwen2.5-coder-32b":      {"provider": "hf",    "ctx":  32_768, "free": True},
@@ -153,7 +152,6 @@ CODING_CASCADE = [
     "qwen/qwen-plus",
     "qwen/qwen-turbo",
     "groq/gpt-oss-120b",
-    "groq/minimax-m2.7",
     "groq/qwen3.8-27b",
     "hf/qwen2.5-coder-32b",
     "ollama/qwen2.5-coder:32b",
@@ -500,7 +498,6 @@ class LLMProvider:
             "gpt-oss-120b":  "openai/gpt-oss-120b",
             "gpt-oss-20b":   "openai/gpt-oss-20b",
             "qwen3.8-27b":   "qwen/qwen3.8-27b",
-            "minimax-m2.7":  "minimaxai/minimax-m2.7",
         }
         model_id = groq_ids.get(model.split("/", 1)[1], model.split("/", 1)[1])
         # With several keys, a rate limit on one moves straight to the next; the last

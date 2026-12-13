@@ -224,3 +224,21 @@ def test_background_ids_are_checked(repo):
 def test_notifications_can_be_turned_off(monkeypatch):
     monkeypatch.setenv("APEX_NO_NOTIFY", "1")
     assert background.notify("APEX", "done") is False
+
+
+def test_search_blocked_by_bot_check_says_so(monkeypatch):
+    import pytest
+
+    from apex.tools import research as r
+
+    class Resp:
+        status_code = 202
+        text = "<html>anomaly detected</html>"
+
+        def raise_for_status(self):
+            pass
+
+    monkeypatch.delenv("BRAVE_API_KEY", raising=False)
+    monkeypatch.setattr(r.requests, "get", lambda *a, **k: Resp())
+    with pytest.raises(r.SearchBlocked):
+        r.search_web("python")

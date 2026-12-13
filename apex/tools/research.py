@@ -131,6 +131,10 @@ def fetch(url: str) -> tuple[str, str]:
     return title, security.redact(text)[:PAGE_CHARS]
 
 
+class SearchBlocked(RuntimeError):
+    """The search engine refused this request (rate limit or bot check)."""
+
+
 def search_web(query: str, k: int = PER_QUERY) -> list[tuple[str, str]]:
     """(title, url) pairs. DuckDuckGo's HTML page needs no key; set BRAVE_API_KEY to use Brave."""
     import os
@@ -143,6 +147,9 @@ def search_web(query: str, k: int = PER_QUERY) -> list[tuple[str, str]]:
     r = requests.get(f"https://html.duckduckgo.com/html/?q={quote_plus(query)}", timeout=TIMEOUT,
                      headers={"User-Agent": UA})
     r.raise_for_status()
+    if r.status_code == 202 or "anomaly" in r.text[:20000].lower():
+        raise SearchBlocked("DuckDuckGo asked for a bot check and returned no results. "
+                            "Try again later, or set BRAVE_API_KEY to search with Brave.")
     out = []
     for href, title in re.findall(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', r.text, re.S):
         href = html.unescape(href)
@@ -193,12 +200,16 @@ def research(question: str, *, model: str = "auto", local: bool = False,
             queries = [str(q)[:120] for q in _json(raw).get("queries") or [] if str(q).strip()][:MAX_QUERIES] or [question]
             seen: dict[str, str] = {}
             failed = []
+            blocked = ""
             for q in queries:
                 note(f"Searching: {q}")
                 try:
                     for title, url in searcher(q):
                         if url not in seen and len(seen) < MAX_PAGES * 2:
                             seen[url] = title
+                except SearchBlocked as e:
+                    blocked = str(e)
+                    failed.append(f"search '{q}' blocked")
                 except Exception as e:
                     failed.append(f"search '{q}' failed ({type(e).__name__})")
             sources = []
@@ -218,7 +229,8 @@ def research(question: str, *, model: str = "auto", local: bool = False,
                 note("Skipped: " + "; ".join(failed[:4]))
         if not sources:
             return {"answer": "", "sources": [], "queries": queries, "models": models, "usage": tracker.summary(),
-                    "note": "No sources found." + (" Run `apex index` first." if local else " Check the connection.")}
+                    "note": "No sources found." + (" Run `apex index` first." if local
+                                                    else " " + (blocked or "Check the connection."))}
         block = "\n\n".join(f"[{s.n}] {s.title}\n{s.url}\n{s.text}" for s in sources)
         answer, models["DocWriter"] = _ask("DocWriter", WRITE_SYSTEM, f"Question: {question}\n\nSources:\n{block}",
                                            model, 1500)
