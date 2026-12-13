@@ -86,9 +86,20 @@ class Driver(Protocol):
     def close(self) -> None: ...
 
 
-def profile_dir() -> Path:
+# A browser that hangs on start shouldn't hold the run for minutes: give up and try the next one.
+LAUNCH_TIMEOUT_MS = 45_000
+# Skip the welcome pages, default-browser prompts and Edge's background start-up that can stall a launch.
+QUIET_START = ["--no-first-run", "--no-default-browser-check", "--disable-sync",
+               "--disable-features=msEdgeStartupBoost,EdgeSigninPromo,msImplicitSignin"]
+
+
+def profile_dir(opts: dict[str, Any] | None = None) -> Path:
+    """Where APEX's own browser profile lives, one per browser so Edge and Chrome never share one."""
     from apex.memory.store import default_memory_dir
-    d = Path(default_memory_dir()).parent / "browser-profile"
+    name = "chromium"
+    if opts:
+        name = opts.get("channel") or ("custom" if opts.get("executable_path") else "chromium")
+    d = Path(default_memory_dir()).parent / "browser-profile" / name
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -120,8 +131,8 @@ class Browser:
         for opts in _launch_options(browser):
             try:
                 self._ctx = self._pw.chromium.launch_persistent_context(
-                    str(profile_dir()), headless=headless, viewport={"width": width, "height": height},
-                    accept_downloads=False, **opts)
+                    str(profile_dir(opts)), headless=headless, viewport={"width": width, "height": height},
+                    accept_downloads=False, timeout=LAUNCH_TIMEOUT_MS, args=QUIET_START, **opts)
                 break
             except Exception as e:  # noqa: BLE001 - try the next browser
                 errors.append(f"{opts.get('channel') or opts.get('executable_path') or 'chromium'}: "

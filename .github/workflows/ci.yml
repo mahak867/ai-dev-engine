@@ -88,6 +88,7 @@ jobs:
         env:
           APEX_REQUIRE_BROWSER: ${{ matrix.browser }}
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/pw-browsers
+          DEBUG: pw:browser          # the browser's own start-up log if a launch stalls
           APEX_MEMORY_DIR: ${{ runner.temp }}/apex-memory
         run: python -m pytest tests/test_computer_use.py -v --tb=short
 
