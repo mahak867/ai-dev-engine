@@ -6,6 +6,18 @@ from collections.abc import Iterator
 
 from apex.agents.core import Agent, AgentResult, log
 
+# Added to the prompt when an answer came back with no files the parser could read.
+FORMAT_REMINDER = """
+
+IMPORTANT: your last answer could not be read as files. Write every file as its own fenced block
+whose first line is its path, exactly like this, with no other layout:
+
+```python
+# file: main.py
+print("hello")
+```
+"""
+
 
 # ── Coder Agent ────────────────────────────────────────────────────────────────
 class CoderAgent(Agent):
@@ -83,6 +95,16 @@ ones cut off mid-generation."""
                 log.info(f"Retry produced {len(files2)} files (vs {len(files)} originally)")
                 if len(files2) > len(files):
                     raw, files = raw2, files2
+
+            if not files and raw.strip():
+                # An answer in a layout the parser doesn't know comes back as nothing. Ask once
+                # more in the exact layout, rather than hand the SelfHealer an empty project.
+                log.warning("Coder answer named no files (%d chars); asking again in the file layout", len(raw))
+                fmt_msgs = self._messages(self.SYSTEM, prompt + FORMAT_REMINDER)
+                raw3 = self.llm.complete(fmt_msgs, max_tokens=16384)
+                files3 = self._parse_files(raw3)
+                if files3:
+                    raw, files = raw3, files3
 
             if len(files) < 2:
                 log.error(f"Coder produced only {len(files)} file(s). "
