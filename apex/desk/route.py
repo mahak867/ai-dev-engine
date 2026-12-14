@@ -61,6 +61,8 @@ _FOLDER_WORDS = r"\b(?:downloads|desktop|documents|pictures|photos|videos|music)
 _PICTURE_THINGS = r"\b(?:photos?|pictures?|pics|images?|screenshots?)\b"
 _PICTURE_JUDGING = (r"\b(?:blurr?y|blur|sharp|dark|bright|washed|duplicates?|dupes?|copies|copy of|same|identical|"
                     r"good|bad|best|worst|clean|cluttered|busy|quality|exposed)\b")
+_SOLVE_THINGS = (r"\b(?:on (?:my |the )?screen|questions?|problems?|exercises?|challenges?|puzzles?|leetcode|"
+                 r"hackerrank|codeforces|kata|this|that|it)\b")
 _PLACES = (r"\b(?:folder|downloads|desktop|documents|pictures|explorer|finder|recycle bin|bin|notepad|settings|"
            r"window|screen|my laptop|my computer|wallpaper|taskbar)\b")
 
@@ -88,9 +90,11 @@ def guess(text: str) -> str:
     if re.search(r"https?://", t) or re.search(_DOMAIN, t) or re.search(
             r"\b(?:website|web page|in the browser|on the web|go to|browse|google for|log ?in to)\b", t):
         return "browser"
-    if re.match(r"^(?:please\s+)?(?:solve|answer|do)\b", t) and re.search(
-            r"\b(?:on (?:my |the )?screen|question|problem|exercise|challenge|leetcode|this)\b", t):
-        return "solve"                    # "solve the question on my screen"
+    verb = re.match(r"^(?:please\s+)?(?:can you\s+)?(solve|answer|do)\b", t)
+    if verb and verb.group(1) == "solve" and (re.search(_SOLVE_THINGS, t) or len(t) >= 60):
+        return "solve"                    # "solve the question on my screen", or a typed-out problem
+    if verb and re.search(_SOLVE_THINGS, t) and re.search(r"\bon (?:my |the )?screen\b|\b(?:coding|programming)\b", t):
+        return "solve"                    # "answer the coding question on my screen"
     if re.search(_PICTURE_THINGS, t) and re.search(_PICTURE_JUDGING, t):
         return "pictures"                 # "which photos in Downloads are blurry?"
     if re.match(rf"^(?:please\s+)?{_COMPUTER_VERBS}\b", t) and (re.search(_PLACES, t) or re.search(

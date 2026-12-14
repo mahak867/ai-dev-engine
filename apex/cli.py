@@ -407,25 +407,25 @@ def cmd_read(args: argparse.Namespace):
 
 
 def cmd_solve(args: argparse.Namespace):
-    from apex import solve
+    from apex import solve, vision
     problem = " ".join(args.text or []).strip()
-    if args.file:
-        f = Path(args.file).expanduser()
-        if not f.is_file():
-            print(f"  {red(f'No such file: {f}')}")
-            sys.exit(2)
-        if f.suffix.lower() in (".txt", ".md"):
-            problem = f.read_text(encoding="utf-8", errors="replace")
-        else:
-            _event("Reviewer", "running", f"reading the problem in {f.name}")
-            problem, _ = solve.read_problem(f, args.model)
-    elif not problem:
-        _event("Reviewer", "running", "taking a screenshot and reading the problem on it")
-        try:
-            problem, shot = solve.read_problem(None, args.model)
-        except RuntimeError as e:
-            print(f"  {red(str(e))}")
-            sys.exit(2)
+    try:
+        if args.file:
+            f = Path(args.file).expanduser()
+            if not f.is_file():
+                print(f"  {red(f'No such file: {f}')}")
+                sys.exit(2)
+            if f.suffix.lower() in solve.PICTURE_SUFFIXES:
+                _event("Reviewer", "running", f"reading the problem in {f.name}")
+                problem = solve.read_problem(f, args.model)
+            else:
+                problem = f.read_text(encoding="utf-8", errors="replace").strip()
+        elif not problem:
+            _event("Reviewer", "running", "taking a screenshot and reading the problem on it")
+            problem = solve.read_problem(None, args.model)
+    except (vision.VisionError, RuntimeError) as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
     if not problem:
         print(f"  {red('No coding question found.')} Put it on screen, or pass a picture, a .txt file or the text.")
         sys.exit(2)
@@ -1564,7 +1564,7 @@ Examples:
     tr.set_defaults(func=cmd_transcribe)
     so = sub.add_parser("solve", help="Solve a coding question on screen, in a picture or in text: write, test and fix")
     so.add_argument("text", nargs="*", help="the problem as text (leave out to read it off the screen)")
-    so.add_argument("--file", help="a screenshot, photo or .txt file holding the problem")
+    so.add_argument("--file", help="a screenshot or photo of the problem, or a .txt/.md file with it")
     so.add_argument("--no-run", action="store_true", help="write the code and tests without running them")
     so.add_argument("--output", help="where to save it (default ~/APEX projects/solutions)")
     so.add_argument("--model", default="auto")
