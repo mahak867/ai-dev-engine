@@ -262,6 +262,14 @@ python portable/prepare.py --dest E:\APEX --tier all       # 8, 16 and 32 GB lap
 
 Then on any laptop open the stick and run **Start APEX (Windows).bat**, **Start APEX (Mac).command** or **start-apex.sh**. Step-by-step for Windows, including the Groq key: **[SETUP.md](SETUP.md)**.
 
+#### Without a terminal: double-click APEX.vbs
+
+On Windows, double-click **APEX.vbs** on the stick. It starts the local models and the APEX panel with no black console window; what the launcher says goes to `data\logs\launcher.log` on the stick. Close the panel (or choose **Quit APEX** on its icon by the clock) and the models stop with it. Double-clicking it again while APEX runs does nothing. On a Mac, **Start APEX quietly (Mac).command** does the same in the background (the Terminal window can be closed); on Linux, `./start-apex.sh --no-console &`. The `.bat` still works as before.
+
+- **Tray icon:** with `pystray` installed (it's in the `computer` extra and on the stick for Windows and Linux), APEX puts an icon by the clock: **Show / hide the panel**, **Auto / Online / Offline**, **Start with Windows**, **Quit APEX**. Without it the panel works the same.
+- **Start with Windows** is off unless you turn it on: in the panel, **More > Start with Windows**, in the tray menu, or `apex autostart on` (`off`, `status`). It writes one file, `APEX.vbs`, in your Startup folder (`shell:startup`) that starts the stick's APEX.vbs when you sign in, and only if the stick is plugged in (on the same drive letter). Turning it off removes that one file and nothing else. On Linux it's `~/.config/autostart/APEX.desktop`, on a Mac `~/Library/LaunchAgents/APEX.desk.plist`; from a normal install it starts `apex desk`.
+- If the stick is pulled out or the local model stops, the panel says so instead of waiting for an answer.
+
 - **Offline:** the launcher reads the laptop's RAM, starts [llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server` with the best models for it (a main model for planning, code and review, a fast one for docs) and tunes CPU threads. Nothing leaves the laptop and the laptop downloads nothing.
 - **Online:** put a free Groq key (or `HF_TOKEN`) in `keys.env` on the stick. With a network, cloud models answer first and the local models take over if the connection drops. `--offline` forces local only.
 - **Speed:** when the laptop's graphics driver has Vulkan (Intel Iris Xe, AMD and NVIDIA usually do), the launcher runs the models on the graphics chip and falls back to the CPU if that build doesn't start (`--cpu` forces the CPU). The models stay loaded between tasks, and a follow-up or a review round reuses the text the model already read instead of reading it again. `apex speed` measures both on your laptop.

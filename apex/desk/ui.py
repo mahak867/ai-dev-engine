@@ -20,8 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from apex.computer.overlay import AGENTS, DOCK_H, DOCK_TOP, KEY, SLOT, STATUS_COL, char_rects, solid
+from apex.desk import autostart, health, jobs, net, prefs, route, tray
 from apex.desk import chat as chat_mod
-from apex.desk import jobs, net, prefs, route
 
 BG, PANEL, PANEL2, BORDER = "#0b0c18", "#14162b", "#1b1e3a", "#2b2f5c"
 TEXT, MUTED, ACCENT, GOOD, WARN, BAD = "#e8e9f6", "#8a8fb8", "#8b7fe8", "#4ade80", "#fbbf24", "#f87171"
@@ -72,6 +72,8 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self._build()
         self._place()
         self.watcher = net.Watcher(self._net_from_thread)
+        self.health = health.Monitor(lambda kind, text: root.after(0, self._health_changed, kind, text))
+        self.tray = self._start_tray()
         root.after(60, self._poll)
         root.after(100, self._draw_dock)
 
@@ -119,7 +121,8 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self._button(top, "Online version ↗", self._open_online, fg=ACCENT, bg=PANEL2).pack(side="right")
         self._button(top, "Dashboard ↗", lambda: self._run_text(route.DASHBOARD), fg=ACCENT, bg=PANEL2).pack(
             side="right", padx=6)
-        self._button(top, "More", lambda: self._run_text(route.HELP), fg=MUTED, bg=PANEL2).pack(side="right")
+        self.more_b = self._button(top, "More", self._more_menu, fg=MUTED, bg=PANEL2)
+        self.more_b.pack(side="right")
 
         self.banner = tk.Frame(pane, bg="#2a2412", highlightthickness=1, highlightbackground=WARN)
         self.banner_label = tk.Label(self.banner, text="", bg="#2a2412", fg=TEXT, font=self.small, anchor="w")
@@ -599,9 +602,57 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
                 time.sleep(0.5)
         webbrowser.open(url)
 
+    # ── More menu, Start with Windows, the tray icon, a lost stick or model ──
+    def _more_menu(self) -> None:
+        m = self.tk.Menu(self.root, tearoff=0, bg=PANEL2, fg=TEXT, activebackground=ACCENT, activeforeground=TEXT)
+        m.add_command(label="What the bar can do (/help)", command=lambda: self._run_text(route.HELP))
+        self.autostart_var = self.tk.BooleanVar(value=autostart.is_enabled())
+        m.add_checkbutton(label=autostart.label(), variable=self.autostart_var, command=self._toggle_autostart)
+        b = self.more_b
+        m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+
+    def _toggle_autostart(self) -> None:
+        try:
+            msg, tag = autostart.set_enabled(not autostart.is_enabled()), "muted"
+        except OSError as e:
+            msg, tag = f"Couldn't change {autostart.label()}: {e}", "bad"
+        self._expand()
+        self._say_apex(msg, tag)
+
+    def _toggle_panel(self) -> None:
+        if self.root.state() == "withdrawn":
+            self.root.deiconify()
+            self.entry.focus_force()
+        else:
+            self.root.withdraw()
+
+    def _start_tray(self) -> tray.Tray | None:
+        later = self.root.after
+        return tray.start(tray.Actions(
+            toggle_panel=lambda: later(0, self._toggle_panel),
+            set_mode=lambda mode: later(0, self._set_mode, mode),
+            mode=lambda: str(self.prefs["mode"]),
+            toggle_autostart=lambda: later(0, self._toggle_autostart),
+            autostart_on=autostart.is_enabled,
+            autostart_label=autostart.label(),
+            quit=lambda: later(0, self.quit)))
+
+    def _health_changed(self, kind: str, text: str) -> None:
+        self.root.deiconify()
+        self._expand()
+        if not kind:
+            self._say_apex("The model on this laptop is answering again.", "good")
+            return
+        self._say_apex(text, "bad")
+        if kind == "unplugged" or self.prefs["mode"] == "offline":
+            self._stop()                # nothing will answer: don't leave it waiting
+
     def quit(self) -> None:
         prefs.save(self.prefs)
         self.watcher.close()
+        self.health.close()
+        if self.tray is not None:
+            self.tray.stop()
         self.chat.stop()
         if self.job is not None:
             self.job.stop()

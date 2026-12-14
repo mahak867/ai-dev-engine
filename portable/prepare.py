@@ -60,8 +60,8 @@ MODELS = usb_models.MODELS
 # use Groq for voice (or their own whisper server via APEX_WHISPER_URL).
 WHISPER_ASSET = r"whisper-bin-x64\.zip"
 
-LAUNCHERS = ("Start APEX (Windows).bat", "Start APEX (Mac).command", "start-apex.sh",
-             "Get models for this laptop (Windows).bat", "Let APEX read my files (Windows).bat")
+LAUNCHERS = ("APEX.vbs", "Start APEX (Windows).bat", "Start APEX (Mac).command", "Start APEX quietly (Mac).command",
+             "start-apex.sh", "Get models for this laptop (Windows).bat", "Let APEX read my files (Windows).bat")
 
 
 # ── pure helpers (unit-tested) ─────────────────────────────────────────────────
@@ -137,8 +137,11 @@ def platform_extras(plat: str) -> list[str]:
     """pip evaluates environment markers for the machine running prepare, not the
     target, so dependencies that only apply on Windows have to be named here."""
     computer = ["playwright>=1.45,<2", "pillow>=10.0", "pypdf>=4.0,<8"]   # apex browse, the desktop grid, apex read
+    tray = ["pystray>=0.19,<0.20"]       # the APEX icon by the clock (not on macOS: Tk owns the main thread)
     if plat.startswith("win"):
-        return ["colorama", *computer, "uiautomation>=2.0.18", "comtypes"]
+        return ["colorama", *computer, *tray, "uiautomation>=2.0.18", "comtypes"]
+    if plat.startswith("linux"):
+        return [*computer, *tray, "python-xlib>=0.33,<1"]
     return computer
 
 

@@ -78,7 +78,7 @@ Use `all+extras` to add Qwen3 Coder 30B and Phi-4 mini too (about 55 GB).
 
 ## 5. Start APEX
 
-Double-click **Start APEX (Windows).bat** on the stick.
+Double-click **Start APEX (Windows).bat** on the stick. Or double-click **APEX.vbs** for the same start with no black console window (see the README).
 
 - A window opens and loads the models. From a stick the big model takes about
   a minute; add `--cache-on-laptop` once to copy it to the laptop so later
