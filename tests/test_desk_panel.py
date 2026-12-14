@@ -83,6 +83,41 @@ def test_job_env_modes():
     assert base["APEX_OFFLINE"] == "1"               # the caller's environment is left alone
 
 
+def test_two_modes_offline_is_the_desktop_assistant_online_the_coding_agent():
+    assert prefs.role({"mode": "offline"}, "online") == "desktop"      # chosen by hand, even on good Wi-Fi
+    assert prefs.role({"mode": "online"}, "offline") == "coding"
+    assert prefs.role({"mode": "auto"}, "online") == "coding"
+    assert prefs.role({"mode": "auto"}, "weak") == "coding"
+    assert prefs.role({"mode": "auto"}, "offline") == "desktop"
+    assert "desktop assistant" in prefs.MODES["offline"] and "coding agent" in prefs.MODES["online"]
+
+
+def test_offline_uses_the_small_team_unless_you_chose_one():
+    off = prefs.job_env({"mode": "offline", "permission": "ask"}, "online", {})
+    assert off["APEX_TEAM"] == "small"
+    mine = prefs.job_env({"mode": "offline", "permission": "ask"}, "online", {"APEX_TEAM": "large"})
+    assert mine["APEX_TEAM"] == "large"
+    online = prefs.job_env({"mode": "online", "permission": "ask"}, "online", {})
+    assert "APEX_TEAM" not in online
+
+
+def test_offline_stays_until_you_switch_back(data_dir):
+    p = prefs.load()
+    p["before_offline"], p["mode"] = "online", "offline"
+    prefs.save(p)
+    for state in ("online", "online", "weak", "online"):              # good Wi-Fi never flips it back
+        again = prefs.load()
+        assert again["mode"] == "offline"
+        assert prefs.role(again, state) == "desktop"
+        assert prefs.job_env(again, state, {})["APEX_OFFLINE"] == "1"
+    assert prefs.load()["before_offline"] == "online"
+
+
+def test_bad_before_offline_falls_back_to_auto(data_dir):
+    prefs.path().write_text('{"mode": "offline", "before_offline": "offline"}', encoding="utf-8")
+    assert prefs.load()["before_offline"] == "auto"
+
+
 def test_online_button_only_opens_https():
     assert prefs.is_safe_url("https://mahak867-apex.hf.space")
     for bad in ("", "http://x", "javascript:alert(1)", "file:///C:/", "https://a b", "https://a\nb"):

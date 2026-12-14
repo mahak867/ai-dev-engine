@@ -127,6 +127,8 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         top.pack(side="top", fill="x", padx=10, pady=(8, 2))
         self.net_pill = self._button(top, "", self._cycle_mode, fg=MUTED, bg=PANEL2)
         self.net_pill.pack(side="left", padx=(0, 6))
+        self.go_pill = self._button(top, "Go offline", self._toggle_offline, fg=MUTED, bg=PANEL2)
+        self.go_pill.pack(side="left", padx=(0, 6))
         self.perm_pill = self._button(top, "", self._cycle_perm, fg=MUTED, bg=PANEL2)
         self.perm_pill.pack(side="left", padx=(0, 6))
         self._button(top, "Online version ↗", self._open_online, fg=ACCENT, bg=PANEL2).pack(side="right")
@@ -318,8 +320,10 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         mode, perm = self.prefs["mode"], self.prefs["permission"]
         col = NET_COL.get(self.net_state, MUTED) if mode != "offline" else ACCENT
         word = {"auto": "Auto", "online": "Online", "offline": "Offline"}[mode]
-        self.net_pill.configure(text=f"● {word} · {NET_WORD[self.net_state] if mode != 'offline' else 'on this laptop'}",
-                                fg=col)
+        what = prefs.ROLE_WORD[prefs.role(self.prefs, self.net_state)]
+        net_note = "" if mode == "offline" or self.net_state in ("online", "checking") else f" ({NET_WORD[self.net_state]})"
+        self.net_pill.configure(text=f"● {word} · {what}{net_note}", fg=col)
+        self.go_pill.configure(text="Go online" if mode == "offline" else "Go offline")
         self.dot.configure(fg=col)
         self.perm_pill.configure(text={"ask": "Ask before changes", "edits": "Edits without asking",
                                        "full": "Full access"}[perm], fg=WARN if perm == "full" else MUTED)
@@ -327,6 +331,14 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
     def _cycle_mode(self) -> None:
         order = list(prefs.MODES)
         self._set_mode(order[(order.index(self.prefs["mode"]) + 1) % len(order)])
+
+    def _toggle_offline(self) -> None:
+        """One click to the desktop assistant on this laptop, even on good Wi-Fi, and one click back."""
+        if self.prefs["mode"] == "offline":
+            self._set_mode(self.prefs.get("before_offline") or "auto")
+        else:
+            self.prefs["before_offline"] = self.prefs["mode"]
+            self._set_mode("offline")
 
     def _set_mode(self, mode: str) -> None:
         self.prefs["mode"] = mode
@@ -423,6 +435,9 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.job_mode, self.job_task, self.folder, self.last_agent = p.mode, p.argv[1] if len(p.argv) > 1 else "", None, ""
         self.now.configure(text=p.title[:120])
         self._activity("Planner", f"started: {p.title[:90]}")
+        if p.mode == "build" and prefs.role(self.prefs, self.net_state) == "desktop":
+            self._say_apex("Offline is the desktop assistant, so this build uses the small team on this laptop. "
+                           "Go online for the full coding agent.", "muted")
         if p.mode == "solve" and p.argv == ["solve"]:     # keep APEX out of the screenshot of the question
             self.root.withdraw()
             self.root.update()
