@@ -20,6 +20,13 @@ Without a terminal (APEX.vbs)
   tray icon. It adds one file, APEX.vbs, to your Startup folder; it starts APEX
   only when this stick is plugged in. Turning it off removes just that file.
 
+Update to the latest APEX (with Wi-Fi)
+  Windows  close APEX, then double-click  "Update APEX (Windows).bat"
+  It downloads the newest APEX from GitHub and replaces only the app files.
+  models/, data/ and keys.env stay exactly as they are. If it stops half way,
+  the stick is left as it was.
+  Mac/Linux: runtime/<this computer>/python/bin/python3 app/update.py --stick . --source <unpacked APEX>
+
 Online or offline
   No setup needed for offline: the model in models/ runs on the laptop's CPU
   (or the GPU on Apple silicon). Nothing leaves the laptop.

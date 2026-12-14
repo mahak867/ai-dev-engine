@@ -61,7 +61,8 @@ MODELS = usb_models.MODELS
 WHISPER_ASSET = r"whisper-bin-x64\.zip"
 
 LAUNCHERS = ("APEX.vbs", "Start APEX (Windows).bat", "Start APEX (Mac).command", "Start APEX quietly (Mac).command",
-             "start-apex.sh", "Get models for this laptop (Windows).bat", "Let APEX read my files (Windows).bat")
+             "start-apex.sh", "Get models for this laptop (Windows).bat", "Let APEX read my files (Windows).bat",
+             "Update APEX (Windows).bat")
 
 
 # ── pure helpers (unit-tested) ─────────────────────────────────────────────────
@@ -344,6 +345,7 @@ def add_launchers(dest: Path) -> None:
     (dest / "app").mkdir(parents=True, exist_ok=True)
     shutil.copy2(HERE / "launch.py", dest / "app" / "launch.py")
     shutil.copy2(HERE / "usb_models.py", dest / "app" / "usb_models.py")
+    shutil.copy2(HERE / "update.py", dest / "app" / "update.py")
     for name in (*LAUNCHERS, "README.txt", "keys.env.example"):
         target = dest / name
         shutil.copy2(HERE / "usb" / name, target)

@@ -2,3 +2,5 @@
 *.command text eol=lf
 *.sh text eol=lf
 *.vbs text eol=crlf
+# The updater is often downloaded on its own from GitHub, so keep its CRLF in the repo itself.
+portable/usb/Update*.bat -text
