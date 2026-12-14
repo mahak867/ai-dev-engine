@@ -166,3 +166,18 @@ def test_full_access_skips_only_app_and_site_asks(monkeypatch, capsys):
     assert cli._confirm_tty("Move 3 files to the bin?") == "no"       # risky steps still ask
     monkeypatch.setenv("APEX_PERMISSION", "ask")
     assert cli._confirm_tty("Let APEX use Notepad?") == "no"
+
+
+def test_a_file_job_is_told_apart_from_screen_computer_use():
+    # the dock hides only for computer use on the screen, which draws its own agents layer
+    assert jobs.file_job(["  Planner    planned in one go (no model needed)", "  1 new folder"])
+    assert not jobs.file_job(["APEX is using the computer (watch it work)"])
+    assert not jobs.file_job([])
+
+
+def test_code_spans_find_the_fenced_blocks():
+    from apex.desk.chat import code_spans
+    text = "Here:\n\n```python\nprint(1)\n```\n\nDone.\n```\nopen"
+    spans = code_spans(text)
+    assert [text[a:b] for a, b in spans] == ["```python\nprint(1)\n```", "```\nopen"]
+    assert code_spans("no code here") == []
