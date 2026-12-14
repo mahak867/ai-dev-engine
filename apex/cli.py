@@ -359,10 +359,20 @@ def cmd_ask(args: argparse.Namespace):
     _print_model(out["model"])
 
 
+_PICTURE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+
+
 def cmd_look(args: argparse.Namespace):
     from apex import vision
+    pictures, words = list(args.image or []), []
+    for w in args.question:                     # apex look shot.png what does this say
+        if Path(w).suffix.lower() in _PICTURE_SUFFIXES and Path(w).expanduser().is_file():
+            pictures.append(w)
+        else:
+            words.append(w)
+    args.question = words
     try:
-        parts = [vision.image_part(p) for p in (args.image or [])]
+        parts = [vision.image_part(p) for p in pictures]
         if args.screenshot:
             shot = vision.capture_screen()
             print("  " + dim(f"screenshot: {shot}"))
