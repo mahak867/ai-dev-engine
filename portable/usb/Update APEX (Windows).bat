@@ -18,7 +18,7 @@ mkdir "%WORK%" || goto failed
 echo.
 echo   Downloading the latest APEX...
 "%PY%" -I -c "import io,sys,urllib.request,zipfile;zipfile.ZipFile(io.BytesIO(urllib.request.urlopen(sys.argv[1],timeout=180).read())).extractall(sys.argv[2])" "https://codeload.github.com/mahak867/ai-dev-engine/zip/refs/heads/main" "%WORK%" || goto failed
-"%PY%" -I "%WORK%\ai-dev-engine-main\portable\update.py" --stick "%~dp0." --source "%WORK%\ai-dev-engine-main" || goto failed
+"%PY%" -I "%WORK%\ai-dev-engine-main\portable\update.py" --stick . --source "%WORK%\ai-dev-engine-main" || goto failed
 rmdir /s /q "%WORK%"
 echo.
 echo   Done. Start APEX again with APEX.vbs.
