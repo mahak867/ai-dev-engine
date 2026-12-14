@@ -38,7 +38,9 @@ subprocess.run([str(py), "-c", (
     "import random,sys;from PIL import Image,ImageFilter;random.seed(1);d=sys.argv[1];"
     "im=Image.new('RGB',(160,160));im.putdata([(random.randrange(256),)*3 for _ in range(160*160)]);"
     "im.save(d+'/a.png');im.save(d+'/a_copy.png');im.filter(ImageFilter.GaussianBlur(6)).save(d+'/soft.png')"),
-    str(work / "pics")], check=True)
+    str(work / "pics")], check=True,
+    # the bare runtime Python doesn't know the stick's packages; the launcher adds them, so do the same here
+    env={**os.environ, "PYTHONPATH": str(py.parents[1] / "site")})
 repo = work / "repo"
 repo.mkdir()
 (repo / "calc.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
