@@ -8,10 +8,13 @@ from pathlib import Path
 from typing import Any
 
 MODES = {
-    "auto": "Auto: cloud models when the internet is good, the laptop's own model when it isn't",
-    "online": "Online: cloud models (Groq)",
-    "offline": "Offline: the model on this laptop or stick, nothing leaves the machine",
+    "auto": "Auto: the coding agent on cloud models while the internet is good, the desktop assistant "
+            "on this laptop when it drops",
+    "online": "Online: the coding agent, the nine-agent team on cloud models",
+    "offline": "Offline: the desktop assistant on this laptop (files, pictures, apps, chat); nothing leaves "
+               "the machine, and it stays offline until you switch back",
 }
+ROLE_WORD = {"desktop": "desktop assistant", "coding": "coding agent"}
 PERMISSIONS = {
     "ask": "Ask: shows every change and waits for your yes",
     "edits": "Edits: moves, copies and edits files without asking; the bin, sends and payments still ask",
@@ -20,7 +23,8 @@ PERMISSIONS = {
 ONLINE_HOW_TO = ("The online version isn't set yet. Type /online https://<you>-apex.hf.space here "
                  "(it's under More too), or run: apex online https://<you>-apex.hf.space. "
                  "Setting up the Space itself: docs/online.md.")
-DEFAULTS: dict[str, Any] = {"mode": "auto", "permission": "ask", "online_url": "", "x": None, "y": None}
+DEFAULTS: dict[str, Any] = {"mode": "auto", "permission": "ask", "online_url": "", "x": None, "y": None,
+                            "before_offline": "auto"}
 
 
 def path() -> Path:
@@ -38,6 +42,8 @@ def load() -> dict[str, Any]:
         pass
     if out["mode"] not in MODES:
         out["mode"] = "auto"
+    if out["before_offline"] not in ("auto", "online"):
+        out["before_offline"] = "auto"
     if out["permission"] not in PERMISSIONS:
         out["permission"] = "ask"
     out["online_url"] = out["online_url"] or os.environ.get("APEX_ONLINE_URL", "")
@@ -71,12 +77,25 @@ def save(prefs: dict[str, Any]) -> None:
     _write(data)
 
 
+def role(prefs: dict[str, Any], net_state: str) -> str:
+    """"desktop" (offline: quick jobs on this laptop's model) or "coding" (online: the full coding agent).
+    Offline chosen by hand always wins, whatever the connection; Auto turns desktop only when the
+    internet is gone."""
+    mode = prefs.get("mode", "auto")
+    if mode == "offline" or (mode == "auto" and net_state == "offline"):
+        return "desktop"
+    return "coding"
+
+
 def job_env(prefs: dict[str, Any], net_state: str, base: dict[str, str] | None = None) -> dict[str, str]:
-    """The environment a command runs with: offline when chosen (or when Auto finds no internet)."""
+    """The environment a command runs with: offline when chosen (or when Auto finds no internet).
+    Offline is the desktop assistant, so builds use the small team on the fast local model unless
+    you picked a team size yourself."""
     env = dict(os.environ if base is None else base)
     mode = prefs.get("mode", "auto")
     if mode == "offline" or (mode == "auto" and net_state == "offline" and env.get("APEX_LOCAL_URL")):
         env["APEX_OFFLINE"] = "1"
+        env.setdefault("APEX_TEAM", "small")
     elif mode == "online":
         env.pop("APEX_OFFLINE", None)
     env["APEX_PERMISSION"] = prefs.get("permission", "ask")

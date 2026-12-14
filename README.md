@@ -296,6 +296,14 @@ the code, up to two times. The result lands in `~/APEX projects/solutions/<name>
 tests and their output. In the bar, type "solve the question on my screen"; the panel hides for a moment so
 it isn't in the screenshot. With `APEX_SANDBOX=docker` the code runs in a locked-down container instead.
 
+### Two modes: desktop assistant offline, coding agent online
+
+- **Offline** is a fast desktop assistant on the laptop's own model: files, pictures, apps, reading,
+  chat and small scripts. Builds use the small team. Press **Go offline** in the panel to switch even on
+  good Wi-Fi; APEX stays offline until you press **Go online**.
+- **Online** is the full coding agent: the nine-agent team on cloud models, for real projects and repo work.
+- **Auto** is the coding agent while the internet is good, and offers to go offline when it gets weak.
+
 ### Online: your own private copy
 
 Use APEX from anywhere without keeping it running on your laptop: your own private Hugging Face Space runs the dashboard on cloud models (Groq) with your key, behind a login token. Computer use, your folders and running generated code stay off there (`APEX_HOSTED=1`); those need the laptop. Set it up once with the steps in [docs/online.md](docs/online.md), then `apex online https://<you>-apex.hf.space` and the panel's **Online version ↗** button opens it.
