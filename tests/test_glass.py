@@ -1,0 +1,224 @@
+"""The desk window never covers the desktop: sized to what it shows, glass where the platform allows,
+and a dock-only button that folds it all away and brings it back as it was."""
+from __future__ import annotations
+
+import pytest
+
+from apex.computer import overlay
+from apex.desk import glass, prefs
+
+DOCK = (406, 98)
+BAR = (640, 46)
+PANE = (932, 488)
+PARTS = {"dock": DOCK, "bar": BAR, "pane": PANE}
+SCREENS = [(1366, 768), (1920, 1080), (2560, 1440), (1280, 720), (1024, 600), (800, 600)]
+
+
+# ── sizing ──────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("screen", SCREENS)
+def test_each_view_is_only_as_big_as_its_parts(screen):
+    sw, sh = screen
+    for view, shown in (("dock", ["dock"]), ("bar", ["dock", "bar"]), ("pane", ["dock", "bar", "pane"])):
+        w, h = glass.window_size(view, PARTS, screen)
+        assert w <= max(PARTS[p][0] for p in shown)
+        assert h <= sum(PARTS[p][1] for p in shown)
+        assert w < sw and h < sh                       # never the whole screen
+        assert w <= sw - 2 * glass.EDGE and h <= sh - 2 * glass.EDGE
+
+
+def test_dock_only_is_just_the_dock():
+    assert glass.window_size("dock", PARTS, (1920, 1080)) == DOCK
+    assert glass.window_size("bar", PARTS, (1920, 1080)) == (BAR[0], DOCK[1] + BAR[1])
+    assert glass.window_size("pane", PARTS, (1920, 1080)) == (PANE[0], DOCK[1] + BAR[1] + PANE[1])
+
+
+def test_even_huge_parts_leave_the_desktop_showing():
+    huge = {"dock": (5000, 5000), "bar": (5000, 5000), "pane": (5000, 5000)}
+    w, h = glass.window_size("pane", huge, (1366, 768))
+    assert (w, h) == (1366 - 2 * glass.EDGE, 768 - 2 * glass.EDGE)
+
+
+def test_centred_at_the_top_and_kept_on_screen():
+    assert glass.geometry("bar", PARTS, (1366, 768)) == f"640x144+{(1366 - 640) // 2}+0"
+    x, y = glass.position((932, 632), (1366, 768), centre_x=1360, top=500)
+    assert x == 1366 - 932 and y == 768 - 632            # dragged off the edge: pulled back on
+    assert glass.position((406, 98), (1366, 768), centre_x=-50) == (0, 0)
+
+
+def test_unknown_view_falls_back_to_the_bar():
+    assert glass.window_size("fullscreen", PARTS, (1920, 1080)) == glass.window_size("bar", PARTS, (1920, 1080))
+
+
+def test_pane_height_fits_short_screens():
+    assert glass.pane_height(1080, 470, 160) == 470
+    assert glass.pane_height(600, 470, 160) == 600 - 160 - 2 * glass.EDGE
+    assert glass.pane_height(300, 470, 160) == 220       # never squashed to nothing
+
+
+@pytest.mark.parametrize("screen", SCREENS)
+def test_computer_use_layer_is_never_full_screen(screen):
+    sw, sh = screen
+    w, h, left = overlay.layer_geometry(sw, sh)
+    box = overlay.dock_box(sw)
+    assert w < sw and h < sh
+    assert w <= box[2] - box[0] + 200 and h <= box[3] + overlay.STAGE_DROP + 40
+    assert left == (sw - w) // 2                         # centred
+
+
+def test_the_layer_has_no_full_screen_path_left():
+    import inspect
+    src = inspect.getsource(overlay.serve)
+    assert "winfo_screenheight()}+0+0" not in src and 'f"{sw}x{sh}' not in src
+    assert "layer_geometry(" in src
+
+
+def test_dock_constants_match_the_layer():
+    assert glass.DOCK_TOP == overlay.DOCK_TOP
+
+
+# ── folding to the dock ─────────────────────────────────────────────────────
+def test_dock_only_and_back_to_the_bar():
+    f = glass.Fold("bar")
+    assert f.dock() and f.view == "dock" and f.docked
+    assert not f.dock()                                  # already there
+    assert f.undock() and f.view == "bar"
+    assert not f.undock()
+
+
+def test_back_to_the_panel_exactly_as_it_was():
+    f = glass.Fold()
+    f.expand()
+    assert f.open
+    f.dock()
+    assert not f.open and f.view == "dock"
+    f.undock()
+    assert f.view == "pane" and f.open
+
+
+def test_escape_folds_to_the_dock_from_anywhere():
+    for start in ("bar", "pane"):
+        f = glass.Fold(start)
+        f.escape()
+        assert f.view == "dock"
+        f.toggle_dock()
+        assert f.view == start
+
+
+def test_collapse_and_expand():
+    f = glass.Fold()
+    assert not f.collapse()                               # the bar has nothing to collapse
+    assert f.expand() and f.view == "pane"
+    assert not f.expand()
+    assert f.collapse() and f.view == "bar"
+    f.dock()
+    assert f.expand() and f.view == "pane"               # a question from a job opens it from the dock too
+    f.dock()
+    f.undock()
+    assert f.view == "pane"
+
+
+def test_starting_folded_comes_back_to_the_bar():
+    f = glass.Fold("dock")
+    assert f.docked
+    f.undock()
+    assert f.view == "bar"
+    assert glass.Fold("nonsense").view == "bar"
+
+
+def test_chevron_sits_on_the_dock_clear_of_the_agents():
+    from apex.desk import agents_chat as ac
+    from apex.desk.ui import DOCK_W
+    width = 932
+    x0, y0, x1, y1 = glass.chevron_box(width, DOCK_W)
+    assert (width - DOCK_W) / 2 < x0 < x1 <= (width + DOCK_W) / 2
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    assert glass.on_chevron(cx, cy, width, DOCK_W)
+    assert ac.dock_agent_at(cx, cy, width, DOCK_W) == ""
+    for x in range(int(x0), int(x1) + 1):
+        assert ac.dock_agent_at(x, cy, width, DOCK_W) == ""
+    assert not glass.on_chevron(width / 2, cy, width, DOCK_W)
+
+
+def test_last_view_is_remembered(tmp_path, monkeypatch):
+    monkeypatch.setenv("APEX_MEMORY_DIR", str(tmp_path / "memory"))
+    p = prefs.load()
+    assert p["view"] == "bar"
+    p["view"] = "dock"
+    prefs.save(p)
+    assert prefs.load()["view"] == "dock"
+    prefs.path().write_text('{"view": "fullscreen"}', encoding="utf-8")
+    assert prefs.load()["view"] == "bar"
+
+
+# ── the glass: every window call is optional ────────────────────────────────
+class TclError(Exception):
+    """Stands in for tkinter.TclError (this test runs without Tk)."""
+
+
+class FakeRoot:
+    def __init__(self, refuse: tuple[str, ...] = ()) -> None:
+        self.refuse, self.calls = refuse, []
+
+    def attributes(self, name, value):
+        if name in self.refuse or "*" in self.refuse:
+            raise TclError(f'bad attribute "{name}"')
+        self.calls.append((name, value))
+
+
+def test_windows_gets_alpha_and_a_click_through_key():
+    r = FakeRoot()
+    done = glass.apply(r, alpha=glass.ALPHA_PANE, key="#010203", platform="win32")
+    assert done == {"transparentcolor": True, "alpha": True}
+    assert ("-transparentcolor", "#010203") in r.calls and ("-alpha", glass.ALPHA_PANE) in r.calls
+
+
+def test_mac_gets_a_clear_window_and_alpha():
+    r = FakeRoot()
+    assert glass.apply(r, alpha=0.9, key="#010203", platform="darwin") == {"transparent": True, "alpha": True}
+    assert ("-transparentcolor", "#010203") not in r.calls
+
+
+def test_linux_without_alpha_never_fails():
+    r = FakeRoot(refuse=("*",))
+    assert glass.apply(r, alpha=0.9, key="#010203", platform="linux") == {"alpha": False}
+    assert glass.apply(r, alpha=0.9, key="#010203", platform="win32") == {"transparentcolor": False, "alpha": False}
+    assert glass.apply(r, alpha=0.9, platform="darwin") == {"transparent": False, "alpha": False}
+
+
+def test_alpha_stays_readable():
+    r = FakeRoot()
+    glass.apply(r, alpha=0.01, platform="linux")
+    glass.apply(r, alpha=7, platform="linux")
+    assert r.calls == [("-alpha", 0.3), ("-alpha", 1.0)]
+    assert 0.88 <= glass.ALPHA_PANE <= 0.95 and glass.ALPHA_DOCK >= glass.ALPHA_PANE
+
+
+def test_window_background():
+    assert glass.window_bg("win32", "#010203", "#0b0c18", False) == "#010203"
+    assert glass.window_bg("darwin", "#010203", "#0b0c18", True) == "systemTransparent"
+    assert glass.window_bg("darwin", "#010203", "#0b0c18", False) == "#0b0c18"
+    assert glass.window_bg("linux", "#010203", "#0b0c18", True) == "#0b0c18"
+
+
+def test_desk_and_layer_only_touch_alpha_through_the_guard():
+    import inspect
+
+    from apex.desk import ui
+    for src in (inspect.getsource(ui), inspect.getsource(overlay.serve)):
+        assert '"-alpha"' not in src and '"-transparentcolor"' not in src and '"-transparent"' not in src
+
+
+# ── drawing helpers ─────────────────────────────────────────────────────────
+def test_sheen_fades_into_the_glass_inside_the_corners():
+    rows = glass.sheen(200, 14, 20, glass.GLASS_TOP, glass.GLASS)
+    assert len(rows) == 20 and rows[0][3] == glass.GLASS_TOP
+    assert rows[-1][3] == glass.blend(glass.GLASS_TOP, glass.GLASS, 19 / 20)
+    assert rows[0][0] > rows[3][0] > rows[13][0] >= 1        # the top rows are pulled in by the rounded corner
+    assert all(0 <= x0 < x1 <= 200 for x0, _, x1, _ in rows)
+
+
+def test_blend_and_rounded():
+    assert glass.blend("#000000", "#ffffff", 0.5) == "#808080"
+    assert glass.blend("#102030", "#102030", 0.3) == "#102030"
+    pts = glass.rounded(0, 0, 100, 40, 14)
+    assert len(pts) == 24 and min(pts[0::2]) == 0 and max(pts[0::2]) == 100 and max(pts[1::2]) == 40
