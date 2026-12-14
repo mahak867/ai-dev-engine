@@ -6,7 +6,7 @@ Deploy the dashboard + server to a Hugging Face Space (Docker SDK).
     export HF_TOKEN=hf_...            # a token with write access
     python scripts/deploy_hf_space.py --space <your-hf-username>/apex-society
 
-Uploads only what the container needs, with deploy/hf-space/README.md as the
+Uploads only what the container needs, with deploy/hf-demo/README.md as the
 Space card. Never uploads .env or secrets. The Space holds no provider keys:
 visitors use the demo replay or their own key.
 """
@@ -46,7 +46,7 @@ def main() -> int:
                 shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
             else:
                 shutil.copy2(src, dst)
-        shutil.copy2(ROOT / "deploy" / "hf-space" / "README.md", stage / "README.md")
+        shutil.copy2(ROOT / "deploy" / "hf-demo" / "README.md", stage / "README.md")
         leaked = [p for p in stage.rglob("*") if p.name == ".env" or p.name.startswith(".env.")]
         assert not leaked, f"refusing to upload {leaked}"
 

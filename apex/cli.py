@@ -1412,6 +1412,15 @@ def cmd_desk(args: argparse.Namespace):
     return ui.main(port=args.port or int(os.environ.get("APEX_PORT", "8000")))
 
 
+def cmd_online(args: argparse.Namespace):
+    """Show or set where your online APEX lives (the panel's "Online version" button)."""
+    from apex.desk import online
+    code, msg = online.run(args.url, clear=args.clear, open_it=args.open)
+    print(msg, file=sys.stderr if code else sys.stdout)
+    if code:
+        sys.exit(code)
+
+
 def doctor_report() -> list[tuple[str, bool, str]]:
     """(check, ok, detail) rows describing what this install can do."""
     import importlib.util
@@ -1785,6 +1794,11 @@ Examples:
     desk = sub.add_parser("desk", help="Open the command bar under the dock (no browser needed)")
     desk.add_argument("--port", type=int, default=None, help="Port of the dashboard it opens on request")
     desk.set_defaults(func=cmd_desk)
+    onl = sub.add_parser("online", help="Show or set the address of your online APEX (the panel's Online version button)")
+    onl.add_argument("url", nargs="?", default=None, help="https://<you>-apex.hf.space (https only)")
+    onl.add_argument("--clear", action="store_true", help="Forget the address")
+    onl.add_argument("--open", action="store_true", help="Open it in your browser too")
+    onl.set_defaults(func=cmd_online)
     mcp = sub.add_parser("mcp", help="Start the MCP server (extra args are passed through, e.g. --http)")
     mcp.set_defaults(func=None)
     ev = sub.add_parser("eval", help="Single agent vs society benchmark (extra args passed through)")
