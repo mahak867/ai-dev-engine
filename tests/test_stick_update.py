@@ -101,3 +101,12 @@ def test_no_runtime_says_so(tmp_path):
     s.mkdir()
     with pytest.raises(SystemExit, match="no runtime"):
         update.main(["--stick", str(s), "--source", str(ROOT)])
+
+
+def test_updater_bat_passes_the_stick_as_its_own_folder():
+    # After `cd /d "%~dp0"`, Windows recomputes %~dp0 against the new folder when the
+    # bat was started by a relative path, so the stick must be passed as "." instead.
+    bat = (ROOT / "portable" / "usb" / "Update APEX (Windows).bat").read_bytes().decode()
+    line = next(x for x in bat.splitlines() if "update.py" in x)
+    assert "--stick . " in line and "%~dp0" not in line
+    assert b"\r\n" in (ROOT / "portable" / "usb" / "Update APEX (Windows).bat").read_bytes()

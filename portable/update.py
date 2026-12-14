@@ -105,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
     runtime = stick / "runtime" / plat
     python = runtime / "python" / ("python.exe" if plat.startswith("win") else "bin/python3")
     if not python.is_file():
-        raise SystemExit(f"  This stick has no runtime for {plat} yet, so there is nothing to update here. "
+        raise SystemExit(f"  This stick ({stick}) has no runtime for {plat} yet, so there is nothing to update here. "
                          "Fill it first with portable/prepare.py (see README.txt).")
     install_package(python, runtime, source, list(prep.platform_extras(plat)))
     copied = copy_launchers(stick, source, tuple(prep.LAUNCHERS))
