@@ -67,6 +67,25 @@ class Chat:
         self.history.clear()
 
 
+def code_spans(text: str) -> list[tuple[int, int]]:
+    """Where the fenced code blocks of an answer are, as (start, end) character offsets with the
+    fence lines included, so the panel can show them as code. A fence left open runs to the end."""
+    spans: list[tuple[int, int]] = []
+    start: int | None = None
+    pos = 0
+    for line in text.splitlines(keepends=True):
+        if line.lstrip().startswith("```"):
+            if start is None:
+                start = pos
+            else:
+                spans.append((start, pos + len(line.rstrip("\r\n"))))
+                start = None
+        pos += len(line)
+    if start is not None:
+        spans.append((start, len(text.rstrip("\r\n"))))
+    return spans
+
+
 def _provider(model: str, env: dict[str, str] | None) -> Any:
     """A provider that sees the bar's online/offline choice for this one question."""
     from apex.ai.provider import LLMProvider

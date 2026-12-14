@@ -40,6 +40,11 @@ def parse_line(raw: str) -> Event:
     return Event("line", line)
 
 
+def file_job(lines: list[str]) -> bool:
+    """True once a computer job turned out to be a file job done in one go (no screen, no agents layer)."""
+    return any("planned in one go" in line for line in lines)
+
+
 def output_folder(lines: list[str]) -> str | None:
     """The folder a build wrote, from its "Output:" line."""
     for line in reversed(lines):

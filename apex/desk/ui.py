@@ -240,8 +240,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
     def _draw_dock(self) -> None:
         cv, now = self.cv, time.monotonic()
         cv.delete("all")
-        hide = self.job is not None and self.job.running and self.job_mode == "computer"
-        if not hide:            # while computer use runs, its own layer shows the dock and the agents
+        if not self._screen_job():      # while computer use drives the screen, its own layer shows the dock
             x0 = (self._width() - DOCK_W) / 2
             x1, y0, y1 = x0 + DOCK_W, DOCK_TOP, DOCK_TOP + DOCK_H
             r = 16
@@ -425,6 +424,8 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             self._activity("Planner", "answering in the chat")
             self.now.configure(text="Answering your question")
             self._say_who("APEX", "apex")
+            self.out.mark_set("answer", "end-1c")
+            self.out.mark_gravity("answer", "left")
             self.answering = True
             self.chat.send(text, self._env())
             self.status.configure(text="thinking…", fg=ACCENT)
@@ -456,10 +457,14 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
 
     def _step_aside(self) -> None:
         """Get out of the way of the mouse while computer use drives the screen (file jobs never need to)."""
-        job = self.job
-        if job is not None and job.running and not job.waiting and not any(
-                "planned in one go" in line for line in job.lines):
+        if self._screen_job() and self.job is not None and not self.job.waiting:
             self.root.withdraw()
+
+    def _screen_job(self) -> bool:
+        """Computer use on the screen is running. A file job done in one go isn't one: it has no agents
+        layer of its own, so the dock stays (it used to vanish while the file job waited for a yes)."""
+        job = self.job
+        return job is not None and job.running and self.job_mode == "computer" and not jobs.file_job(job.lines)
 
     def _poll(self) -> None:
         while True:                                       # the chat
@@ -473,6 +478,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
                 self._append(f"\n{piece.text}", "bad")
             else:
                 self._append("\n")
+                self._style_code()
                 self.answering = False
                 self.status.configure(text="", fg=MUTED)
                 self.now.configure(text="Ready")
@@ -617,6 +623,16 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
     def _say_apex(self, text: str, tag: str = "") -> None:
         self._say_who("APEX", "apex")
         self._append(text + "\n", tag)
+
+    def _style_code(self) -> None:
+        """Fenced code in the answer that just finished gets the code style (monospace, shaded)."""
+        o = self.out
+        try:
+            text = o.get("answer", "end-1c")
+        except self.tk.TclError:          # New chat cleared it meanwhile
+            return
+        for start, end in chat_mod.code_spans(text):
+            o.tag_add("code", f"answer + {start} chars", f"answer + {end} chars")
 
     def _append(self, text: str, tags: Any = "") -> None:
         o = self.out

@@ -350,3 +350,11 @@ def test_bar_long_typed_problem():
 ])
 def test_bar_other_routes_still_work(text, mode):
     assert route.guess(text) == mode
+
+
+def test_cli_does_not_say_tests_pass_when_there_were_none(coder, tmp_path, capsys, monkeypatch):
+    coder[1].append("```python solution.py\ndef solve():\n    return 1\n```")   # code only, no tests
+    assert _cli(monkeypatch, "add", "--output", str(tmp_path)) == 0
+    out = capsys.readouterr().out
+    assert "Tests pass" not in out
+    assert "The code runs" in out and "No tests came with it" in out
