@@ -2,7 +2,7 @@ APEX on a USB stick
 ===================
 
 Start it
-  Windows  double-click  "Start APEX (Windows).bat"
+  Windows  double-click  APEX.vbs   (no black window; or "Start APEX (Windows).bat")
   macOS    double-click  "Start APEX (Mac).command"
            (first time: right-click > Open if macOS asks)
   Linux    run           ./start-apex.sh
@@ -11,6 +11,14 @@ A window opens, the local models load (10 to 60 seconds from a USB stick), and
 the APEX dashboard opens in your browser. APEX picks models for this laptop's
 RAM: a main model for planning, code and review, and a fast one for docs. Leave the window open while you work;
 close it or press Ctrl+C to stop.
+
+Without a terminal (APEX.vbs)
+  APEX.vbs starts everything with no console window and writes its messages to
+  data\logs\launcher.log. Close the APEX panel, or Quit on the APEX icon by the
+  clock, to stop it. Mac: "Start APEX quietly (Mac).command".
+  Start with Windows: off unless you turn it on, in the panel's More menu or the
+  tray icon. It adds one file, APEX.vbs, to your Startup folder; it starts APEX
+  only when this stick is plugged in. Turning it off removes just that file.
 
 Online or offline
   No setup needed for offline: the model in models/ runs on the laptop's CPU

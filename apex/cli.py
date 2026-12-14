@@ -1421,6 +1421,21 @@ def cmd_online(args: argparse.Namespace):
         sys.exit(code)
 
 
+def cmd_autostart(args: argparse.Namespace):
+    """Start APEX when you sign in: on, off, or show whether it is (off unless you turn it on)."""
+    from apex.desk import autostart
+    try:
+        if args.action == "on":
+            print(autostart.set_enabled(True))
+        elif args.action == "off":
+            print(autostart.set_enabled(False))
+        else:
+            print(autostart.status())
+    except OSError as e:
+        print(f"Couldn't change {autostart.label()}: {e}")
+        sys.exit(1)
+
+
 def doctor_report() -> list[tuple[str, bool, str]]:
     """(check, ok, detail) rows describing what this install can do."""
     import importlib.util
@@ -1799,6 +1814,10 @@ Examples:
     onl.add_argument("--clear", action="store_true", help="Forget the address")
     onl.add_argument("--open", action="store_true", help="Open it in your browser too")
     onl.set_defaults(func=cmd_online)
+
+    ast = sub.add_parser("autostart", help="Start APEX when you sign in: apex autostart on | off | status")
+    ast.add_argument("action", nargs="?", choices=["on", "off", "status"], default="status")
+    ast.set_defaults(func=cmd_autostart)
     mcp = sub.add_parser("mcp", help="Start the MCP server (extra args are passed through, e.g. --http)")
     mcp.set_defaults(func=None)
     ev = sub.add_parser("eval", help="Single agent vs society benchmark (extra args passed through)")
