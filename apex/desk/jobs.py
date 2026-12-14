@@ -49,6 +49,51 @@ def output_folder(lines: list[str]) -> str | None:
     return None
 
 
+AGENT_NAMES = ("Planner", "Architect", "Coder", "Debugger", "SelfHealer", "Reviewer", "DocWriter", "Memory",
+               "Executor", "System")
+_ALIASES = {"healer": "SelfHealer", "selfhealer": "SelfHealer", "docs": "DocWriter"}
+_AGENT_RE = re.compile(
+    r"^\s*(?:\d{2}:\d{2}:\d{2}\s+)?"            # the time the line was printed
+    r"(?:\[(?P<b>[A-Za-z]+)\]\s*(?:[a-z]+:\s*)?"    # [Planner] running: ...
+    r"|[^A-Za-z\s]*\s*(?P<n>[A-Za-z]+)\s+[^\w\s]?\s*)"  # 🗺  Planner   ⟳  ...
+    r"(?P<msg>.*)$")
+
+
+def _agent(name: str | None) -> str:
+    if not name:
+        return ""
+    low = name.lower()
+    for a in AGENT_NAMES:
+        if a.lower() == low:
+            return a
+    return _ALIASES.get(low, "")
+
+
+def agent_of(line: str) -> tuple[str, str]:
+    """("Coder", "writing app.py") for a line an agent printed, ("", line) for anything else."""
+    m = _AGENT_RE.match(_ANSI.sub("", line))
+    if m:
+        name = _agent(m.group("b") or m.group("n"))
+        if name:
+            return name, m.group("msg").strip()
+    return "", line.strip()
+
+
+def result_lines(lines: list[str], limit: int = 40) -> list[str]:
+    """What a finished command said, without the agents' progress lines, blank runs or rules."""
+    out: list[str] = []
+    for raw in lines:
+        line = _ANSI.sub("", raw).rstrip()
+        if line.startswith(ASK_MARK) or agent_of(line)[0] or set(line.strip()) <= set("─-═= "):
+            continue
+        if not line.strip() and (not out or not out[-1]):
+            continue
+        out.append(line)
+    while out and not out[-1]:
+        out.pop()
+    return out[-limit:]
+
+
 class Job:
     """One running command. Read ``events`` from the UI thread; it never blocks."""
 
