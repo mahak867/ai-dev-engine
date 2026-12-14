@@ -230,9 +230,19 @@ apex serve                    # or: GROQ_API_KEY=gsk_... docker compose up
 
 A live isometric office: each agent is a tiny worker who walks over to hand off work, talks in speech bubbles, and lights up the server racks when the sandbox runs. Click a worker to inspect their activity and token usage; click the floor to send them somewhere. After a run, a timeline shows who worked when (rejections outlined in red) with a scrubber to step through every event, and each agent's share of tokens is drawn as a bar. Tick **demo replay** to watch a run with no API key.
 
+### The bar under the dock (no browser)
+
+```bash
+apex desk
+```
+
+The nine agents sit in a dock at the top of the screen with a command bar under it. Type what you want and press Enter: the bar guesses whether it's a question, a build, a computer-use job, a web page to browse, research, a file search or a file to explain (the chip on the left shows its guess; click it or press Tab to choose). A pane opens under the bar with the output as it arrives, and when computer use asks before a delete, a send or a new app, the question shows there with Yes and No buttons. Stop, Open folder, Copy and Dashboard sit underneath. `/log`, `/models`, `/undo`, `/backups`, `/memory`, `/folders` and `/doctor` show the same panels as the dashboard; `/dashboard` opens the full office in the browser; `/help` lists everything. Esc folds the pane away. The USB launchers open the bar instead of the browser (`--browser` brings the old way back).
+
+![The APEX bar with a computer-use question](docs/img/desk.png)
+
 ### From a USB stick, on any laptop
 
-APEX can live on a USB stick with its own Python, its own local model and launchers for Windows, macOS and Linux. Plug it into any laptop, double-click, and the dashboard opens: no install, no admin rights, no internet needed.
+APEX can live on a USB stick with its own Python, its own local model and launchers for Windows, macOS and Linux. Plug it into any laptop, double-click, and the APEX bar opens at the top of the screen: no install, no admin rights, no internet needed.
 
 ```bash
 # once, on a machine with internet (Python 3.10+); fills the stick for all four platforms
@@ -448,6 +458,7 @@ apex/
   security.py            path containment, no-shell exec, redaction
   syntax_check.py        static syntax validation
   server.py · web/       FastAPI + WebSocket backend and the live office dashboard
+  desk/                  the bar under the dock: routes what you type, runs it, shows the pane
   mcp_sdk.py             MCP server (official SDK; stdio and Streamable HTTP)
   evals/                 30-task benchmark, independent scoring, bootstrap statistics
 portable/                USB build script, launchers, the stdlib launcher (launch.py) and model line-up (usb_models.py)

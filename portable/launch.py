@@ -421,7 +421,9 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(errors="replace")
     ap = argparse.ArgumentParser(description="Start APEX from this folder")
     ap.add_argument("--offline", action="store_true", help="never use cloud models, even with keys")
-    ap.add_argument("--no-browser", action="store_true", help="don't open the dashboard")
+    ap.add_argument("--no-browser", action="store_true", help="don't open the dashboard or the bar")
+    ap.add_argument("--browser", action="store_true",
+                    help="open the dashboard in the browser instead of the command bar under the dock")
     ap.add_argument("--model", help="GGUF file in models/ to load instead of the default")
     ap.add_argument("--main", help="model key to use as the main model, e.g. qwen3-coder-30b-a3b")
     ap.add_argument("--no-fast", action="store_true", help="run only the main model (saves RAM)")
@@ -496,6 +498,7 @@ def main(argv: list[str] | None = None) -> int:
     fast: subprocess.Popen | None = None
     server: subprocess.Popen | None = None
     whisper: subprocess.Popen | None = None
+    desk: subprocess.Popen | None = None
     try:
         models_dir = ROOT / "models"
         binary = find_llama_server(runtime / "llama")
@@ -640,13 +643,32 @@ def main(argv: list[str] | None = None) -> int:
                     return 1
             return 0
         if not args.no_browser:
-            webbrowser.open(url)
+            desk = None if args.browser else open_desk(python, env, data, port)
+            if desk is None:
+                webbrowser.open(url)
+            else:
+                say("The APEX bar is at the top of your screen. Type /dashboard in it for the full dashboard.")
         say("Leave this window open while you use APEX. Press Ctrl+C to stop.\n")
         return server.wait()
     except KeyboardInterrupt:
         return 0
     finally:
-        stop(server, fast, llama, whisper)
+        stop(desk, server, fast, llama, whisper)
+
+
+def open_desk(python: Path, env: dict, cwd: Path, port: int) -> subprocess.Popen | None:
+    """Start the command bar under the dock. None when it can't run here (no Tk), so the caller
+    falls back to the browser dashboard."""
+    try:
+        desk = subprocess.Popen([str(python), "-m", "apex", "desk", "--port", str(port)], env=env, cwd=str(cwd))
+    except OSError:
+        return None
+    try:
+        code = desk.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        return desk          # still open after 3 seconds: the window is up
+    say(f"The APEX bar couldn't open (exit code {code}), so the dashboard opens in your browser.")
+    return None
 
 
 if __name__ == "__main__":
