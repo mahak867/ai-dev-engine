@@ -47,6 +47,7 @@ TOOLS: dict[str, tuple[list[str], str]] = {
 }
 DASHBOARD = "/dashboard"
 HELP = "/help"
+ONLINE = "/online"   # /online shows the online version's address, /online https://... sets it
 
 _BUILD_VERBS = r"(?:build|make|create|generate|write|code|scaffold)"
 _BUILD_THINGS = (r"(?:app|application|script|tool|page|website|site|api|program|cli|function|bot|game|"
@@ -124,6 +125,8 @@ def plan(text: str, chosen: str | None = None, *, projects: Path | None = None) 
         if word in TOOLS:
             argv, title = TOOLS[word]
             return Plan("tool", list(argv), title)
+        if word == ONLINE:
+            return Plan("tool", ["online", *rest.split()[:1]], "The online version's address")
         named = word[1:]
         if named in MODES:
             return plan(rest, named, projects=projects) if rest else Plan(named, error=MODES[named].hint)
@@ -193,6 +196,7 @@ def help_text() -> str:
     lines += [f"  {m.label:<9} {m.hint}" for m in MODES.values()]
     lines += ["", "Start with a slash to pick for yourself, for example /build a word counter.", ""]
     lines += [f"  {k:<11} {v[1]}" for k, v in TOOLS.items()]
-    lines += [f"  {DASHBOARD:<11} The full dashboard, in your browser", "",
+    lines += [f"  {DASHBOARD:<11} The full dashboard, in your browser",
+              f"  {ONLINE:<11} Show or set the online version's address: /online https://you-apex.hf.space", "",
               "Keys: Enter runs, Tab changes the mode, Esc folds the pane away."]
     return "\n".join(lines)

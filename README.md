@@ -283,6 +283,10 @@ the code, up to two times. The result lands in `~/APEX projects/solutions/<name>
 tests and their output. In the bar, type "solve the question on my screen"; the panel hides for a moment so
 it isn't in the screenshot. With `APEX_SANDBOX=docker` the code runs in a locked-down container instead.
 
+### Online: your own private copy
+
+Use APEX from anywhere without keeping it running on your laptop: your own private Hugging Face Space runs the dashboard on cloud models (Groq) with your key, behind a login token. Computer use, your folders and running generated code stay off there (`APEX_HOSTED=1`); those need the laptop. Set it up once with the steps in [docs/online.md](docs/online.md), then `apex online https://<you>-apex.hf.space` and the panel's **Online version ↗** button opens it.
+
 ### Talk to the agents
 
 Put an agent's name after `@` in the chat to ask it directly. Each one answers in its own role, with its own model, under its own name and colour:
@@ -491,6 +495,7 @@ Generated code and model output are untrusted (OWASP LLM05 / LLM06).
 | `APEX_HOST` / `APEX_PORT` / `APEX_API_TOKEN` | Server bind address and bearer token |
 | `APEX_ALLOWED_HOSTS` / `APEX_ALLOWED_ORIGINS` | Host and Origin allowlists (`.hf.space` and `https://*.hf.space` wildcards) |
 | `APEX_PUBLIC_DEMO` / `APEX_RUNS_PER_HOUR` | Public demo mode and its per-visitor run limit |
+| `APEX_HOSTED` | `1` = your private online copy ([docs/online.md](docs/online.md)): needs `APEX_API_TOKEN`, turns off computer use, your folders and the sandbox |
 | `APEX_MAX_CONCURRENT_JOBS` / `APEX_MAX_TASK_CHARS` | Server limits (2 / 500) |
 
 Deploy the public demo to a Hugging Face Space with `HF_TOKEN=hf_... python scripts/deploy_hf_space.py --space <you>/apex-society`.

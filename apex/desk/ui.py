@@ -766,13 +766,12 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
 
     # ── the browser dashboard and the online version ────────────────────────
     def _open_online(self) -> None:
-        url = str(self.prefs.get("online_url") or "")
+        url = str(prefs.load().get("online_url") or "")   # fresh: `apex online URL` may have just set it
         if prefs.is_safe_url(url):
             webbrowser.open(url)
         else:
             self._expand()
-            self._say_apex("The online version isn't set up on this laptop yet. Put its address in "
-                           f"{prefs.path()} as online_url, or set APEX_ONLINE_URL.", "muted")
+            self._say_apex(prefs.ONLINE_HOW_TO, "muted")
 
     def _open_dashboard(self) -> None:
         url = f"http://localhost:{self.port}"
