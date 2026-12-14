@@ -6,6 +6,15 @@ from collections.abc import Iterator
 
 from apex.agents.core import Agent, AgentResult, log
 
+# How many files to write, by the size of the job (apex/team.py).
+SMALL_JOB = """This is a small job: write only the files the plan names, and nothing it rules out.
+Add requirements.txt only for packages outside the standard library."""
+BIG_JOB = """Include package.json/requirements.txt with all dependencies.
+IMPORTANT: Keep each file focused and concise so you can complete ALL files
+within the token budget. Prioritize completing every file over making any
+single file exhaustive — a working set of 8-12 complete files beats 3 huge
+ones cut off mid-generation."""
+
 # Added to the prompt when an answer came back with no files the parser could read.
 FORMAT_REMINDER = """
 
@@ -65,12 +74,8 @@ Architecture Plan:
 {plan_str}
 
 Generate {'all' if batch == 'all' else f'batch {batch}'} production-ready files.
-Include package.json/requirements.txt with all dependencies.
 Make it fully functional — no mocks, no stubs.
-IMPORTANT: Keep each file focused and concise so you can complete ALL files
-within the token budget. Prioritize completing every file over making any
-single file exhaustive — a working set of 8-12 complete files beats 3 huge
-ones cut off mid-generation."""
+{SMALL_JOB if context.get("team") == "small" else BIG_JOB}"""
 
         msgs = self._messages(self.SYSTEM, prompt)
         try:

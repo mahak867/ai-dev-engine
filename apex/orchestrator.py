@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from apex import team as team_mod
 from apex import telemetry
 from apex.agents.base import (
     AgentResult,
@@ -188,7 +189,6 @@ class Orchestrator:
         """Size the job and pick the agents it needs, so a small script costs about one agent."""
         from dataclasses import replace
 
-        from apex import team as team_mod
         team = team_mod.plan(run.request, self.team_choice)
         if skip_review and team.review_rounds:
             team = replace(team, review_rounds=0)
@@ -256,8 +256,8 @@ class Orchestrator:
 
         team = run.team
         if team is not None and not team.planner and not team.architect:
-            from apex.team import SMALL_PLAN
-            ctx["plan"] = SMALL_PLAN
+            from apex.team import small_plan
+            ctx["plan"] = small_plan(run.request)
             return
         use_arch = team is None or team.architect
         self._emit("Planner", "running", "Analyzing requirements in parallel..." if use_arch
@@ -309,6 +309,16 @@ class Orchestrator:
             return
         result = self.coder.run(run.ctx)
         run.files.update(result.files)
+        missing = team_mod.missing_deliverable(run.request, list(run.files)) if result.success else None
+        if missing:
+            # The request names what it wants; ask once more rather than hand on a project without it.
+            self._emit("Coder", "running", f"No {missing} yet — writing it now...")
+            ctx = {**run.ctx, "plan": f"{run.ctx.get('plan', '')}\n\nThe request asks for an {missing}, and none "
+                                      f"was written. Write it now, complete, as its own file."}
+            again = self.coder.run(ctx)
+            if again.success:
+                run.files.update(again.files)
+                result = again if not result.files else result
         count = len(run.files)
         if not result.success:
             self._emit("Coder", "error", f"Coder failed: {result.error}")
@@ -587,6 +597,11 @@ class Orchestrator:
             mem.add_lesson(f"Model proposed {len(rejected)} path(s) outside the project; they were dropped")
         self.memory.save(mem)
 
+        missing = None if self.dry_run else team_mod.missing_deliverable(run.request, list(run.files))
+        if missing:
+            self._emit("System", "error", f"The project has no {missing}, which the request asked for. "
+                                          f"The files are in {run.out.name}/, but treat the build as unfinished.")
+            mem.add_lesson(f"Build ended without an {missing}")
         self._emit("System", "complete", f"Project ready: {run.out.name}/")
         self._emit("System", "done", f"complete — {len(run.files)} files generated",
                    {"quality_score": score, "files": len(run.files), "usage": usage,

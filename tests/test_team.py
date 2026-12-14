@@ -115,3 +115,71 @@ def test_fast_local_model_only_offline(monkeypatch):
     monkeypatch.setenv("APEX_MODEL_CODER", "ollama/qwen3-coder")
     monkeypatch.setattr(router, "smart_cascade", lambda kind="auto": [provider.LOCAL_MODEL])
     assert orch._fast_local_model() is None
+
+
+# The three builds that ran out of time or failed in the overnight stick run are small jobs now.
+@pytest.mark.parametrize("request_text", [
+    "a single HTML page with a counter button and a reset button",
+    "a Python command-line tool that counts the words in a text file",
+    "a Python script that reads a CSV of sales and prints the total per month",
+    "a Python script that prints the first ten square numbers",
+])
+def test_overnight_builds_are_small(request_text):
+    assert team.size_of(request_text)[0] == "small"
+
+
+def test_a_single_page_app_is_not_a_single_page():
+    assert team.size_of("a single page app in React with a login")[0] == "large"
+
+
+def test_a_web_page_gets_a_page_plan_and_a_script_gets_a_script_plan():
+    assert "index.html" in team.small_plan("a single HTML page with a counter button")
+    assert "No server" in team.small_plan("a single HTML page with a counter button")
+    assert team.small_plan("a python script that prints squares") == team.SMALL_PLAN
+
+
+@pytest.mark.parametrize("request_text,files,missing", [
+    ("a single HTML page with a counter button", ["README.md", "app.py"], "HTML page"),
+    ("a single HTML page with a counter button", ["index.html"], None),
+    ("a python script that prints squares", ["main.py"], None),
+    ("a React dashboard with buttons", ["src/App.tsx"], None),
+])
+def test_missing_deliverable(request_text, files, missing):
+    assert team.missing_deliverable(request_text, files) == missing
+
+
+def test_page_build_writes_the_page_when_the_first_answer_has_none(monkeypatch, tmp_path):
+    """The overnight failure: the first answer had no page. APEX asks once more for it."""
+    from apex.ai import provider
+    answers = iter([
+        "```python\n# file: app.py\nprint('a server nobody asked for')\n```",
+        "```html\n<!-- file: index.html -->\n<button id=b>0</button><button id=r>reset</button>\n```",
+    ])
+    prompts = []
+
+    def respond(messages):
+        prompts.append(messages[-1]["content"])
+        return next(answers)
+
+    provider.set_fake_responder(respond)
+    monkeypatch.setenv("APEX_MODEL", "fake/canned")
+    try:
+        orch, events, out = _run(tmp_path, "a single HTML page with a counter button and a reset button")
+    finally:
+        provider.set_fake_responder(None)
+    assert orch.last_team.size == "small"
+    assert "index.html" in orch.last_run.files
+    assert "index.html" in prompts[0] and "No server" in prompts[0]
+    assert "The request asks for an HTML page" in prompts[1]
+    assert not [m for a, s, m in events if s == "error" and "has no" in m]
+
+
+def test_a_page_build_that_never_writes_the_page_says_so(monkeypatch, tmp_path):
+    from apex.ai import provider
+    provider.set_fake_responder(lambda m: "```python\n# file: app.py\nprint(1)\n```")
+    monkeypatch.setenv("APEX_MODEL", "fake/canned")
+    try:
+        _, events, _ = _run(tmp_path, "a single HTML page with a counter button")
+    finally:
+        provider.set_fake_responder(None)
+    assert any(s == "error" and "The project has no HTML page" in m for a, s, m in events)
