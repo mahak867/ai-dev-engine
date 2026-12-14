@@ -96,14 +96,15 @@ def explain(path: str, model: str = "auto", *, check_allowed: bool = True) -> di
     return {"path": str(p), "explanation": answer, "model": used}
 
 
-def git_diff(repo: str | os.PathLike, staged: bool = False) -> str:
+def git_diff(repo: str | os.PathLike, staged: bool = False, only: list[str] | None = None) -> str:
     args = ["git", "diff", "--no-color", "--no-ext-diff", "-U3"]
-    res = security.run_argv(args + (["--staged"] if staged else []), cwd=repo, timeout=30)
+    tail = (["--", *only] if only else [])
+    res = security.run_argv(args + (["--staged"] if staged else []) + tail, cwd=repo, timeout=30)
     if res.returncode != 0:
         raise ValueError((res.error or res.stdout or "git diff failed").strip()[:400])
     out = res.stdout
     if not staged and not out.strip():                 # nothing unstaged: look at the staged changes
-        res = security.run_argv(args + ["--staged"], cwd=repo, timeout=30)
+        res = security.run_argv(args + ["--staged"] + tail, cwd=repo, timeout=30)
         out = res.stdout if res.returncode == 0 else ""
     return out
 
@@ -132,9 +133,27 @@ def _repo(repo: str | os.PathLike, check_allowed: bool) -> Path:
     return folder_list.resolve_allowed(repo, want_dir=True) if check_allowed else Path(repo).resolve()
 
 
+def _target(repo: str | os.PathLike, check_allowed: bool) -> tuple[Path, list[str] | None]:
+    """The git folder to diff, and the one file to limit it to when a file was given."""
+    p = Path(repo).expanduser()
+    if p.is_file():
+        folder = _repo(p.parent, check_allowed)
+        only: list[str] | None = [p.name]
+    else:
+        if not p.exists():
+            raise ValueError(f"{p} doesn't exist")
+        folder, only = _repo(p, check_allowed), None
+    res = security.run_argv(["git", "rev-parse", "--show-toplevel"], cwd=folder, timeout=15)
+    if res.returncode != 0:
+        raise ValueError(f"{folder} isn't inside a git repository, so there are no changes to look at. "
+                         "Run this from inside a repository, or give its folder.")
+    return folder, only
+
+
 def review(repo: str | os.PathLike = ".", staged: bool = False, model: str = "auto",
            *, check_allowed: bool = True) -> dict:
-    diff = git_diff(_repo(repo, check_allowed), staged)
+    folder, only = _target(repo, check_allowed)
+    diff = git_diff(folder, staged, only)
     if not diff.strip():
         return {"review": "No changes to review.", "secrets": [], "model": None}
     secrets = added_secrets(diff)
@@ -146,7 +165,8 @@ def review(repo: str | os.PathLike = ".", staged: bool = False, model: str = "au
 
 
 def commit_message(repo: str | os.PathLike = ".", model: str = "auto", *, check_allowed: bool = True) -> dict:
-    diff = git_diff(_repo(repo, check_allowed), staged=True)
+    folder, only = _target(repo, check_allowed)
+    diff = git_diff(folder, staged=True, only=only)
     if not diff.strip():
         return {"message": "", "model": None, "note": "Nothing is staged. Run `git add` first."}
     body = security.redact(diff)[:MAX_DIFF_CHARS]
