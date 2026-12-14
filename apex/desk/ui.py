@@ -420,6 +420,10 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.job_mode, self.job_task, self.folder, self.last_agent = p.mode, p.argv[1] if len(p.argv) > 1 else "", None, ""
         self.now.configure(text=p.title[:120])
         self._activity("Planner", f"started: {p.title[:90]}")
+        if p.mode == "solve" and p.argv == ["solve"]:     # keep APEX out of the screenshot of the question
+            self.root.withdraw()
+            self.root.update()
+            self.root.after(4000, self.root.deiconify)
         try:
             self.job = jobs.Job(p.argv, python=self.python, env=self._env())
         except OSError as e:
