@@ -735,11 +735,30 @@ def _read(prompt: str) -> str:
         return ""
 
 
+# The desktop command bar (apex/desk) runs commands with APEX_DESK=1 and answers on stdin.
+# A question goes out as one marked line the bar turns into buttons; nothing else answers it.
+DESK_ASK = "@@APEX-ASK@@"
+
+
+def _desk_question(kind: str, question: str, offer_always: bool = False) -> str | None:
+    """Ask the command bar, or None when this command wasn't started by it."""
+    if os.environ.get("APEX_DESK") != "1" or sys.stdin.isatty():
+        return None
+    flat = " ".join(question.split())
+    print(f"{DESK_ASK} {kind} {int(offer_always)}\t{flat}", flush=True)
+    line = sys.stdin.readline()
+    return line.strip() if line else ""
+
+
 def _confirm_tty(question: str) -> str:
     """yes / always / no. 'always' is only offered for sites and windows, never for risky steps."""
+    offer_always = question.startswith("Let APEX use")
+    desk = _desk_question("confirm", question, offer_always)
+    if desk is not None:
+        got = desk.lower()
+        return "always" if got == "always" and offer_always else "yes" if got == "yes" else "no"
     if not sys.stdin.isatty():
         return "no"
-    offer_always = question.startswith("Let APEX use")
     hint = "[y/a(lways)/N]" if offer_always else "[y/N]"
     try:
         got = input(f"  {bold(question)} {hint} ").strip().lower()
@@ -752,6 +771,9 @@ def _confirm_tty(question: str) -> str:
 
 
 def _ask_tty(question: str) -> str:
+    desk = _desk_question("ask", question)
+    if desk is not None:
+        return desk
     if not sys.stdin.isatty():
         return ""
     try:
@@ -1195,6 +1217,12 @@ def cmd_serve(args: argparse.Namespace):
     server.main()
 
 
+def cmd_desk(args: argparse.Namespace):
+    """The command bar under the dock: every dashboard feature without opening a browser."""
+    from apex.desk import ui
+    return ui.main(port=args.port or int(os.environ.get("APEX_PORT", "8000")))
+
+
 def doctor_report() -> list[tuple[str, bool, str]]:
     """(check, ok, detail) rows describing what this install can do."""
     import importlib.util
@@ -1544,6 +1572,9 @@ Examples:
     srv.add_argument("--host", default=None, help="Bind address (default 127.0.0.1)")
     srv.add_argument("--port", type=int, default=None, help="Port (default 8000)")
     srv.set_defaults(func=cmd_serve)
+    desk = sub.add_parser("desk", help="Open the command bar under the dock (no browser needed)")
+    desk.add_argument("--port", type=int, default=None, help="Port of the dashboard it opens on request")
+    desk.set_defaults(func=cmd_desk)
     mcp = sub.add_parser("mcp", help="Start the MCP server (extra args are passed through, e.g. --http)")
     mcp.set_defaults(func=None)
     ev = sub.add_parser("eval", help="Single agent vs society benchmark (extra args passed through)")
