@@ -36,7 +36,11 @@ _SMALL = (
     r"\bscript\b", r"\bfunction\b", r"\bone[- ]liner\b", r"\bsnippet\b", r"\bregex\b", r"\bsingle file\b",
     r"\bone file\b", r"\bsmall\b", r"\bsimple\b", r"\bquick\b", r"\bhello world\b", r"\bhelper\b",
     r"\bconvert\b", r"\brename\b", r"\bparse\b", r"\bcalculat", r"\bfibonacci\b", r"\bprime\b",
+    r"\bcounts?\b", r"\bsingle (?:html |web )?page\b(?![- ]app)", r"\bhtml page\b", r"\bone page\b",
 )
+
+# Words that mean the result is a page someone opens in a browser.
+_WEB_PAGE = r"\bhtml\b|\bweb ?page\b|\bsingle page\b|\bbrowser\b|\bbuttons?\b|\blanding page\b"
 
 
 @dataclass(frozen=True)
@@ -105,6 +109,32 @@ def plan(request: str, override: str | None = None) -> Team:
 
 SMALL_PLAN = ("Small task: write the fewest files that do it well. Usually one source file, plus a test "
               "file, and requirements.txt only if it needs packages. No frontend, no server, no Docker.")
+WEB_PAGE_PLAN = ("Small task: one web page that opens straight from the file. Write index.html, with its CSS "
+                 "and JavaScript inline or in style.css and script.js beside it. No server, no build step, "
+                 "no framework, no package.json, no Python.")
+
+
+def wants_web_page(request: str) -> bool:
+    """True when the request asks for a page to open in a browser, not a server or a script."""
+    return bool(re.search(_WEB_PAGE, request.lower()))
+
+
+def small_plan(request: str) -> str:
+    """The plan a small job gets instead of a Planner call: a page or a script."""
+    return WEB_PAGE_PLAN if wants_web_page(request) else SMALL_PLAN
+
+
+def missing_deliverable(request: str, files: list[str]) -> str | None:
+    """What the request plainly asked for that the files don't include, or None.
+
+    A request for a web page that ends with no .html file isn't done, however many other
+    files pass their checks: the overnight stick run reported such a build as ready.
+    """
+    if _hits(_LARGE, request.lower()):
+        return None   # a React or full-stack app has no plain .html page to look for
+    if wants_web_page(request) and not any(f.lower().endswith((".html", ".htm")) for f in files):
+        return "HTML page"
+    return None
 
 
 def readme(name: str, request: str, files: list[str]) -> str:
