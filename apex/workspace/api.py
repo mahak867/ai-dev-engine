@@ -20,6 +20,9 @@ MAX_QUERY = 2000
 def _off() -> JSONResponse | None:
     if get_settings().public_demo:
         return JSONResponse({"error": "disabled in the public demo"}, status_code=403)
+    if get_settings().hosted:
+        return JSONResponse({"error": "not in the online version: your folders stay on your laptop"},
+                            status_code=403)
     return None
 
 

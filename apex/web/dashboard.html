@@ -159,8 +159,11 @@ function esc(v){return String(v==null?'':v).replace(/[&<>"'`]/g,c=>({'&':'&amp;'
 const APEX_TOKEN=(()=>{try{
   const m=location.hash.match(/token=([^&]+)/);
   if(m){sessionStorage.setItem('apexToken',decodeURIComponent(m[1]));history.replaceState(null,'',location.pathname+location.search)}
-  return sessionStorage.getItem('apexToken')||'';
+  return sessionStorage.getItem('apexToken')||localStorage.getItem('apexToken')||'';
 }catch(e){return ''}})();
+// The online copy is private: ask once for its login token, kept in this browser only.
+function askToken(){const t=(window.prompt('This APEX is private. Paste your login token (the APEX_API_TOKEN secret of your Space):')||'').trim();
+  if(t){try{localStorage.setItem('apexToken',t)}catch(e){}location.reload()}}
 function apiFetch(url,opts={}){const h=Object.assign({},opts.headers||{});if(APEX_TOKEN)h['Authorization']='Bearer '+APEX_TOKEN;return fetch(url,Object.assign({},opts,{headers:h}))}
 function tokenQS(){return APEX_TOKEN?('?token='+encodeURIComponent(APEX_TOKEN)):''}
 const pick=a=>a[Math.floor(Math.random()*a.length)];
@@ -1007,7 +1010,7 @@ $('micBtn').addEventListener('click',()=>{
 if(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)
   apiFetch('/api/workspace/voice').then(r=>r.ok?r.json():{engines:[]}).then(j=>{if((j.engines||[]).length)$('micBtn').hidden=false}).catch(()=>{});
 
-fetch('/api/health').then(r=>r.json()).then(h=>{if(h.public_demo){$('kreplay').checked=true;$('compBtn').hidden=true}showRuntime(h.runtime)}).catch(()=>{});
+fetch('/api/health').then(r=>r.json()).then(h=>{if(h.public_demo){$('kreplay').checked=true;$('compBtn').hidden=true}if(h.hosted)$('compBtn').hidden=true;if(h.hosted&&h.auth_required){if(!APEX_TOKEN)askToken();else apiFetch('/api/memory/stats').then(r=>{if(r.status===401){try{localStorage.removeItem('apexToken');sessionStorage.removeItem('apexToken')}catch(e){}askToken()}})}showRuntime(h.runtime)}).catch(()=>{});
 // Tell the user where the model runs: on this laptop (offline / USB) or in the cloud.
 function showRuntime(rt){
   if(!rt)return;const el=$('pRuntime'),m=rt.local_model?' · '+esc(rt.local_model):'';

@@ -22,6 +22,10 @@ Environment:
   APEX_RUNS_PER_HOUR        per-client run limit in public demo mode (default 6)
   APEX_TRUST_PROXY          1 = take the client IP from X-Forwarded-For
   APEX_FRAME_ANCESTORS      allow embedding (e.g. "https://huggingface.co")
+  APEX_HOSTED               1 = your own private online copy (a Hugging Face Space): cloud models
+                            with the operator's key, a login token required, and nothing that
+                            touches the machine it runs on (computer use, your folders, running
+                            generated code) - see HOSTED_OFF_PATHS and docs/online.md
 """
 from __future__ import annotations
 
@@ -70,6 +74,7 @@ class Settings:
     runs_per_hour: int = 6
     trust_proxy: bool = False
     frame_ancestors: str = ""
+    hosted: bool = False
 
     @property
     def auth_required(self) -> bool:
@@ -84,6 +89,9 @@ def get_settings() -> Settings:
     if not is_loopback_host(host) and host not in ("0.0.0.0", "::"):
         default_hosts.append(host)
     default_origins = [f"http://localhost:{port}", f"http://127.0.0.1:{port}"]
+    if hosted_mode():   # a Hugging Face Space answers at <owner>-<space>.hf.space
+        default_hosts.append(".hf.space")
+        default_origins.append("https://*.hf.space")
     return Settings(
         host=host,
         port=port,
@@ -97,12 +105,26 @@ def get_settings() -> Settings:
         runs_per_hour=max(1, int(os.environ.get("APEX_RUNS_PER_HOUR", "6"))),
         trust_proxy=os.environ.get("APEX_TRUST_PROXY", "") == "1",
         frame_ancestors=os.environ.get("APEX_FRAME_ANCESTORS", "").strip(),
+        hosted=hosted_mode(),
     )
+
+
+def hosted_mode() -> bool:
+    """True when this copy of APEX runs online for its owner (APEX_HOSTED=1)."""
+    return os.environ.get("APEX_HOSTED", "").strip() == "1"
 
 
 def assert_safe_bind(host: str, settings: Settings | None = None) -> None:
     """Refuse to listen beyond loopback unless a token is configured."""
     s = settings or get_settings()
+    if s.hosted:
+        if s.public_demo:
+            raise SystemExit("APEX_HOSTED=1 and APEX_PUBLIC_DEMO=1 are opposites: the hosted copy is yours "
+                             "and uses your key; the public demo holds no key. Set only one.")
+        if not s.auth_required:
+            raise SystemExit("APEX_HOSTED=1 needs APEX_API_TOKEN: add it as a secret of the Space "
+                             "(see docs/online.md), so only you can use your copy.")
+        return
     if s.public_demo:
         leaked = [k for k in PROVIDER_KEY_VARS
                   if any(os.environ.get(v) for v in [k] + [f"{k}_{i}" for i in range(1, 10)])]
@@ -173,6 +195,17 @@ def extract_token(headers, query_params) -> str | None:
 
 PUBLIC_PATHS = {"/", "/api/health", "/mcp/health", "/favicon.ico"}
 
+# Off in the hosted copy, whatever the token: these drive or read the machine APEX runs on.
+HOSTED_OFF_PATHS = ("/api/computer", "/api/workspace", "/api/files", "/api/shell", "/api/sandbox")
+
+
+def hosted_off(path: str, s: Settings) -> bool:
+    """True when ``path`` is a feature the hosted copy never offers."""
+    if not s.hosted:
+        return False
+    p = "/" + path.strip("/").lower()
+    return any(p == off or p.startswith(off + "/") for off in HOSTED_OFF_PATHS)
+
 SECURITY_HEADERS = [
     (b"x-content-type-options", b"nosniff"),
     (b"x-frame-options", b"DENY"),
@@ -208,6 +241,10 @@ class SecurityMiddleware:
             return await JSONResponse({"error": "invalid host"}, status_code=403)(scope, receive, send)
         if not origin_allowed(headers.get("origin"), s):
             return await JSONResponse({"error": "origin not allowed"}, status_code=403)(scope, receive, send)
+        if hosted_off(path, s):
+            return await JSONResponse({"error": "not in the online version: it never touches the machine "
+                                                "it runs on. Use APEX on your laptop for this."},
+                                      status_code=403)(scope, receive, send)
         protected = (
             path.startswith(("/api/", "/mcp/", "/v1/"))
             and path not in PUBLIC_PATHS

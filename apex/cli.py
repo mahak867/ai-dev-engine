@@ -406,6 +406,99 @@ def cmd_read(args: argparse.Namespace):
     _print_model(out.model)
 
 
+def cmd_solve(args: argparse.Namespace):
+    from apex import solve, vision
+    problem = " ".join(args.text or []).strip()
+    try:
+        if args.file:
+            f = Path(args.file).expanduser()
+            if not f.is_file():
+                print(f"  {red(f'No such file: {f}')}")
+                sys.exit(2)
+            if f.suffix.lower() in solve.PICTURE_SUFFIXES:
+                _event("Reviewer", "running", f"reading the problem in {f.name}")
+                problem = solve.read_problem(f, args.model)
+            else:
+                problem = f.read_text(encoding="utf-8", errors="replace").strip()
+        elif not problem:
+            _event("Reviewer", "running", "taking a screenshot and reading the problem on it")
+            problem = solve.read_problem(None, args.model)
+    except (vision.VisionError, RuntimeError) as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    if not problem:
+        print(f"  {red('No coding question found.')} Put it on screen, or pass a picture, a .txt file or the text.")
+        sys.exit(2)
+    print(f"\n  {bold('The problem')}\n" + "\n".join("    " + line for line in problem.splitlines()[:30]))
+    sol = solve.solve(problem, args.model, do_run=not args.no_run,
+                      out_dir=Path(args.output).expanduser() if args.output else None,
+                      on_progress=lambda agent, msg: _event(agent, "running", msg))
+    if sol.error:
+        print(f"  {red(sol.error)}")
+        sys.exit(1)
+    last = sol.last
+    assert last is not None
+    print(f"\n  {bold('solution.py')}")
+    for line in last.files["solution.py"].splitlines():
+        print("    " + line)
+    if last.ok is None:
+        print(f"\n  {muted('Not run (--no-run).')}")
+    elif last.ok:
+        print(f"\n  {green('Tests pass')} after {len(sol.attempts)} attempt(s).")
+    else:
+        print(f"\n  {red('Tests still fail')} after {len(sol.attempts)} attempt(s):")
+        for line in last.output.splitlines()[-15:]:
+            print("    " + line)
+    print(f"  {muted('Saved to ' + str(sol.folder))}")
+    sys.exit(0 if last.ok is not False else 1)
+
+
+def cmd_pictures(args: argparse.Namespace):
+    from apex.files import pictures
+    try:
+        rep = pictures.scan(args.folder, recursive=not args.top,
+                            on_progress=lambda msg: _event("Reviewer", "running", msg))
+    except (ValueError, PermissionError, ImportError) as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    if args.look:
+        _event("Reviewer", "running", f"asking the vision model about {min(args.look, len(rep.pictures))} pictures")
+        pictures.look(rep, args.look, args.model)
+    c = rep.counts()
+    print()
+    print(f"  {bold(str(c['pictures']))} pictures in {rep.folder}: {c['good']} look good, {c['blurry']} blurry, "
+          f"{c['dark']} too dark, {c['washed']} washed out, {c['blank']} blank.")
+    print(f"  {c['exact']} exact copies and {c['near']} near copies; {c['clean']} clean and simple, {c['busy']} busy.")
+    for g in rep.groups[: args.limit]:
+        print(f"\n  {bold('Exact copies' if g.kind == 'exact' else 'Near copies')}: keep {g.keep.path.name} "
+              f"({pictures.describe(g.keep)})")
+        for cp in g.copies:
+            print(f"    {muted('copy:')} {cp.path.relative_to(rep.folder)} ({pictures.describe(cp)})")
+    bad = [p for p in rep.pictures if not p.good and not p.error]
+    if bad:
+        print(f"\n  {bold('Needs a look')}:")
+        for p in sorted(bad, key=lambda p: p.sharpness)[: args.limit]:
+            print(f"    {p.path.relative_to(rep.folder)}: {pictures.describe(p)}")
+    looked = [p for p in rep.pictures if p.look]
+    if looked:
+        print(f"\n  {bold('The vision model says')}:")
+        for p in looked:
+            print(f"    {p.path.name}: {p.look}")
+    for s in rep.skipped[:5]:
+        print(f"  {muted('skipped: ' + s)}")
+    if args.move_copies:
+        batch = pictures.move_plan(rep)
+        if not rep.copies:
+            print(f"\n  {green('Done.')} No copies to move.")
+            sys.exit(0)
+        print(f"\n  {muted('Planner'.ljust(10))} planned in one go (no model needed)")
+        for line in batch.summary(limit=25).splitlines():
+            print(f"  {line}")
+        _run_batch(batch)
+    if rep.copies:
+        print(f"\n  {muted('Move the copies (never the keep pick) into APEX duplicates: apex pictures FOLDER --move-copies')}")
+
+
 def cmd_explain(args: argparse.Namespace):
     from apex.files import readers
     from apex.workspace import assist, folders
@@ -885,6 +978,13 @@ def _run_file_job(task: str, model: str) -> bool:
     if batch.counts().get("found") == len(batch.steps):
         print(f"\n  {green('Done.')} Found {len(batch.steps)} file(s); nothing was changed.")
         sys.exit(0)
+    _run_batch(batch)
+    return True
+
+
+def _run_batch(batch) -> None:
+    """Ask (unless the permission level says not to), run every step, and say how to undo it. Exits."""
+    from apex.computer import files
     level = os.environ.get("APEX_PERMISSION", "ask")
     trash = batch.counts().get("trash", 0)
     needs_yes = level not in ("edits", "auto", "full") or (trash and level != "full")
@@ -1352,6 +1452,30 @@ def cmd_desk(args: argparse.Namespace):
     return ui.main(port=args.port or int(os.environ.get("APEX_PORT", "8000")))
 
 
+def cmd_online(args: argparse.Namespace):
+    """Show or set where your online APEX lives (the panel's "Online version" button)."""
+    from apex.desk import online
+    code, msg = online.run(args.url, clear=args.clear, open_it=args.open)
+    print(msg, file=sys.stderr if code else sys.stdout)
+    if code:
+        sys.exit(code)
+
+
+def cmd_autostart(args: argparse.Namespace):
+    """Start APEX when you sign in: on, off, or show whether it is (off unless you turn it on)."""
+    from apex.desk import autostart
+    try:
+        if args.action == "on":
+            print(autostart.set_enabled(True))
+        elif args.action == "off":
+            print(autostart.set_enabled(False))
+        else:
+            print(autostart.status())
+    except OSError as e:
+        print(f"Couldn't change {autostart.label()}: {e}")
+        sys.exit(1)
+
+
 def doctor_report() -> list[tuple[str, bool, str]]:
     """(check, ok, detail) rows describing what this install can do."""
     import importlib.util
@@ -1502,6 +1626,21 @@ Examples:
     tr.add_argument("file")
     tr.add_argument("--language", help="Language code like en or hi (default: detect)")
     tr.set_defaults(func=cmd_transcribe)
+    so = sub.add_parser("solve", help="Solve a coding question on screen, in a picture or in text: write, test and fix")
+    so.add_argument("text", nargs="*", help="the problem as text (leave out to read it off the screen)")
+    so.add_argument("--file", help="a screenshot or photo of the problem, or a .txt/.md file with it")
+    so.add_argument("--no-run", action="store_true", help="write the code and tests without running them")
+    so.add_argument("--output", help="where to save it (default ~/APEX projects/solutions)")
+    so.add_argument("--model", default="auto")
+    so.set_defaults(func=cmd_solve)
+    pc = sub.add_parser("pictures", help="Judge a folder of pictures: blurry, dark, exact and near copies, clean or busy")
+    pc.add_argument("folder")
+    pc.add_argument("--look", type=int, default=0, metavar="N", help="ask the vision model about N pictures too")
+    pc.add_argument("--move-copies", action="store_true", help="move the copies into APEX duplicates (undo puts them back)")
+    pc.add_argument("--top", action="store_true", help="only this folder, not the ones inside it")
+    pc.add_argument("--limit", type=int, default=15, help="groups and pictures to list (default 15)")
+    pc.add_argument("--model", default="auto")
+    pc.set_defaults(func=cmd_pictures)
     rd = sub.add_parser("read", help="Ask about any file or folder: documents, PDFs, sheets, slides, code, pictures")
     rd.add_argument("path")
     rd.add_argument("question", nargs="*", help="what you want to know (default: what it is and what it says)")
@@ -1722,6 +1861,15 @@ Examples:
     desk = sub.add_parser("desk", help="Open the command bar under the dock (no browser needed)")
     desk.add_argument("--port", type=int, default=None, help="Port of the dashboard it opens on request")
     desk.set_defaults(func=cmd_desk)
+    onl = sub.add_parser("online", help="Show or set the address of your online APEX (the panel's Online version button)")
+    onl.add_argument("url", nargs="?", default=None, help="https://<you>-apex.hf.space (https only)")
+    onl.add_argument("--clear", action="store_true", help="Forget the address")
+    onl.add_argument("--open", action="store_true", help="Open it in your browser too")
+    onl.set_defaults(func=cmd_online)
+
+    ast = sub.add_parser("autostart", help="Start APEX when you sign in: apex autostart on | off | status")
+    ast.add_argument("action", nargs="?", choices=["on", "off", "status"], default="status")
+    ast.set_defaults(func=cmd_autostart)
     mcp = sub.add_parser("mcp", help="Start the MCP server (extra args are passed through, e.g. --http)")
     mcp.set_defaults(func=None)
     ev = sub.add_parser("eval", help="Single agent vs society benchmark (extra args passed through)")

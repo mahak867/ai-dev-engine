@@ -16,6 +16,10 @@ the stick, so the laptop needs nothing installed and no admin rights.
   3. Starts the APEX dashboard and opens it in the browser. Runs, memory and
      generated projects are kept in ``data/`` on the stick.
 
+With ``--no-console`` (what ``APEX.vbs`` uses on Windows) nothing needs a terminal: every
+program starts without a console window, what the launcher says goes to ``data/logs/launcher.log``,
+and closing the APEX panel (or Quit in its tray icon) stops the models too.
+
 Standard library only: this file runs before anything else is importable.
 """
 from __future__ import annotations
@@ -42,6 +46,9 @@ import usb_models  # noqa: E402  (stdlib-only; sits next to this file)
 LOCAL_PORT = 8678
 APEX_PORT = 8000
 CLOUD_KEYS = ("GROQ_API_KEY", "QWEN_API_KEY", "HF_TOKEN", "OPENROUTER_API_KEY", "OPENAI_API_KEY")
+CREATE_NO_WINDOW = 0x08000000        # Windows: start a console program without opening a console window
+# Extra arguments for every program the launcher starts; --no-console fills it in on Windows.
+HIDDEN: dict[str, int] = {}
 
 
 # ── small helpers (unit-tested) ─────────────────────────────────────────────────
@@ -181,7 +188,7 @@ def start_model(builds: list[tuple[Path, bool]], model: Path, port: int, ctx: in
     for binary, gpu in builds:
         for vision in ([mmproj, None] if mmproj else [None]):
             proc = subprocess.Popen(llama_args(binary, model, port, ctx, alias, threads, vision, gpu),
-                                    stdout=log, stderr=subprocess.STDOUT, cwd=str(binary.parent))
+                                    stdout=log, stderr=subprocess.STDOUT, cwd=str(binary.parent), **HIDDEN)
             if wait_http(f"http://127.0.0.1:{port}/health", timeout, proc):
                 return proc, gpu, vision
             stop(proc)
@@ -292,6 +299,37 @@ def needs_model(apex_args: list[str]) -> bool:
     if not words or words[0] not in MODEL_COMMANDS:
         return False
     return not (words[0] == "computer" and words[1:2] in (["sites"], ["apps"]))
+
+
+def no_window_flags(system: str | None = None) -> dict[str, int]:
+    """Popen arguments that keep a console program's window from opening (Windows only)."""
+    return {"creationflags": CREATE_NO_WINDOW} if (system or platform.system()) == "Windows" else {}
+
+
+def quiet_python(python: Path) -> Path:
+    """pythonw.exe beside python.exe on Windows (a window-less Python), else the same Python."""
+    w = python.with_name("pythonw.exe")
+    return w if python.name.lower() == "python.exe" and w.is_file() else python
+
+
+def already_running(state: Path) -> bool:
+    """Whether the APEX this stick started last time is still up (so a second start does nothing)."""
+    try:
+        port = int(json.loads(state.read_text(encoding="utf-8"))["port"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return wait_http(f"http://127.0.0.1:{port}/api/health", 1.5)
+
+
+def notify(msg: str) -> None:
+    """With no console, a problem that stops APEX is shown in a small Windows message box."""
+    say(msg)
+    if sys.platform.startswith("win") and HIDDEN:
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, msg, "APEX", 0x30)  # type: ignore[attr-defined]
+        except (OSError, AttributeError):
+            pass
 
 
 def choose_mode(have_local: bool, have_keys: bool, online: bool, force_offline: bool) -> str:
@@ -447,7 +485,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--check", action="store_true", help="start everything, ask the model one question, then exit")
     ap.add_argument("--speed", action="store_true",
                     help="start the models, time them with apex speed (a table you can paste), then exit")
+    ap.add_argument("--no-console", action="store_true",
+                    help="no terminal: no console windows, messages go to data/logs/launcher.log, and closing "
+                         "the APEX panel stops everything (APEX.vbs uses this)")
     args = ap.parse_args(argv)
+    if args.no_console:
+        (ROOT / "data" / "logs").mkdir(parents=True, exist_ok=True)
+        logf = open(ROOT / "data" / "logs" / "launcher.log", "a", encoding="utf-8", errors="replace", buffering=1)  # noqa: SIM115
+        sys.stdout = sys.stderr = logf
+        HIDDEN.update(no_window_flags())
+        print(f"\n---- {time.strftime('%Y-%m-%d %H:%M:%S')} ----", flush=True)
 
     if args.get_models:
         return get_models(args.get_models)
@@ -457,6 +504,8 @@ def main(argv: list[str] | None = None) -> int:
     python = python_in(runtime)
     print(f"\n  APEX portable | {plat} | {ROOT}\n", flush=True)
     if not python.exists():
+        if args.no_console:
+            notify(f"This stick has no runtime for {plat}. See README.txt on the stick.")
         say(f"This stick has no runtime for {plat}. On a laptop with internet, run:")
         say(f'  python portable/prepare.py --dest "{ROOT}" --platforms {plat}')
         return 2
@@ -480,6 +529,8 @@ def main(argv: list[str] | None = None) -> int:
         "APEX_WORKSPACE_DIR": str(data / "workspace"),
         "APEX_MCP_OUTPUT_DIR": str(data / "projects"),
         "APEX_HOST": "127.0.0.1",
+        # Lets the panel tell when the stick is pulled out, and Start with Windows point at the stick.
+        "APEX_PORTABLE_ROOT": str(ROOT),
     })
     if args.run_tests:
         env["APEX_SANDBOX"] = "local"
@@ -493,6 +544,12 @@ def main(argv: list[str] | None = None) -> int:
         # The dashboard window already has the model loaded: use it.
         env["APEX_LOCAL_URL"] = f"http://127.0.0.1:{LOCAL_PORT}/v1"
         return subprocess.run([str(python), "-m", "apex", *args.apex], env=env).returncode
+
+    state = data / "launcher.json"
+    if args.no_console and not (args.check or args.speed) and already_running(state):
+        say("APEX is already running from this stick; not starting it twice.")
+        return 0
+    wrote_state = False
 
     llama: subprocess.Popen | None = None
     fast: subprocess.Popen | None = None
@@ -572,7 +629,8 @@ def main(argv: list[str] | None = None) -> int:
             wport = free_port(WHISPER_PORT)
             wlog = open(data / "logs" / "whisper-server.log", "ab")  # noqa: SIM115
             whisper = subprocess.Popen(whisper_args(found_voice[0], found_voice[1], wport, threads[0]),
-                                       stdout=wlog, stderr=subprocess.STDOUT, cwd=str(found_voice[0].parent))
+                                       stdout=wlog, stderr=subprocess.STDOUT, cwd=str(found_voice[0].parent),
+                                       **HIDDEN)
             if wait_http(f"http://127.0.0.1:{wport}/", 120, whisper):
                 env["APEX_WHISPER_URL"] = f"http://127.0.0.1:{wport}"
                 say("Offline voice ready (speak into the dashboard's microphone button).")
@@ -616,11 +674,18 @@ def main(argv: list[str] | None = None) -> int:
 
         port = free_port(args.port)
         env["APEX_PORT"] = str(port)
-        server = subprocess.Popen([str(python), "-m", "apex", "serve"], env=env, cwd=str(data))
+        out = sys.stdout if args.no_console else None
+        server = subprocess.Popen([str(python), "-m", "apex", "serve"], env=env, cwd=str(data),
+                                  stdout=out, stderr=out, **HIDDEN)
         url = f"http://localhost:{port}"
         if not wait_http(f"http://127.0.0.1:{port}/api/health", 120, server):
-            say("The dashboard did not start.")
+            notify("The APEX dashboard did not start; see data/logs/launcher.log on the stick.")
             return 1
+        try:
+            state.write_text(json.dumps({"port": port}), encoding="utf-8")
+            wrote_state = True
+        except OSError:
+            pass
         say(f"APEX is running at {url}")
         say(f"Editors and tools can use it as their AI at {url}/v1 (model apex/code).")
         if args.check:
@@ -643,24 +708,36 @@ def main(argv: list[str] | None = None) -> int:
                     return 1
             return 0
         if not args.no_browser:
-            desk = None if args.browser else open_desk(python, env, data, port)
+            desk = None if args.browser else open_desk(python, env, data, port, quiet=args.no_console)
             if desk is None:
                 webbrowser.open(url)
             else:
                 say("The APEX bar is at the top of your screen. Type /dashboard in it for the full dashboard.")
+        if args.no_console and desk is not None:
+            say("Close the APEX panel (or Quit in its tray icon) to stop APEX.\n")
+            desk.wait()           # the panel closed: stop the models and the dashboard with it
+            return 0
         say("Leave this window open while you use APEX. Press Ctrl+C to stop.\n")
         return server.wait()
     except KeyboardInterrupt:
         return 0
     finally:
         stop(desk, server, fast, llama, whisper)
+        if wrote_state:
+            try:
+                state.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
-def open_desk(python: Path, env: dict, cwd: Path, port: int) -> subprocess.Popen | None:
+def open_desk(python: Path, env: dict, cwd: Path, port: int, quiet: bool = False) -> subprocess.Popen | None:
     """Start the command bar under the dock. None when it can't run here (no Tk), so the caller
-    falls back to the browser dashboard."""
+    falls back to the browser dashboard. ``quiet``: the window-less Python, output to the log."""
+    exe = quiet_python(python) if quiet else python
+    out = sys.stdout if quiet else None
     try:
-        desk = subprocess.Popen([str(python), "-m", "apex", "desk", "--port", str(port)], env=env, cwd=str(cwd))
+        desk = subprocess.Popen([str(exe), "-m", "apex", "desk", "--port", str(port)], env=env, cwd=str(cwd),
+                                stdout=out, stderr=out, **HIDDEN)
     except OSError:
         return None
     try:
