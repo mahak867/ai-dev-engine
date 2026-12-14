@@ -3,9 +3,12 @@
 Collapsed it's the dock and the bar at the top of the screen. Typing and pressing Enter opens the
 panel downwards: what the agents are doing on the left, the conversation on the right, and along
 the top of it the connection, Online/Offline and how much APEX may do without asking.
+"Dock only" (or Esc) folds it all to just the dock; a click on the dock brings it back as it was.
 
-On Windows the window has no frame and only the dock, the bar and the panel show; it stays on top.
-Elsewhere it's an ordinary small window called APEX.
+The window is only as big as what it shows, centred at the top, and drawn as dark glass (see
+``glass``): the desktop shows round it and takes every click outside APEX's own parts. On Windows
+it has no frame and the gaps are see-through and click-through; it stays on top. Elsewhere it's an
+ordinary small window called APEX, see-through where the window manager allows.
 """
 from __future__ import annotations
 
@@ -21,7 +24,7 @@ from typing import Any
 
 from apex.computer.overlay import AGENTS, DOCK_H, DOCK_TOP, KEY, SLOT, STATUS_COL, char_rects, solid
 from apex.desk import agents_chat as ac
-from apex.desk import autostart, health, jobs, net, prefs, route, tray
+from apex.desk import autostart, glass, health, jobs, net, prefs, route, tray
 from apex.desk import chat as chat_mod
 
 BG, PANEL, PANEL2, BORDER = "#0b0c18", "#14162b", "#1b1e3a", "#2b2f5c"
@@ -31,7 +34,11 @@ WIDE_W = 1000
 LEFT_W = 330
 BAR_H = 46
 PANE_H = 470
+PANE_W = WIDE_W - 80
+GAP = 6                     # between the dock, the bar and the panel: the desktop shows (and clicks) through
+INSET = 6                   # the glass edge round the bar's and the panel's contents
 DOCK_W = len(AGENTS) * SLOT + 84
+DOCK_PAD = 8                # either side of the dock when it's all that shows
 AGENT_COL = {a["id"]: a["shirt"] for a in AGENTS}
 NET_COL = {"online": GOOD, "weak": WARN, "offline": BAD, "checking": MUTED}
 NET_WORD = {"online": "Online", "weak": "Weak Wi-Fi", "offline": "No internet", "checking": "Checking…"}
@@ -53,12 +60,16 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.small = (self.ui[0], 9)
         self.bold = (self.ui[0], 10, "bold")
         self.mono = ("Consolas" if self.win else "Menlo" if sys.platform == "darwin" else "DejaVu Sans Mono", 10)
-        root.configure(bg=KEY if self.win else BG)
         if self.win:
             root.overrideredirect(True)
-            root.attributes("-transparentcolor", KEY)
+        took = glass.apply(root, alpha=glass.ALPHA_PANE, key=KEY)
+        self.bg = glass.window_bg(sys.platform, KEY, BG, took.get("transparent", False))
+        root.configure(bg=self.bg)
         root.attributes("-topmost", True)
-        self.sw = root.winfo_screenwidth()
+        self.sw, self.sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        self.fold = glass.Fold(str(self.prefs.get("view") or "bar"))
+        self.pane_w = min(PANE_W, self.sw - 2 * glass.EDGE - 2 * INSET)
+        self.pane_h = glass.pane_height(self.sh, PANE_H, DOCK_TOP + DOCK_H + 8 + BAR_H + 2 * INSET + 2 * GAP)
         self.chosen: str | None = None
         self.job: jobs.Job | None = None
         self.job_mode = ""
@@ -66,7 +77,6 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.folder: str | None = None
         self.undo_job = ""
         self.server: subprocess.Popen | None = None
-        self.open = False
         self.hint_on = False
         self.net_state = "checking"
         self.offer_dismissed = False
@@ -75,7 +85,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.talking: set[str] = set()
         self.answering = False
         self._build()
-        self._place()
+        self._apply_view(save=False)
         self.watcher = net.Watcher(self._net_from_thread)
         self.health = health.Monitor(lambda kind, text: root.after(0, self._health_changed, kind, text))
         self.tray = self._start_tray()
@@ -85,8 +95,9 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
     # ── layout ──────────────────────────────────────────────────────────────
     def _build(self) -> None:
         tk, root = self.tk, self.root
-        bg = KEY if self.win else BG
-        self.cv = tk.Canvas(root, width=WIDE_W, height=DOCK_TOP + DOCK_H + 8, bg=bg, highlightthickness=0)
+        bg = self.bg
+        self.cv = tk.Canvas(root, width=DOCK_W + 2 * DOCK_PAD, height=DOCK_TOP + DOCK_H + 8, bg=bg,
+                            highlightthickness=0)
         self.cv.pack(side="top")
         self.cv.bind("<Button-1>", self._drag_start)
         self.cv.bind("<ButtonRelease-1>", self._dock_release)
@@ -98,9 +109,10 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
                 self.dnd = None
         self.cv.bind("<B1-Motion>", self._drag)
 
-        self.bar = bar = tk.Frame(root, bg=PANEL, highlightthickness=1, highlightbackground=BORDER,
-                                  highlightcolor=ACCENT)
-        bar.pack(side="top", padx=0)
+        # the bar: its contents sit on a rounded glass slab drawn on a canvas, sized to them
+        self.bar_cv = tk.Canvas(root, bg=bg, highlightthickness=0, width=BAR_W, height=BAR_H)
+        self.bar = bar = tk.Frame(self.bar_cv, bg=PANEL)
+        self.bar_cv.create_window(INSET + 4, INSET - 2, window=bar, anchor="nw")
         self.chip = tk.Label(bar, text="", bg=PANEL2, fg=ACCENT, font=self.small, padx=10, pady=4, cursor="hand2")
         self.chip.pack(side="left", padx=(8, 4), pady=8)
         self.chip.bind("<Button-1>", lambda e: self._cycle(1))
@@ -109,23 +121,30 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.entry.pack(side="left", fill="x", expand=True, padx=6, ipady=6)
         self.dot = tk.Label(bar, text="●", bg=PANEL, fg=MUTED, font=self.small)
         self.dot.pack(side="left", padx=(4, 0))
-        self.fold = self._button(bar, "▾", self._toggle, fg=MUTED, bg=PANEL)
-        self.fold.pack(side="left", padx=(2, 2))
+        self._gloss(bar, "Dock", self._to_dock).pack(side="left", padx=(8, 2))
+        self.fold_b = self._button(bar, "▾", self._toggle, fg=MUTED, bg=PANEL)
+        self.fold_b.pack(side="left", padx=(2, 2))
         self._button(bar, "×", self.quit, fg=MUTED, bg=PANEL).pack(side="left", padx=(0, 8))
         e = self.entry
         e.bind("<Return>", lambda ev: self._enter())
         e.bind("<Tab>", lambda ev: self._cycle(1))
         e.bind("<Shift-Tab>", lambda ev: self._cycle(-1))
-        e.bind("<Escape>", lambda ev: self._collapse())
+        root.bind("<Escape>", lambda ev: self._to_dock())     # anywhere in APEX: fold to the dock
         e.bind("<KeyRelease>", lambda ev: self._update_chip())
-        e.bind("<FocusIn>", lambda ev: self._hint(False))
-        e.bind("<FocusOut>", lambda ev: self._hint(True))
+        e.bind("<FocusIn>", lambda ev: self._focus(True))
+        e.bind("<FocusOut>", lambda ev: self._focus(False))
         e.bind("<Button-1>", lambda ev: e.focus_force())
 
-        # the panel that opens downwards
-        self.pane = pane = tk.Frame(root, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
+        # the panel that opens downwards: a fixed-size glass slab, nothing round it
+        self.pane_cv = tk.Canvas(root, bg=bg, highlightthickness=0, width=self.pane_w + 2 * INSET,
+                                 height=self.pane_h + 2 * INSET)
+        self.pane = pane = tk.Frame(self.pane_cv, bg=PANEL, width=self.pane_w, height=self.pane_h)
+        pane.pack_propagate(False)
+        self.pane_cv.create_window(INSET, INSET, window=pane, anchor="nw")
+        glass.draw_glass(self.pane_cv, self.pane_w + 2 * INSET, self.pane_h + 2 * INSET, outline=BORDER)
         top = tk.Frame(pane, bg=PANEL)
         top.pack(side="top", fill="x", padx=10, pady=(8, 2))
+        self._gloss(top, "Dock only", self._to_dock).pack(side="right", padx=(6, 0))
         self.net_pill = self._button(top, "", self._cycle_mode, fg=MUTED, bg=PANEL2)
         self.net_pill.pack(side="left", padx=(0, 6))
         self.go_pill = self._button(top, "Go offline", self._toggle_offline, fg=MUTED, bg=PANEL2)
@@ -181,7 +200,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         foot.pack(side="bottom", fill="x", pady=(6, 0))
         self.ask = tk.Frame(right, bg=PANEL2, highlightthickness=1, highlightbackground=ACCENT)
         self.ask_label = tk.Label(self.ask, text="", bg=PANEL2, fg=TEXT, font=self.ui,
-                                  wraplength=WIDE_W - LEFT_W - 90, justify="left", anchor="w")
+                                  wraplength=self.pane_w - LEFT_W - 30, justify="left", anchor="w")
         self.ask_label.pack(side="top", fill="x", padx=10, pady=(8, 4))
         self.ask_row = tk.Frame(self.ask, bg=PANEL2)
         self.ask_row.pack(side="top", fill="x", padx=10, pady=(0, 8))
@@ -214,26 +233,103 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         b.bind("<Leave>", lambda ev: b.configure(bg=bg))
         return b
 
+    def _gloss(self, parent: Any, text: str, cmd: Any, *, fg: str = ACCENT, bg: str = PANEL) -> Any:
+        """A glossy pill button: a lighter sheen over its top half and a thin shine on the edge."""
+        import tkinter.font as tkfont
+        w = tkfont.Font(root=self.root, font=self.small).measure(text) + 24
+        h = 22
+        c = self.tk.Canvas(parent, width=w, height=h, bg=bg, highlightthickness=0, cursor="hand2")
+
+        def paint(hover: bool) -> None:
+            c.delete("all")
+            c.create_polygon(glass.rounded(0.5, 0.5, w - 1, h - 1, h / 2), smooth=True, fill=PANEL2,
+                             outline=ACCENT if hover else BORDER)
+            for x0, y, x1, col in glass.sheen(w, h / 2 - 1, h // 2 - 1, "#3a3f80", PANEL2):
+                c.create_line(x0, y, x1, y, fill=col)
+            c.create_line(h / 2, 1, w - h / 2, 1, fill=glass.SHINE)
+            c.create_text(w / 2, h / 2 + 1, text=text, fill=TEXT if hover else fg, font=self.small)
+        paint(False)
+        c.bind("<Button-1>", lambda ev: cmd())
+        c.bind("<Enter>", lambda ev: paint(True))
+        c.bind("<Leave>", lambda ev: paint(False))
+        return c
+
+    def _focus(self, on: bool) -> None:
+        self._hint(not on)
+        self._paint_bar(ACCENT if on else BORDER)
+
+    def _paint_bar(self, outline: str = BORDER) -> None:
+        cv = self.bar_cv
+        glass.draw_glass(cv, int(cv.cget("width")), int(cv.cget("height")), outline=outline)
+
+    @property
+    def open(self) -> bool:
+        return self.fold.open
+
     def _width(self) -> int:
-        return WIDE_W if self.open else BAR_W
+        """The dock canvas's width: the widest part showing, so the dock stays centred over it."""
+        return int(self.cv.cget("width"))
+
+    def _parts(self) -> dict[str, tuple[int, int]]:
+        """The size each part asks for, gaps included: what the window is sized to."""
+        self.root.update_idletasks()
+        bw = self.bar.winfo_reqwidth() + 2 * (INSET + 4)
+        bh = max(BAR_H, self.bar.winfo_reqheight() + 2 * (INSET - 2))
+        if getattr(self, "_bar_size", None) != (bw, bh):
+            self._bar_size = (bw, bh)
+            self.bar_cv.configure(width=bw, height=bh)
+            self._paint_bar(ACCENT if self.root.focus_get() is self.entry else BORDER)
+        return {"dock": (DOCK_W + 2 * DOCK_PAD, DOCK_TOP + DOCK_H + 8),
+                "bar": (bw, bh),
+                "pane": (self.pane_w + 2 * INSET, self.pane_h + 2 * INSET + GAP)}
 
     def _place(self) -> None:
-        w = self._width()
-        h = DOCK_TOP + DOCK_H + 8 + BAR_H + (PANE_H + 8 if self.open else 0)
-        x = self.prefs.get("x")
-        x = (self.sw - w) // 2 if x is None else int(x) - (w - BAR_W) // 2 if self.open else int(x)
-        y = int(self.prefs.get("y") or 0)
+        """Size the window to what shows (never the screen) and centre it where it was."""
+        parts = self._parts()
+        view = self.fold.view
+        w, h = glass.window_size(view, parts, (self.sw, self.sh))
         self.cv.configure(width=w)
-        self.bar.configure(width=w - 80)
-        self.root.geometry(f"{w}x{h}+{max(0, x)}+{y}")
+        x = self.prefs.get("x")                  # saved as the left edge of a bar-wide window, as before
+        cx = None if x is None else int(x) + BAR_W / 2
+        self.root.geometry(glass.geometry(view, parts, (self.sw, self.sh), cx, self.prefs.get("y")))
+
+    def _apply_view(self, save: bool = True) -> None:
+        """Show the dock, the bar or the panel as ``self.fold`` says; hidden parts keep what they hold."""
+        view = self.fold.view
+        if view == "dock":
+            self.bar_cv.pack_forget()
+            self.pane_cv.pack_forget()
+        else:
+            self.bar_cv.pack(side="top", after=self.cv)
+            if view == "pane":
+                self.pane_cv.pack(side="top", pady=(GAP, 0), after=self.bar_cv)
+            else:
+                self.pane_cv.pack_forget()
+        self.fold_b.configure(text="▴" if view == "pane" else "▾")
+        glass.apply(self.root, alpha=glass.ALPHA_DOCK if view == "dock" else glass.ALPHA_PANE, key=KEY)
+        self._place()
+        if self.prefs.get("view") != view:
+            self.prefs["view"] = view
+            if save:
+                prefs.save(self.prefs)
+
+    def _to_dock(self) -> None:
+        if self.fold.dock():
+            self._apply_view()
+
+    def _from_dock(self) -> None:
+        if self.fold.undock():
+            self._apply_view()
+            self.entry.focus_force()
 
     def _drag_start(self, ev: Any) -> None:
         self._grab = (ev.x_root - self.root.winfo_x(), ev.y_root - self.root.winfo_y())
         self._press = (ev.x_root, ev.y_root)
 
     def _drag(self, ev: Any) -> None:
-        x = ev.x_root - self._grab[0] + ((WIDE_W - BAR_W) // 2 if self.open else 0)
-        self.prefs["x"], self.prefs["y"] = x, max(0, ev.y_root - self._grab[1])
+        left = ev.x_root - self._grab[0]
+        self.prefs["x"] = int(left + self.root.winfo_width() / 2 - BAR_W / 2)
+        self.prefs["y"] = max(0, ev.y_root - self._grab[1])
         self._place()
 
     # ── the dock ────────────────────────────────────────────────────────────
@@ -243,12 +339,12 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         if not self._screen_job():      # while computer use drives the screen, its own layer shows the dock
             x0 = (self._width() - DOCK_W) / 2
             x1, y0, y1 = x0 + DOCK_W, DOCK_TOP, DOCK_TOP + DOCK_H
-            r = 16
-            pts = [x0 + r, y0, x1 - r, y0, x1, y0, x1, y0 + r, x1, y1 - r, x1, y1, x1 - r, y1, x0 + r, y1,
-                   x0, y1, x0, y1 - r, x0, y0 + r, x0, y0]
-            cv.create_polygon(pts, smooth=True, fill=PANEL, outline=BORDER)
+            glass.draw_glass(cv, DOCK_W, DOCK_H, outline=BORDER, r=16, x=x0, y=y0, lower=False)
             cv.create_rectangle(x0 + 20, y1 - 15, x1 - 20, y1 - 12, fill="#232650", width=0)
             cv.create_text(x0 + 14, y0 + 12, text="APEX", anchor="w", fill=ACCENT, font=self.mono)
+            cx0, cy0, cx1, cy1 = glass.chevron_box(self._width(), DOCK_W)   # unfold / fold to the dock
+            cv.create_text((cx0 + cx1) / 2, (cy0 + cy1) / 2, text="▾" if self.fold.docked else "▴",
+                           fill=ACCENT if self.fold.docked else MUTED, font=self.bold)
             busy = self._busy_agent()
             for i, a in enumerate(AGENTS):
                 fx, fy, s = x0 + 56 + SLOT / 2 + i * SLOT, y1 - 15, 2.0
@@ -302,18 +398,12 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         (self._collapse if self.open else self._expand)()
 
     def _expand(self) -> None:
-        if not self.open:
-            self.open = True
-            self.pane.pack(side="top", fill="both", expand=True, padx=40, pady=(8, 0))
-            self.fold.configure(text="▴")
-            self._place()
+        if self.fold.expand():
+            self._apply_view()
 
     def _collapse(self) -> None:
-        if self.open:
-            self.open = False
-            self.pane.pack_forget()
-            self.fold.configure(text="▾")
-            self._place()
+        if self.fold.collapse():
+            self._apply_view()
 
     # ── online / offline and permissions ────────────────────────────────────
     def _show_prefs(self) -> None:
@@ -365,7 +455,8 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             word = "is weak" if state == "weak" else "is gone"
             self.banner_label.configure(text=f"The internet {word}. Switch to the model on this laptop?")
             self.banner.pack(side="top", fill="x", padx=10, pady=(4, 0), before=self.cols)
-            self._expand()
+            if not self.fold.docked:      # folded to the dock by choice: the offer waits in the panel
+                self._expand()
         elif not bad:
             self.banner.pack_forget()
             self.offer_dismissed = False
@@ -709,9 +800,14 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         px, py = getattr(self, "_press", (ev.x_root, ev.y_root))
         if abs(ev.x_root - px) > 4 or abs(ev.y_root - py) > 4:
             return
+        if glass.on_chevron(ev.x, ev.y, self._width(), DOCK_W):
+            self._from_dock() if self.fold.docked else self._to_dock()
+            return
         agent = ac.dock_agent_at(ev.x, ev.y, self._width(), DOCK_W)
         if agent:
             self._agent_menu(agent, ev.x_root, ev.y_root)
+        elif self.fold.docked:            # a click anywhere else on the dock brings the bar back
+            self._from_dock()
 
     def _agent_menu(self, agent: str, x: int, y: int) -> None:
         m = self.tk.Menu(self.root, tearoff=0, bg=PANEL, fg=TEXT, activebackground=BORDER, activeforeground=TEXT)
@@ -730,6 +826,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             m.grab_release()
 
     def _ask_one(self, agent: str) -> None:
+        self._from_dock()
         self._hint(False)
         self.entry.delete(0, "end")
         self.entry.insert(0, f"@{agent.lower()} ")
@@ -834,6 +931,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
 
     def _type_online(self) -> None:
         """Start "/online " in the bar, so the address can be pasted after it (prefs.ONLINE_HOW_TO points here)."""
+        self._from_dock()
         self._hint(False)
         self.entry.delete(0, "end")
         self.entry.insert(0, f"{route.ONLINE} ")
@@ -850,8 +948,9 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self._say_apex(msg, tag)
 
     def _toggle_panel(self) -> None:
-        if self.root.state() == "withdrawn":
+        if self.root.state() == "withdrawn" or self.fold.docked:
             self.root.deiconify()
+            self._from_dock()
             self.entry.focus_force()
         else:
             self.root.withdraw()

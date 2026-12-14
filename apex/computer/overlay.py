@@ -10,8 +10,10 @@ The characters are the dashboard's own: ``char_rects`` is a line-for-line port o
 ``apex/web/dashboard.html``, and a test checks that the two draw the same pixels.
 
 The layer is a separate process fed JSON lines on stdin, so a slow frame never holds up the run.
-On Windows it covers the screen, is see-through and lets every click through. Elsewhere it's just
-the dock and the space under it. It hides for the moment a screenshot is taken.
+It never covers the screen: its window is just the dock and the strip under it where the agents
+step out (``layer_geometry``), slightly see-through, and on Windows its empty parts are clear and
+every click goes through it to the desktop. The Executor follows the cursor along that strip.
+It hides for the moment a screenshot is taken.
 ``APEX_REDUCED_MOTION=1`` swaps walking and hopping for appearing in place; ``APEX_NO_OVERLAY=1``
 turns it off.
 """
@@ -199,6 +201,15 @@ def dock_slots(screen_w: int) -> list[tuple[float, float]]:
     """Where each agent sits on the dock: the x and y of its feet."""
     x0 = dock_box(screen_w)[0] + 56 + SLOT / 2
     return [(x0 + i * SLOT, float(DOCK_TOP + DOCK_H - 15)) for i in range(len(AGENTS))]
+
+
+def layer_geometry(sw: int, sh: int) -> tuple[int, int, int]:
+    """The layer's window: width, height and left edge. The dock and the strip under it where the
+    agents step out and talk, centred at the top: never the whole screen."""
+    box = dock_box(sw)
+    width = min(int(box[2] - box[0] + 200), max(1, sw - 48))
+    height = min(int(box[3] + STAGE_DROP + 40), max(1, sh - 48))
+    return width, height, max(0, int((sw - width) / 2))
 
 
 def near_cursor(x: float, y: float, sw: int, sh: int) -> tuple[float, float]:
@@ -521,29 +532,20 @@ def serve(stream: Any = None) -> None:  # pragma: no cover - needs a display
     root = tk.Tk()
     root.overrideredirect(True)
     root.attributes("-topmost", True)
+    from apex.desk import glass
     sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-    full = sys.platform.startswith("win")
-    if full:
-        width, left = sw, 0
-        root.geometry(f"{sw}x{sh}+0+0")
-        bg = KEY
-        root.attributes("-transparentcolor", KEY)
-    else:                                       # the dock and the space under it, nothing more
-        box0 = dock_box(sw)
-        width, left = int(box0[2] - box0[0] + 200), int(box0[0] - 100)
-        root.geometry(f"{width}x{int(box0[3] + STAGE_DROP + 40)}+{left}+0")
-        bg = "systemTransparent" if sys.platform == "darwin" else "#0b0c18"
-        if sys.platform == "darwin":
-            root.attributes("-transparent", True)
-        else:
-            root.attributes("-alpha", 0.94)
-    scene = Scene(width, sh, reduce)            # off Windows the window starts at ``left``; events are shifted
+    win = sys.platform.startswith("win")
+    width, height, left = layer_geometry(sw, sh)  # the dock and the space under it, nothing more
+    root.geometry(f"{width}x{height}+{left}+0")
+    took = glass.apply(root, alpha=glass.ALPHA_LAYER, key=KEY)
+    bg = glass.window_bg(sys.platform, KEY, "#0b0c18", took.get("transparent", False))
+    scene = Scene(width, height, reduce)        # the window starts at ``left``; events are shifted into it
     box = dock_box(width)
     root.configure(bg=bg)
     cv = tk.Canvas(root, bg=bg, highlightthickness=0)
     cv.pack(fill="both", expand=True)
-    mono = ("Consolas" if full else "Menlo" if sys.platform == "darwin" else "DejaVu Sans Mono", 10)
-    if full:
+    mono = ("Consolas" if win else "Menlo" if sys.platform == "darwin" else "DejaVu Sans Mono", 10)
+    if win:
         root.update_idletasks()
         try:
             _click_through(root)
@@ -557,7 +559,7 @@ def serve(stream: Any = None) -> None:  # pragma: no cover - needs a display
                 ev = json.loads(line)
             except ValueError:
                 continue
-            if not full and "x" in ev:           # the cursor is outside this small window: follow along the dock
+            if "x" in ev:                         # the cursor is outside this small window: follow along the dock
                 ev["x"] = float(ev["x"]) - left
                 ev["y"] = min(float(ev["y"]), box[3] + STAGE_DROP - 62)
             events.put(ev)
