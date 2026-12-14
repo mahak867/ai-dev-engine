@@ -1,0 +1,79 @@
+# A real Windows update of a real stick: build the stick as it was on Dec 13 (with a tiny
+# model), add files that are "yours", run "Update APEX (Windows).bat" exactly as you would,
+# then check that your files are untouched and every feature works offline on the new APEX.
+# Run by hand only (Actions minutes), from the Actions tab.
+name: Stick update (Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      old_ref:
+        description: "The APEX version on the stick before the update"
+        default: "9fd31ce"
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Get the old APEX
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.old_ref }}
+          path: old
+          persist-credentials: false
+      - name: Get the new APEX (for the updater and this test's script)
+        uses: actions/checkout@v4
+        with:
+          path: new
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the stick as it was (old APEX, tiny model)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python old/portable/prepare.py --dest usb --platforms host --model tiny
+      - name: Your files, and their fingerprints before the update
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force usb\data\memory | Out-Null
+          Set-Content usb\data\memory\mine.json '{"note":"keep me"}'
+          Set-Content usb\keys.env 'GROQ_API_KEY=not-a-real-key-kept-as-is'
+          Get-ChildItem usb\models, usb\data -Recurse -File | Get-FileHash | ForEach-Object { "$($_.Hash) $($_.Path)" } | Out-File before.txt
+          (Get-FileHash usb\keys.env).Hash | Out-File -Append before.txt
+          Copy-Item "new\portable\usb\Update APEX (Windows).bat" usb\
+      - name: Run the updater, as a double-click would
+        shell: cmd
+        run: call "usb\Update APEX (Windows).bat" < NUL
+      - name: Your files are untouched and the new APEX is in place
+        shell: pwsh
+        run: |
+          Get-ChildItem usb\models, usb\data -Recurse -File | Get-FileHash | ForEach-Object { "$($_.Hash) $($_.Path)" } | Out-File after.txt
+          (Get-FileHash usb\keys.env).Hash | Out-File -Append after.txt
+          $d = Compare-Object (Get-Content before.txt) (Get-Content after.txt)
+          if ($d) { $d | Format-Table | Out-String | Write-Host; throw "models, data or keys.env changed" }
+          foreach ($f in "APEX.vbs", "Update APEX (Windows).bat", "app\update.py", "app\launch.py") {
+            if (-not (Test-Path "usb\$f")) { throw "missing after update: $f" }
+          }
+          if (Test-Path usb\data\update) { throw "the download folder was left behind" }
+          Get-Content usb\apex-usb.json
+          if (-not (Select-String -Quiet '"commit"' usb\apex-usb.json)) { throw "no version noted" }
+      - name: Offline, the local model answers (new launcher)
+        shell: cmd
+        run: call "usb\Start APEX (Windows).bat" --check --offline
+      - name: Every feature, offline, on the updated stick
+        shell: pwsh
+        run: python new/.github/scripts/stick_features.py usb
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stick-update-logs
+          path: |
+            usb/data/logs/
+            usb/apex-usb.json
+          if-no-files-found: ignore
