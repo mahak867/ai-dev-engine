@@ -23,6 +23,8 @@ DARK, BRIGHT = 45.0, 215.0   # mean brightness (0 to 255)
 FLAT = 22.0                  # brightness spread below this: dull, low contrast
 CLEAN, BUSY = 0.06, 0.20     # share of strong edges: below CLEAN is clean and simple, above BUSY is cluttered
 NEAR = 6                     # dHash bits that may differ for a near copy (of 64)
+LOSSLESS = {".png", ".bmp", ".tif", ".tiff"}
+SAME_DETAIL = 0.9            # within 10% of the sharpest copy counts as just as sharp when picking the keep
 MAX_PICTURES = 5000
 WORKERS = max(1, min(8, (os.cpu_count() or 2)))
 
@@ -41,8 +43,10 @@ class Picture:
     edges: float = 0.0
     low: int = 0                        # 5th and 99th percentile brightness: shadows and highlights
     high: int = 255
+    ink: int = 255                      # 1st percentile: a light page with dark text has real blacks here
     error: str = ""
     look: str = ""                      # the vision model's verdict, with --look
+    same_as: str = ""                   # set on an exact copy: the name of the file it's byte for byte
 
     @property
     def pixels(self) -> int:
@@ -61,7 +65,7 @@ class Picture:
             out.append("a bit soft")
         if self.brightness < DARK and self.high < 110:          # dark-themed screenshots have bright text
             out.append("too dark")
-        elif self.brightness > BRIGHT and self.low > 150:
+        elif self.brightness > BRIGHT and self.low > 150 and self.ink > 80:   # light screenshots have dark text
             out.append("washed out")
         if self.contrast < FLAT:
             out.append("dull, low contrast")
@@ -105,8 +109,8 @@ class Report:
                 "washed": sum("washed out" in p.problems for p in ok),
                 "clean": sum(p.scene == "clean and simple" for p in ok),
                 "busy": sum(p.scene == "busy, cluttered" for p in ok),
-                "exact": sum(len(g.copies) for g in self.groups if g.kind == "exact"),
-                "near": sum(len(g.copies) for g in self.groups if g.kind == "near"),
+                "exact": sum(bool(c.same_as) for c in self.copies),
+                "near": sum(not c.same_as for c in self.copies),
                 "unreadable": sum(bool(p.error) for p in self.pictures)}
 
 
@@ -131,6 +135,8 @@ def measure(path: str | Path) -> Picture:
         total = max(1, sum(hist0))
         pic.low = next((i for i, n in enumerate(hist0) if (run := run + n) >= total * 0.05), 0)
         run = 0
+        pic.ink = next((i for i, n in enumerate(hist0) if (run := run + n) >= total * 0.01), 0)
+        run = 0
         pic.high = next((i for i, n in enumerate(hist0) if (run := run + n) >= total * 0.99), 255)
         # Judge focus on a contrast-stretched copy, so a dark but sharp photo isn't called blurry.
         lap = ImageOps.autocontrast(gray, cutoff=1).filter(ImageFilter.Kernel((3, 3), [0, 1, 0, 1, -4, 1, 0, 1, 0], scale=1, offset=128))
@@ -153,7 +159,26 @@ def measure(path: str | Path) -> Picture:
 
 
 def _rank(p: Picture) -> tuple:
-    return (not p.problems, p.sharpness * min(p.pixels, 12_000_000) ** 0.5, p.pixels, p.bytes, -len(str(p.path)))
+    return (not p.problems, _detail(p), p.pixels, p.bytes, -len(str(p.path)))
+
+
+def _detail(p: Picture) -> float:
+    return p.sharpness * min(p.pixels, 12_000_000) ** 0.5
+
+
+def _best_first(members: list[Picture]) -> list[Picture]:
+    """The keep pick first. Saving a photo again as a JPEG adds speckle that reads as a little more
+    detail, so detail within ``SAME_DETAIL`` of the best counts as a tie. Then the bigger picture wins,
+    then a lossless file over a JPEG of the same size, then the bigger (less squeezed) file: the
+    original, not its re-save."""
+    ranked = sorted(members, key=_rank, reverse=True)
+    top = ranked[0]
+    ties = [m for m in ranked if bool(m.problems) == bool(top.problems) and _detail(m) >= _detail(top) * SAME_DETAIL]
+    if len(ties) < 2:
+        return ranked
+    keep = max(ties, key=lambda m: (m.pixels, m.path.suffix.lower() in LOSSLESS, m.bytes, _detail(m),
+                                    -len(str(m.path))))
+    return [keep] + [m for m in ranked if m is not keep]
 
 
 def group_copies(pictures: list[Picture]) -> list[Group]:
@@ -164,10 +189,15 @@ def group_copies(pictures: list[Picture]) -> list[Group]:
     for p in ok:
         by_sha.setdefault(p.sha, []).append(p)
     singles = []
+    exact_of: dict[int, Group] = {}               # id of an exact group's keep -> its group
     for same in by_sha.values():
         if len(same) > 1:
-            same.sort(key=_rank, reverse=True)
-            groups.append(Group("exact", same[0], same[1:]))
+            same = _best_first(same)
+            g = Group("exact", same[0], same[1:])
+            for c in g.copies:
+                c.same_as = g.keep.path.name
+            groups.append(g)
+            exact_of[id(same[0])] = g
         singles.append(same[0])
     parent = list(range(len(singles)))
 
@@ -186,8 +216,16 @@ def group_copies(pictures: list[Picture]) -> list[Group]:
         clusters.setdefault(find(i), []).append(p)
     for members in clusters.values():
         if len(members) > 1:
-            members.sort(key=_rank, reverse=True)
-            groups.append(Group("near", members[0], members[1:]))
+            members = _best_first(members)
+            near = Group("near", members[0], members[1:])
+            # An exact group whose keep is itself a near copy of a better shot joins this group, so a
+            # file is never both kept and set aside: its exact copies go with it.
+            for m in members[1:]:
+                folded = exact_of.get(id(m))
+                if folded is not None:
+                    near.copies.extend(folded.copies)
+                    groups.remove(folded)
+            groups.append(near)
     return groups
 
 

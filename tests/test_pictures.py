@@ -160,3 +160,47 @@ def test_bar_moves_copies_only_when_asked():
 def test_bar_still_routes_file_jobs_and_reads():
     assert route.guess("put all the pdfs in downloads into a folder called receipts") == "computer"
     assert route.guess("read ~/Downloads/bill.pdf") == "read"
+
+
+def test_a_resaved_jpeg_never_beats_its_original_and_no_file_is_both_kept_and_a_copy(tmp_path):
+    d = tmp_path / "Pics"
+    d.mkdir()
+    orig = _photo(d / "beach.png", 1)
+    (d / "beach (1).png").write_bytes(orig.read_bytes())                       # exact copy
+    im = Image.open(orig)
+    ImageDraw.Draw(im).rectangle([0, 0, 5, 5], fill=(255, 0, 0))
+    im.save(d / "beach-edited.jpg", quality=92)                                # same size, re-saved
+    rep = pictures.scan(d)
+    copies = {c.path.name for c in rep.copies}
+    kept = {g.keep.path.name for g in rep.groups}
+    assert not (copies & kept)                                                 # never both
+    assert "beach.png" in kept and "beach-edited.jpg" in copies
+    assert rep.counts()["exact"] == 1 and rep.counts()["near"] == 1
+
+
+def test_an_exact_group_whose_keep_loses_joins_the_near_group(tmp_path):
+    d = tmp_path / "Pics"
+    d.mkdir()
+    big = _photo(d / "big.png", 1)
+    Image.open(big).resize((200, 150)).save(d / "small.png")
+    (d / "small copy.png").write_bytes((d / "small.png").read_bytes())        # exact copies of the small one
+    rep = pictures.scan(d)
+    assert [g.kind for g in rep.groups] == ["near"]
+    g = rep.groups[0]
+    assert g.keep.path.name == "big.png"
+    assert {c.path.name for c in g.copies} == {"small.png", "small copy.png"}
+    assert {c.same_as for c in g.copies} == {"", "small.png"}
+    assert rep.counts()["exact"] == 1 and rep.counts()["near"] == 1
+
+
+def test_a_light_screenshot_with_dark_text_is_not_washed_out(tmp_path):
+    shot = Image.new("RGB", (600, 300), (255, 255, 255))
+    d = ImageDraw.Draw(shot)
+    for i in range(8):
+        d.rectangle([20, 20 + i * 32, 320, 21 + i * 32], fill=(0, 0, 0))       # thin lines of "text", ~3%
+    shot.save(tmp_path / "page.png")
+    Image.new("RGB", (300, 200), (235, 235, 235)).save(tmp_path / "flat.png")
+    pale = Image.open(_photo(tmp_path / "x.png", 8)).point(lambda v: 205 + v // 5)
+    pale.save(tmp_path / "pale.png")
+    assert "washed out" not in pictures.measure(tmp_path / "page.png").problems
+    assert "washed out" in pictures.measure(tmp_path / "pale.png").problems
