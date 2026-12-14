@@ -406,6 +406,53 @@ def cmd_read(args: argparse.Namespace):
     _print_model(out.model)
 
 
+def cmd_solve(args: argparse.Namespace):
+    from apex import solve
+    problem = " ".join(args.text or []).strip()
+    if args.file:
+        f = Path(args.file).expanduser()
+        if not f.is_file():
+            print(f"  {red(f'No such file: {f}')}")
+            sys.exit(2)
+        if f.suffix.lower() in (".txt", ".md"):
+            problem = f.read_text(encoding="utf-8", errors="replace")
+        else:
+            _event("Reviewer", "running", f"reading the problem in {f.name}")
+            problem, _ = solve.read_problem(f, args.model)
+    elif not problem:
+        _event("Reviewer", "running", "taking a screenshot and reading the problem on it")
+        try:
+            problem, shot = solve.read_problem(None, args.model)
+        except RuntimeError as e:
+            print(f"  {red(str(e))}")
+            sys.exit(2)
+    if not problem:
+        print(f"  {red('No coding question found.')} Put it on screen, or pass a picture, a .txt file or the text.")
+        sys.exit(2)
+    print(f"\n  {bold('The problem')}\n" + "\n".join("    " + line for line in problem.splitlines()[:30]))
+    sol = solve.solve(problem, args.model, do_run=not args.no_run,
+                      out_dir=Path(args.output).expanduser() if args.output else None,
+                      on_progress=lambda agent, msg: _event(agent, "running", msg))
+    if sol.error:
+        print(f"  {red(sol.error)}")
+        sys.exit(1)
+    last = sol.last
+    assert last is not None
+    print(f"\n  {bold('solution.py')}")
+    for line in last.files["solution.py"].splitlines():
+        print("    " + line)
+    if last.ok is None:
+        print(f"\n  {muted('Not run (--no-run).')}")
+    elif last.ok:
+        print(f"\n  {green('Tests pass')} after {len(sol.attempts)} attempt(s).")
+    else:
+        print(f"\n  {red('Tests still fail')} after {len(sol.attempts)} attempt(s):")
+        for line in last.output.splitlines()[-15:]:
+            print("    " + line)
+    print(f"  {muted('Saved to ' + str(sol.folder))}")
+    sys.exit(0 if last.ok is not False else 1)
+
+
 def cmd_pictures(args: argparse.Namespace):
     from apex.files import pictures
     try:
@@ -1515,6 +1562,13 @@ Examples:
     tr.add_argument("file")
     tr.add_argument("--language", help="Language code like en or hi (default: detect)")
     tr.set_defaults(func=cmd_transcribe)
+    so = sub.add_parser("solve", help="Solve a coding question on screen, in a picture or in text: write, test and fix")
+    so.add_argument("text", nargs="*", help="the problem as text (leave out to read it off the screen)")
+    so.add_argument("--file", help="a screenshot, photo or .txt file holding the problem")
+    so.add_argument("--no-run", action="store_true", help="write the code and tests without running them")
+    so.add_argument("--output", help="where to save it (default ~/APEX projects/solutions)")
+    so.add_argument("--model", default="auto")
+    so.set_defaults(func=cmd_solve)
     pc = sub.add_parser("pictures", help="Judge a folder of pictures: blurry, dark, exact and near copies, clean or busy")
     pc.add_argument("folder")
     pc.add_argument("--look", type=int, default=0, metavar="N", help="ask the vision model about N pictures too")

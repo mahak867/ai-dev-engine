@@ -27,6 +27,7 @@ MODES: dict[str, Mode] = {m.key: m for m in (
     Mode("files", "Files", "Memory", "Search the folders you've given APEX"),
     Mode("explain", "Explain", "DocWriter", "A file to explain, for example src/app.py"),
     Mode("read", "Read", "DocWriter", "A file or folder and what you want to know, e.g. Downloads: which bills are due?"),
+    Mode("solve", "Solve", "Coder", "A coding question on screen (or typed): APEX writes, tests and fixes the code"),
     Mode("pictures", "Pictures", "Reviewer", "A folder of photos: which are blurry, too dark, or copies of each other"),
 )}
 ORDER = list(MODES)
@@ -87,6 +88,9 @@ def guess(text: str) -> str:
     if re.search(r"https?://", t) or re.search(_DOMAIN, t) or re.search(
             r"\b(?:website|web page|in the browser|on the web|go to|browse|google for|log ?in to)\b", t):
         return "browser"
+    if re.match(r"^(?:please\s+)?(?:solve|answer|do)\b", t) and re.search(
+            r"\b(?:on (?:my |the )?screen|question|problem|exercise|challenge|leetcode|this)\b", t):
+        return "solve"                    # "solve the question on my screen"
     if re.search(_PICTURE_THINGS, t) and re.search(_PICTURE_JUDGING, t):
         return "pictures"                 # "which photos in Downloads are blurry?"
     if re.match(rf"^(?:please\s+)?{_COMPUTER_VERBS}\b", t) and (re.search(_PLACES, t) or re.search(
@@ -142,6 +146,10 @@ def plan(text: str, chosen: str | None = None, *, projects: Path | None = None) 
         if not target:
             return Plan(mode, error="Name a file or folder to read, for example: Downloads: which bills are due?")
         return Plan(mode, ["read", target, text], title)
+    if mode == "solve":
+        if re.search(r"\bon (?:my |the )?screen\b", text.lower()) or len(text) < 60:
+            return Plan(mode, ["solve"], title)       # read it off the screen
+        return Plan(mode, ["solve", text], title)
     if mode == "pictures":
         target = read_target(text)
         if not target:
