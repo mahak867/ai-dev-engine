@@ -27,6 +27,7 @@ MODES: dict[str, Mode] = {m.key: m for m in (
     Mode("files", "Files", "Memory", "Search the folders you've given APEX"),
     Mode("explain", "Explain", "DocWriter", "A file to explain, for example src/app.py"),
     Mode("read", "Read", "DocWriter", "A file or folder and what you want to know, e.g. Downloads: which bills are due?"),
+    Mode("solve", "Solve", "Coder", "A coding question on screen (or typed): APEX writes, tests and fixes the code"),
     Mode("pictures", "Pictures", "Reviewer", "A folder of photos: which are blurry, too dark, or copies of each other"),
 )}
 ORDER = list(MODES)
@@ -60,6 +61,8 @@ _FOLDER_WORDS = r"\b(?:downloads|desktop|documents|pictures|photos|videos|music)
 _PICTURE_THINGS = r"\b(?:photos?|pictures?|pics|images?|screenshots?)\b"
 _PICTURE_JUDGING = (r"\b(?:blurr?y|blur|sharp|dark|bright|washed|duplicates?|dupes?|copies|copy of|same|identical|"
                     r"good|bad|best|worst|clean|cluttered|busy|quality|exposed)\b")
+_SOLVE_THINGS = (r"\b(?:on (?:my |the )?screen|questions?|problems?|exercises?|challenges?|puzzles?|leetcode|"
+                 r"hackerrank|codeforces|kata|this|that|it)\b")
 _PLACES = (r"\b(?:folder|downloads|desktop|documents|pictures|explorer|finder|recycle bin|bin|notepad|settings|"
            r"window|screen|my laptop|my computer|wallpaper|taskbar)\b")
 
@@ -87,6 +90,11 @@ def guess(text: str) -> str:
     if re.search(r"https?://", t) or re.search(_DOMAIN, t) or re.search(
             r"\b(?:website|web page|in the browser|on the web|go to|browse|google for|log ?in to)\b", t):
         return "browser"
+    verb = re.match(r"^(?:please\s+)?(?:can you\s+)?(solve|answer|do)\b", t)
+    if verb and verb.group(1) == "solve" and (re.search(_SOLVE_THINGS, t) or len(t) >= 60):
+        return "solve"                    # "solve the question on my screen", or a typed-out problem
+    if verb and re.search(_SOLVE_THINGS, t) and re.search(r"\bon (?:my |the )?screen\b|\b(?:coding|programming)\b", t):
+        return "solve"                    # "answer the coding question on my screen"
     if re.search(_PICTURE_THINGS, t) and re.search(_PICTURE_JUDGING, t):
         return "pictures"                 # "which photos in Downloads are blurry?"
     if re.match(rf"^(?:please\s+)?{_COMPUTER_VERBS}\b", t) and (re.search(_PLACES, t) or re.search(
@@ -142,6 +150,10 @@ def plan(text: str, chosen: str | None = None, *, projects: Path | None = None) 
         if not target:
             return Plan(mode, error="Name a file or folder to read, for example: Downloads: which bills are due?")
         return Plan(mode, ["read", target, text], title)
+    if mode == "solve":
+        if re.search(r"\bon (?:my |the )?screen\b", text.lower()) or len(text) < 60:
+            return Plan(mode, ["solve"], title)       # read it off the screen
+        return Plan(mode, ["solve", text], title)
     if mode == "pictures":
         target = read_target(text)
         if not target:
