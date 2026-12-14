@@ -1,0 +1,36 @@
+name: Deploy online version (Hugging Face Space)
+
+# Run by hand only (Actions > Deploy online version > Run workflow). Syncs deploy/hf-space and
+# the apex package to your private Space, which then rebuilds itself on Hugging Face.
+# Needs the repository secret HF_TOKEN (a Hugging Face write token). The Space must exist already.
+on:
+  workflow_dispatch:
+    inputs:
+      space:
+        description: "The Space, owner/name"
+        type: string
+        default: "mahak867/apex"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-space
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the Hugging Face client
+        run: pip install "huggingface_hub>=0.24"
+      - name: Sync to the Space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          SPACE: ${{ inputs.space }}
+        run: python scripts/sync_online_space.py --space "$SPACE"

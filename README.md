@@ -250,6 +250,55 @@ Choices are remembered in `desk.json` beside APEX's memory, so on the stick they
 
 ![The APEX panel: activity on the left, chat on the right](docs/img/desk-panel.png)
 
+### Read any file or folder, judge your pictures
+
+```bash
+apex read ~/Downloads "which bills are due this month?"   # PDFs, Word, Excel, slides, text and code
+apex read report.pdf                                        # what it says, in a few lines
+apex pictures ~/Pictures                 # blurry, too dark, washed out, blank, exact and near copies
+apex pictures ~/Downloads --look 5       # the vision model also says what 5 of them show
+apex pictures ~/Pictures --move-copies   # copies go to "APEX duplicates"; apex computer undo puts them back
+```
+
+For a folder, several agents read the files side by side and the Architect answers from their notes.
+Pictures are measured on your own laptop: focus, exposure, contrast and how cluttered they are. Exact copies
+match byte for byte; near copies (resized, re-saved or slightly blurred) match by a perceptual hash. Each group
+keeps its sharpest, largest version, and APEX only moves the others after you say yes. Secret files and
+folders (keys, .env, .ssh) are never read. In the bar, try "which photos in Downloads are blurry?".
+
+### Solve a coding question on screen
+
+```bash
+apex solve                              # reads the question off your screen
+apex solve --file question.png          # or a screenshot or photo of it
+apex solve --file question.txt          # or a .txt / .md file
+apex solve "print the sum of two integers a and b"
+apex solve --no-run                     # write the code and tests, don't run them
+```
+
+The vision model copies the question off the picture, the Coder writes `solution.py` and pytest tests built
+from the question's own examples, and the Executor runs them in a throwaway folder with no API keys and a
+60-second limit (a loop that never ends is killed). When a test fails, the Debugger reads the output and fixes
+the code, up to two times. The result lands in `~/APEX projects/solutions/<name>`: the question, the code, the
+tests and their output. In the bar, type "solve the question on my screen"; the panel hides for a moment so
+it isn't in the screenshot. With `APEX_SANDBOX=docker` the code runs in a locked-down container instead.
+
+### Online: your own private copy
+
+Use APEX from anywhere without keeping it running on your laptop: your own private Hugging Face Space runs the dashboard on cloud models (Groq) with your key, behind a login token. Computer use, your folders and running generated code stay off there (`APEX_HOSTED=1`); those need the laptop. Set it up once with the steps in [docs/online.md](docs/online.md), then `apex online https://<you>-apex.hf.space` and the panel's **Online version ↗** button opens it.
+
+### Talk to the agents
+
+Put an agent's name after `@` in the chat to ask it directly. Each one answers in its own role, with its own model, under its own name and colour:
+
+- `@coder write a regex for emails` asks the Coder alone. Short names work too: `@healer`, `@docs`, `@exec`, `@mem`.
+- `@planner,@architect plan a todo app` asks both at once, side by side.
+- `@team` (or `@all`) asks the agents the message needs, in parallel, and the Planner sums up. A task with separate parts (`... and ...`, `;` or a list) is split: each part goes to the agent that fits it, up to four at a time, and the Planner merges the answers.
+- While a job runs, `@coder use sqlite instead` restarts it with the note addressed to the Coder.
+- A message with no `@name` works as before. Email addresses and code like `@property` are left alone.
+
+**Hand an agent a file.** Click an agent in the dock for **Give Coder a file…**, **Ask Coder…** and, when text is selected in the chat, **Give Coder the selected text** (and the same for every agent). With the optional `tkinterdnd2` package installed you can also drop a file right on an agent. What each one does with it: the Coder proposes a fix (the change is shown, nothing is written), the Reviewer reviews it, the DocWriter explains it, the Debugger looks for bugs, the Planner plans from it, the Architect and the SelfHealer look at how it's built and what will break, the Executor runs a Python file in the sandbox (only with `APEX_SANDBOX` on, and only after you say yes), and the Memory keeps a one-line note about it (only after you say yes; `apex forget` removes it). Secrets files such as `.env` or keys are refused for every agent.
+
 ### From a USB stick, on any laptop
 
 APEX can live on a USB stick with its own Python, its own local model and launchers for Windows, macOS and Linux. Plug it into any laptop, double-click, and the APEX bar opens at the top of the screen: no install, no admin rights, no internet needed.
@@ -454,6 +503,7 @@ Generated code and model output are untrusted (OWASP LLM05 / LLM06).
 | `APEX_HOST` / `APEX_PORT` / `APEX_API_TOKEN` | Server bind address and bearer token |
 | `APEX_ALLOWED_HOSTS` / `APEX_ALLOWED_ORIGINS` | Host and Origin allowlists (`.hf.space` and `https://*.hf.space` wildcards) |
 | `APEX_PUBLIC_DEMO` / `APEX_RUNS_PER_HOUR` | Public demo mode and its per-visitor run limit |
+| `APEX_HOSTED` | `1` = your private online copy ([docs/online.md](docs/online.md)): needs `APEX_API_TOKEN`, turns off computer use, your folders and the sandbox |
 | `APEX_MAX_CONCURRENT_JOBS` / `APEX_MAX_TASK_CHARS` | Server limits (2 / 500) |
 
 Deploy the public demo to a Hugging Face Space with `HF_TOKEN=hf_... python scripts/deploy_hf_space.py --space <you>/apex-society`.

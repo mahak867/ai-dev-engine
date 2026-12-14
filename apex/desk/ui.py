@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from apex.computer.overlay import AGENTS, DOCK_H, DOCK_TOP, KEY, SLOT, STATUS_COL, char_rects, solid
+from apex.desk import agents_chat as ac
 from apex.desk import autostart, health, jobs, net, prefs, route, tray
 from apex.desk import chat as chat_mod
 
@@ -44,7 +45,8 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.port, self.python = port, python
         self.win = sys.platform.startswith("win")
         self.prefs = prefs.load()
-        self.root = root = tk.Tk()
+        self.dnd = _dnd()
+        self.root = root = _root(tk, self.dnd)
         root.title("APEX")
         self.ui = ("Segoe UI" if self.win else "Helvetica", 11)
         self.small = (self.ui[0], 9)
@@ -68,6 +70,8 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.net_state = "checking"
         self.offer_dismissed = False
         self.chat = chat_mod.Chat()
+        self.team = ac.AgentChat()
+        self.talking: set[str] = set()
         self.answering = False
         self._build()
         self._place()
@@ -84,6 +88,13 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.cv = tk.Canvas(root, width=WIDE_W, height=DOCK_TOP + DOCK_H + 8, bg=bg, highlightthickness=0)
         self.cv.pack(side="top")
         self.cv.bind("<Button-1>", self._drag_start)
+        self.cv.bind("<ButtonRelease-1>", self._dock_release)
+        if self.dnd is not None:            # files dropped on an agent (optional tkinterdnd2)
+            try:
+                self.cv.drop_target_register(self.dnd.DND_FILES)
+                self.cv.dnd_bind("<<Drop>>", self._drop)
+            except Exception:  # noqa: BLE001 - drag and drop is extra; the sprite menu always works
+                self.dnd = None
         self.cv.bind("<B1-Motion>", self._drag)
 
         self.bar = bar = tk.Frame(root, bg=PANEL, highlightthickness=1, highlightbackground=BORDER,
@@ -173,7 +184,8 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.ask_row.pack(side="top", fill="x", padx=10, pady=(0, 8))
         sb.pack(side="right", fill="y")
         self.out.pack(side="left", fill="both", expand=True)
-        for tag, col in (("muted", MUTED), ("good", GOOD), ("bad", BAD), ("you", ACCENT), ("apex", GOOD)):
+        for tag, col in (("muted", MUTED), ("good", GOOD), ("bad", BAD), ("you", ACCENT), ("apex", GOOD),
+                         *AGENT_COL.items()):
             self.out.tag_configure(tag, foreground=col)
         self.out.tag_configure("who", font=self.bold, spacing1=8)
         self.out.tag_configure("code", font=self.mono, background=PANEL2)
@@ -214,6 +226,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
 
     def _drag_start(self, ev: Any) -> None:
         self._grab = (ev.x_root - self.root.winfo_x(), ev.y_root - self.root.winfo_y())
+        self._press = (ev.x_root, ev.y_root)
 
     def _drag(self, ev: Any) -> None:
         x = ev.x_root - self._grab[0] + ((WIDE_W - BAR_W) // 2 if self.open else 0)
@@ -237,7 +250,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             busy = self._busy_agent()
             for i, a in enumerate(AGENTS):
                 fx, fy, s = x0 + 56 + SLOT / 2 + i * SLOT, y1 - 15, 2.0
-                status = "working" if a["id"] == busy else "idle"
+                status = "working" if a["id"] == busy or a["id"] in self.talking else "idle"
                 cv.create_oval(fx - 7 * s, fy - 3 * s, fx + 7 * s, fy + 3 * s, fill="#1a1b2a", outline="")
                 for rx, ry, w, h, col in char_rects(a, now, sitting=True, status=status, busy_idle=status != "idle"):
                     cv.create_rectangle(fx + rx * s, fy + ry * s, fx + (rx + w) * s, fy + (ry + h) * s,
@@ -360,11 +373,16 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         if self.job is not None and self.job.running:
             if self.job.waiting:
                 self._reply(text)
+            elif self.job_mode not in route.MODES:      # a hand-over takes no notes
+                self._say_apex("This hand-over can't take notes. Press Stop and hand it over again.", "muted")
             else:                       # a note while it works: start again with the note added
                 self._say_you(text)
-                self._say_apex("Starting again with that added.", "muted")
+                who = ac.parse(text)
+                self._say_apex("Starting again with that added" +
+                               (f" for the {' and the '.join(who.agents)}." if who.agents and not who.team else "."),
+                               "muted")
                 self.job.stop()
-                task, mode = f"{self.job_task}. Also: {text}", self.job_mode
+                task, mode = ac.steer(self.job_task, text), self.job_mode
                 self.root.after(400, lambda: self._start(route.plan(task, mode)))
             self.entry.delete(0, "end")
             return
@@ -383,8 +401,11 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         if p.mode == "dashboard":
             threading.Thread(target=self._open_dashboard, daemon=True).start()
             return
-        if self.chat.busy:
+        if self.chat.busy or self.team.busy:
             self._say_apex("I'm still answering. Press Stop first if you want to change course.", "bad")
+            return
+        if ac.parse(text).addressed and not text.startswith("/"):
+            self._ask_agents(text)
             return
         self._say_you(text)
         if p.mode == "ask":
@@ -402,6 +423,10 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.job_mode, self.job_task, self.folder, self.last_agent = p.mode, p.argv[1] if len(p.argv) > 1 else "", None, ""
         self.now.configure(text=p.title[:120])
         self._activity("Planner", f"started: {p.title[:90]}")
+        if p.mode == "solve" and p.argv == ["solve"]:     # keep APEX out of the screenshot of the question
+            self.root.withdraw()
+            self.root.update()
+            self.root.after(4000, self.root.deiconify)
         try:
             self.job = jobs.Job(p.argv, python=self.python, env=self._env())
         except OSError as e:
@@ -435,6 +460,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
                 self.status.configure(text="", fg=MUTED)
                 self.now.configure(text="Ready")
                 self._set_buttons()
+        self._poll_team()
         job = self.job
         while job is not None:                            # the running command
             try:
@@ -512,6 +538,8 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
     def _stop(self) -> None:
         if self.chat.busy:
             self.chat.stop()
+        if self.team.busy:
+            self.team.stop()
         if self.job is not None and self.job.running:
             self.job.stop()
             self._activity("", "stopping…")
@@ -523,7 +551,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self._start(route.Plan("tool", ["computer", "undo"], "Undo the last file job"))
 
     def _set_buttons(self) -> None:
-        running = (self.job is not None and self.job.running) or self.chat.busy
+        running = (self.job is not None and self.job.running) or self.chat.busy or self.team.busy
         self.stop_b.configure(state="normal" if running else "disabled", fg=BAD if running else BORDER)
         self.folder_b.configure(state="normal" if self.folder else "disabled", fg=TEXT if self.folder else BORDER)
         self.undo_b.configure(state="normal" if self.undo_job else "disabled", fg=TEXT if self.undo_job else BORDER)
@@ -543,6 +571,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
 
     def _clear(self) -> None:
         self.chat.clear()
+        self.team.clear()
         for t in (self.out, self.act):
             t.configure(state="normal")
             t.delete("1.0", "end")
@@ -579,15 +608,173 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         o.configure(state="disabled")
         o.see("end")
 
+    # ── talking to the agents (logic in agents_chat) ─────────────────────────
+    def _ask_agents(self, text: str) -> None:
+        """@coder ..., @planner,@architect ..., @team ...: each agent answers under its own name."""
+        self._say_you(text)
+        try:
+            asks = self.team.send(text, self._env())
+        except (ValueError, RuntimeError) as e:
+            self._say_apex(str(e), "bad")
+            return
+        self.now.configure(text=", ".join(dict.fromkeys(a.agent for a in asks)) + " answering")
+        self.status.configure(text="thinking…", fg=ACCENT)
+        self._set_buttons()
+
+    def _poll_team(self) -> None:
+        while True:
+            try:
+                piece = self.team.out.get_nowait()
+            except Exception:  # noqa: BLE001 - queue.Empty
+                return
+            mark = f"sec{piece.sid}"
+            if piece.kind == "start":
+                self.talking.add(piece.agent)
+                self._section(mark, piece.agent, piece.text == "summary" and piece.agent == "Planner")
+                self._activity(piece.agent, "summing up" if piece.text == "summary" else
+                               f"answering: {piece.text.splitlines()[0][:70] if piece.text else ''}")
+            elif piece.kind == "token":
+                self._append_at(mark, piece.text)
+            elif piece.kind == "error":
+                self._append_at(mark, f"\n{piece.text}", "bad")
+            elif piece.kind == "end":
+                self.talking.discard(piece.agent)
+                self._activity(piece.agent, "done")
+            else:
+                self.talking.clear()
+                self.status.configure(text="", fg=MUTED)
+                self.now.configure(text="Ready")
+                self._set_buttons()
+
+    def _section(self, mark: str, agent: str, summary: bool) -> None:
+        """An agent's header with an empty line under it that its answer fills, wherever it ends up."""
+        o = self.out
+        o.configure(state="normal")
+        sep = "" if o.index("end-1c") == "1.0" else "\n"
+        o.insert("end", f"{sep}{agent}{' · summary' if summary else ''}\n", (agent if agent in AGENT_COL else "apex", "who"))
+        o.insert("end", "\n")
+        o.mark_set(mark, "end-2c")
+        o.mark_gravity(mark, "right")
+        o.configure(state="disabled")
+        o.see("end")
+
+    def _append_at(self, mark: str, text: str, tag: str = "") -> None:
+        o = self.out
+        o.configure(state="normal")
+        try:
+            o.insert(mark, text, (tag,) if tag else ())
+        except self.tk.TclError:
+            o.insert("end", text, (tag,) if tag else ())
+        o.configure(state="disabled")
+        o.see("end")
+
+    def _busy_now(self) -> bool:
+        return self.chat.busy or self.team.busy or (self.job is not None and self.job.running)
+
+    def _dock_release(self, ev: Any) -> None:
+        """A click (not a drag) on an agent in the dock opens its menu."""
+        px, py = getattr(self, "_press", (ev.x_root, ev.y_root))
+        if abs(ev.x_root - px) > 4 or abs(ev.y_root - py) > 4:
+            return
+        agent = ac.dock_agent_at(ev.x, ev.y, self._width(), DOCK_W)
+        if agent:
+            self._agent_menu(agent, ev.x_root, ev.y_root)
+
+    def _agent_menu(self, agent: str, x: int, y: int) -> None:
+        m = self.tk.Menu(self.root, tearoff=0, bg=PANEL, fg=TEXT, activebackground=BORDER, activeforeground=TEXT)
+        m.add_command(label=f"Give {agent} a file…", command=lambda: self._pick_file(agent))
+        m.add_command(label=f"Ask {agent}…", command=lambda: self._ask_one(agent))
+        try:
+            picked = self.out.get("sel.first", "sel.last").strip()
+        except self.tk.TclError:
+            picked = ""
+        if picked:
+            m.add_command(label=f"Give {agent} the selected text",
+                          command=lambda: self._run_text(f"@{agent.lower()} {picked}"))
+        try:
+            m.tk_popup(x, y)
+        finally:
+            m.grab_release()
+
+    def _ask_one(self, agent: str) -> None:
+        self._hint(False)
+        self.entry.delete(0, "end")
+        self.entry.insert(0, f"@{agent.lower()} ")
+        self.entry.icursor("end")
+        self.entry.focus_force()
+        self._update_chip()
+
+    def _pick_file(self, agent: str) -> None:
+        from tkinter import filedialog
+        path = filedialog.askopenfilename(parent=self.root, title=f"Give the {agent} a file")
+        if path:
+            self._hand(agent, path)
+
+    def _drop(self, ev: Any) -> Any:
+        x, y = ev.x_root - self.cv.winfo_rootx(), ev.y_root - self.cv.winfo_rooty()
+        agent = ac.dock_agent_at(x, y, self._width(), DOCK_W)
+        paths = ac.dropped_paths(str(ev.data))
+        if not agent or not paths:
+            self._expand()
+            self._say_apex("Drop the file right on one of the agents.", "muted")
+        else:
+            if len(paths) > 1:
+                self._say_apex(f"One file at a time: giving the {agent} {Path(paths[0]).name}.", "muted")
+            self._hand(agent, paths[0])
+        return getattr(ev, "action", None)
+
+    def _hand(self, agent: str, path: str) -> None:
+        """Give a file to an agent: checked first (no secrets files), and a yes before it runs or remembers."""
+        self._expand()
+        if self._busy_now():
+            self._say_apex("The agents are busy. Wait for them, or press Stop first.", "bad")
+            return
+        self._say_you(f"(gave {Path(path).name} to the {agent})")
+        h = ac.handover(agent, path)
+        if h.error:
+            self._say_apex(h.error, "bad")
+        elif h.confirm:
+            self._confirm(h.confirm, lambda: self._do_hand(h))
+        else:
+            self._do_hand(h)
+
+    def _do_hand(self, h: ac.HandOver) -> None:
+        if self._busy_now():
+            self._say_apex("The agents are busy. Wait for them, or press Stop first.", "bad")
+            return
+        name = Path(h.path).name
+        if h.argv:
+            self._start(route.Plan("hand", h.argv, h.title))
+            self.last_agent = h.agent
+            return
+        ask = ac.Ask(h.agent, h.prompt or h.title, run=h.run)
+        self.team.start([ask], user=f"(I handed {name} to the {h.agent})" if h.prompt else "", env=self._env())
+        self.status.configure(text="working…", fg=ACCENT)
+        self._set_buttons()
+
+    def _confirm(self, question: str, on_yes: Any) -> None:
+        """Ask in the panel; nothing happens without Yes."""
+        self._clear_question()
+        self.ask_label.configure(text=f"APEX asks: {question}")
+
+        def answer(yes: bool) -> None:
+            self._clear_question()
+            self._say_you("Yes" if yes else "No")
+            on_yes() if yes else self._say_apex("Left it.", "muted")
+        self._button(self.ask_row, "Yes", lambda: answer(True), fg=GOOD, bg=PANEL).pack(
+            side="left", padx=(0, 6), ipadx=8, ipady=2)
+        self._button(self.ask_row, "No", lambda: answer(False), fg=BAD, bg=PANEL).pack(
+            side="left", padx=(0, 6), ipadx=8, ipady=2)
+        self.ask.pack(side="bottom", fill="x", pady=(6, 0), before=self.out)
+
     # ── the browser dashboard and the online version ────────────────────────
     def _open_online(self) -> None:
-        url = str(self.prefs.get("online_url") or "")
+        url = str(prefs.load().get("online_url") or "")   # fresh: `apex online URL` may have just set it
         if prefs.is_safe_url(url):
             webbrowser.open(url)
         else:
             self._expand()
-            self._say_apex("The online version isn't set up on this laptop yet. Put its address in "
-                           f"{prefs.path()} as online_url, or set APEX_ONLINE_URL.", "muted")
+            self._say_apex(prefs.ONLINE_HOW_TO, "muted")
 
     def _open_dashboard(self) -> None:
         url = f"http://localhost:{self.port}"
@@ -654,6 +841,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         if self.tray is not None:
             self.tray.stop()
         self.chat.stop()
+        self.team.stop()
         if self.job is not None:
             self.job.stop()
         if self.server is not None:
@@ -663,6 +851,26 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
     def mainloop(self) -> None:
         self.entry.focus_force()
         self.root.mainloop()
+
+
+def _dnd() -> Any:  # pragma: no cover - optional
+    """tkinterdnd2, when it's installed and not turned off (APEX_NO_DND=1); never required."""
+    if os.getenv("APEX_NO_DND"):
+        return None
+    try:
+        import tkinterdnd2
+        return tkinterdnd2
+    except Exception:  # noqa: BLE001 - missing or broken: the sprite menu does the same job
+        return None
+
+
+def _root(tk: Any, dnd: Any) -> Any:  # pragma: no cover - needs a display
+    if dnd is not None:
+        try:
+            return dnd.TkinterDnD.Tk()
+        except Exception:  # noqa: BLE001 - its Tcl part didn't load
+            pass
+    return tk.Tk()
 
 
 def _healthy(url: str) -> bool:
