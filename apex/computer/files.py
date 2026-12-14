@@ -170,8 +170,13 @@ def _line(s: Step) -> str:
     return f"  found       {s.src}"
 
 
+_ALL_WORDS = {"files", "everything", "all", "all files", "all of them", "anything", "stuff", "things"}
+
+
 def _kind_of(words: str) -> list[str] | None:
     w = words.strip().lower()
+    if w in _ALL_WORDS:
+        return ["*"]                                        # "all the files", "everything": not "*.files"
     m = re.fullmatch(r"\.?([a-z0-9]{1,6})\s*(?:files?)?", w)
     for kind, rx in _KIND_WORDS.items():
         if re.fullmatch(rf"(?:{rx})", w):
@@ -353,6 +358,11 @@ def expand(task: str, ops: list[Op], planner: str = "rules") -> Batch:
             else:
                 assert dest is not None
                 b.steps.append(Step(op.op, src=str(p), dst=str(_free(dest / p.name, taken))))
+    # A folder planned only to hold files that aren't coming (none matched, or all were off limits)
+    # isn't made: an empty folder is not what anyone asked for.
+    fed = {str(Path(s.dst).parent) for s in b.steps if s.kind in ("move", "copy")}
+    holders = {str(resolve(o.to)) for o in ops if o.op in ("move", "copy") and o.to}
+    b.steps = [s for s in b.steps if not (s.kind == "mkdir" and s.dst in holders and s.dst not in fed)]
     return b
 
 

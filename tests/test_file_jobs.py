@@ -147,3 +147,35 @@ def test_edits_mode_skips_the_question_but_not_for_the_bin(home, monkeypatch):
 def test_screen_jobs_fall_through(home, monkeypatch):
     monkeypatch.setattr(files, "plan_by_model", lambda t, m: ("screen", []))
     assert cli._run_file_job("click the blue button in Spotify", "auto") is False
+
+
+def test_all_the_files_means_every_file_not_star_dot_files(home):
+    batch = files.plan("copy all the files from Downloads to Documents", use_model=False)
+    names = {Path(s.src).name for s in batch.steps if s.kind == "copy"}
+    assert names == {"bill-jan.pdf", "Bill-Feb.PDF", "photo.jpg", "notes.txt"}
+    assert any("keys.env" in s for s in batch.skipped)                    # secrets never go along
+    batch = files.plan("move everything from Downloads into a new folder called stash", use_model=False)
+    assert len([s for s in batch.steps if s.kind == "move"]) == 4
+
+
+def test_no_empty_folder_when_every_match_is_off_limits(home, monkeypatch, capsys):
+    batch = files.plan("find all the env files in Downloads and put them in a new folder called backup",
+                       use_model=False)
+    assert batch.steps == [] and any("keys.env" in s for s in batch.skipped)
+    asked = []
+    monkeypatch.setattr(cli, "_confirm_tty", lambda q: asked.append(q) or "yes")
+    with pytest.raises(SystemExit) as e:
+        cli._run_file_job("find all the env files in Downloads and put them in a new folder called backup", "auto")
+    assert e.value.code == 1 and asked == []
+    assert "off limits" in capsys.readouterr().out
+    assert not (home / "Downloads" / "backup").exists()
+    keep = files.plan("move all the zip files from Downloads into a new folder called zips", use_model=False)
+    assert keep.steps == []                                               # nothing matched: no folder either
+
+
+def test_no_color_turns_colour_off(monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setattr(cli.os, "name", "posix")
+    assert cli.red("x") != "x"
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert cli.red("x") == "x" and cli.dim("y") == "y"

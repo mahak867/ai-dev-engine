@@ -21,6 +21,8 @@ from pathlib import Path
 
 # ── colour helpers (no deps) ───────────────────────────────────────────────────
 def _c(code: str, text: str) -> str:
+    if os.environ.get("NO_COLOR"):   # https://no-color.org: set to anything, colour goes off
+        return text
     if os.name == "nt" and not os.environ.get("WT_SESSION"):
         return text  # plain on old Windows terminals
     return f"\033[{code}m{text}\033[0m"
@@ -453,6 +455,8 @@ def cmd_solve(args: argparse.Namespace):
         print("    " + line)
     if last.ok is None:
         print(f"\n  {muted('Not run (--no-run).')}")
+    elif last.ok and "test_solution.py" not in last.files:
+        print(f"\n  {green('The code runs.')} No tests came with it, so nothing checked the answer.")
     elif last.ok:
         print(f"\n  {green('Tests pass')} after {len(sol.attempts)} attempt(s).")
     else:
@@ -483,7 +487,8 @@ def cmd_pictures(args: argparse.Namespace):
         print(f"\n  {bold('Exact copies' if g.kind == 'exact' else 'Near copies')}: keep {g.keep.path.name} "
               f"({pictures.describe(g.keep)})")
         for cp in g.copies:
-            print(f"    {muted('copy:')} {cp.path.relative_to(rep.folder)} ({pictures.describe(cp)})")
+            how = f"exact copy of {cp.same_as}" if cp.same_as and g.kind == "near" else pictures.describe(cp)
+            print(f"    {muted('copy:')} {cp.path.relative_to(rep.folder)} ({how})")
     bad = [p for p in rep.pictures if not p.good and not p.error]
     if bad:
         print(f"\n  {bold('Needs a look')}:")
@@ -983,7 +988,8 @@ def _run_file_job(task: str, model: str) -> bool:
     for s in batch.skipped[:10]:
         print(f"  {muted('skipped: ' + s)}")
     if not batch.steps:
-        print(f"\n  {red('Not finished:')} nothing matched, so nothing changed.")
+        why = "everything that matched is off limits" if batch.skipped else "nothing matched"
+        print(f"\n  {red('Not finished:')} {why}, so nothing changed.")
         sys.exit(1)
     if batch.counts().get("found") == len(batch.steps):
         print(f"\n  {green('Done.')} Found {len(batch.steps)} file(s); nothing was changed.")
