@@ -56,13 +56,13 @@ def test_commit_message_for_one_staged_file(tmp_path, monkeypatch):
 
 
 def test_look_takes_a_picture_named_in_the_question(tmp_path, monkeypatch):
+    import base64
     import sys
 
-    from PIL import Image
-
     from apex import cli, vision
-    pic = tmp_path / "shot.png"
-    Image.new("RGB", (10, 10), (200, 10, 10)).save(pic)
+    pic = tmp_path / "shot.png"           # a 1x1 PNG, written directly so the test needs no Pillow
+    pic.write_bytes(base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="))
     seen = {}
 
     def fake_look(question, parts, model):
