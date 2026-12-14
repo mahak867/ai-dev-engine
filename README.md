@@ -240,6 +240,16 @@ The nine agents sit in a dock at the top of the screen with a command bar under 
 
 ![The APEX bar with a computer-use question](docs/img/desk.png)
 
+Press Enter and the panel opens down from the bar in two columns:
+
+- **Left, what APEX is doing:** each agent's steps as they happen, in that agent's colour, the step it's on now, and **Undo file job** and **Open folder**.
+- **Right, the chat:** questions are answered right there, word by word, and the conversation is remembered, so follow-ups work. Jobs (builds, file jobs, computer use, research) report their result in the same chat. Typing while a job runs starts it again with your note added.
+- **Along the top:** **Auto / Online / Offline**, which model answers. Auto checks the connection every few seconds; when it's weak or gone and the laptop has its own model, a banner offers to switch to offline. Next to it, how much APEX may do without asking: **Ask before changes**, **Edits without asking**, or **Full access** (any app or folder without asking; permanent deletes, sends, payments and sign-ins still ask, and windows showing keys or secrets stay off limits). **Online version ↗** opens the hosted APEX (set its address as `online_url` in `data/desk.json` or `APEX_ONLINE_URL`); **Dashboard ↗** opens the full office.
+
+Choices are remembered in `desk.json` beside APEX's memory, so on the stick they travel with it.
+
+![The APEX panel: activity on the left, chat on the right](docs/img/desk-panel.png)
+
 ### From a USB stick, on any laptop
 
 APEX can live on a USB stick with its own Python, its own local model and launchers for Windows, macOS and Linux. Plug it into any laptop, double-click, and the APEX bar opens at the top of the screen: no install, no admin rights, no internet needed.

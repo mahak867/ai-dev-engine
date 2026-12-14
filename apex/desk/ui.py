@@ -1,12 +1,11 @@
-"""The window: the dock with the nine agents, the command bar under it, and the pane below that.
+"""The window: the dock with the nine agents, the bar under it, and the panel that opens below.
 
-Collapsed it's just the dock and the bar at the top of the screen. Typing and pressing Enter (or
-clicking the arrow) opens the pane: tabs for each mode, the command's output as it arrives, Yes
-and No buttons when computer use asks, and Stop, Open folder, Copy and Dashboard underneath.
+Collapsed it's the dock and the bar at the top of the screen. Typing and pressing Enter opens the
+panel downwards: what the agents are doing on the left, the conversation on the right, and along
+the top of it the connection, Online/Offline and how much APEX may do without asking.
 
-On Windows the window has no frame and only the dock, the bar and the pane show; it stays on top.
-Elsewhere it's an ordinary small window called APEX, because keyboard focus in frameless windows
-is unreliable there.
+On Windows the window has no frame and only the dock, the bar and the panel show; it stays on top.
+Elsewhere it's an ordinary small window called APEX.
 """
 from __future__ import annotations
 
@@ -21,26 +20,35 @@ from pathlib import Path
 from typing import Any
 
 from apex.computer.overlay import AGENTS, DOCK_H, DOCK_TOP, KEY, SLOT, STATUS_COL, char_rects, solid
-from apex.desk import jobs, route
+from apex.desk import chat as chat_mod
+from apex.desk import jobs, net, prefs, route
 
 BG, PANEL, PANEL2, BORDER = "#0b0c18", "#14162b", "#1b1e3a", "#2b2f5c"
-TEXT, MUTED, ACCENT, GOOD, BAD = "#e8e9f6", "#8a8fb8", "#8b7fe8", "#4ade80", "#f87171"
-WIDTH = 680
+TEXT, MUTED, ACCENT, GOOD, WARN, BAD = "#e8e9f6", "#8a8fb8", "#8b7fe8", "#4ade80", "#fbbf24", "#f87171"
+BAR_W = 680
+WIDE_W = 1000
+LEFT_W = 330
 BAR_H = 46
-PANE_H = 430
+PANE_H = 470
 DOCK_W = len(AGENTS) * SLOT + 84
+AGENT_COL = {a["id"]: a["shirt"] for a in AGENTS}
+NET_COL = {"online": GOOD, "weak": WARN, "offline": BAD, "checking": MUTED}
+NET_WORD = {"online": "Online", "weak": "Weak Wi-Fi", "offline": "No internet", "checking": "Checking…"}
+CHAT_MODES = ("research", "files", "explain", "tool")       # jobs whose output is the answer
 
 
-class Desk:  # pragma: no cover - needs a display; the logic it calls is tested in route and jobs
+class Desk:  # pragma: no cover - needs a display; the logic it calls is tested in route, jobs, net, prefs, chat
     def __init__(self, port: int = 8000, python: str | None = None) -> None:
         import tkinter as tk
         self.tk = tk
         self.port, self.python = port, python
         self.win = sys.platform.startswith("win")
+        self.prefs = prefs.load()
         self.root = root = tk.Tk()
         root.title("APEX")
         self.ui = ("Segoe UI" if self.win else "Helvetica", 11)
         self.small = (self.ui[0], 9)
+        self.bold = (self.ui[0], 10, "bold")
         self.mono = ("Consolas" if self.win else "Menlo" if sys.platform == "darwin" else "DejaVu Sans Mono", 10)
         root.configure(bg=KEY if self.win else BG)
         if self.win:
@@ -48,15 +56,22 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             root.attributes("-transparentcolor", KEY)
         root.attributes("-topmost", True)
         self.sw = root.winfo_screenwidth()
-        self.chosen: str | None = None          # None: follow the guess
+        self.chosen: str | None = None
         self.job: jobs.Job | None = None
         self.job_mode = ""
+        self.job_task = ""
         self.folder: str | None = None
+        self.undo_job = ""
         self.server: subprocess.Popen | None = None
         self.open = False
         self.hint_on = False
+        self.net_state = "checking"
+        self.offer_dismissed = False
+        self.chat = chat_mod.Chat()
+        self.answering = False
         self._build()
         self._place()
+        self.watcher = net.Watcher(self._net_from_thread)
         root.after(60, self._poll)
         root.after(100, self._draw_dock)
 
@@ -64,87 +79,113 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
     def _build(self) -> None:
         tk, root = self.tk, self.root
         bg = KEY if self.win else BG
-        self.cv = tk.Canvas(root, width=WIDTH, height=DOCK_TOP + DOCK_H + 8, bg=bg, highlightthickness=0)
+        self.cv = tk.Canvas(root, width=WIDE_W, height=DOCK_TOP + DOCK_H + 8, bg=bg, highlightthickness=0)
         self.cv.pack(side="top")
         self.cv.bind("<Button-1>", self._drag_start)
         self.cv.bind("<B1-Motion>", self._drag)
 
-        bar = tk.Frame(root, bg=PANEL, highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT)
-        bar.pack(side="top", fill="x", padx=40)
+        self.bar = bar = tk.Frame(root, bg=PANEL, highlightthickness=1, highlightbackground=BORDER,
+                                  highlightcolor=ACCENT)
+        bar.pack(side="top", padx=0)
         self.chip = tk.Label(bar, text="", bg=PANEL2, fg=ACCENT, font=self.small, padx=10, pady=4, cursor="hand2")
         self.chip.pack(side="left", padx=(8, 4), pady=8)
         self.chip.bind("<Button-1>", lambda e: self._cycle(1))
         self.entry = tk.Entry(bar, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat", font=self.ui,
-                              highlightthickness=0, borderwidth=0)
+                              highlightthickness=0, borderwidth=0, width=52)
         self.entry.pack(side="left", fill="x", expand=True, padx=6, ipady=6)
-        self.status = tk.Label(bar, text="", bg=PANEL, fg=MUTED, font=self.small)
-        self.status.pack(side="left", padx=4)
+        self.dot = tk.Label(bar, text="●", bg=PANEL, fg=MUTED, font=self.small)
+        self.dot.pack(side="left", padx=(4, 0))
         self.fold = self._button(bar, "▾", self._toggle, fg=MUTED, bg=PANEL)
         self.fold.pack(side="left", padx=(2, 2))
         self._button(bar, "×", self.quit, fg=MUTED, bg=PANEL).pack(side="left", padx=(0, 8))
         e = self.entry
-        e.bind("<Return>", lambda ev: self._run())
-        e.bind("<Tab>", lambda ev: self._cycle(1, ev))
-        e.bind("<Shift-Tab>", lambda ev: self._cycle(-1, ev))
+        e.bind("<Return>", lambda ev: self._enter())
+        e.bind("<Tab>", lambda ev: self._cycle(1))
+        e.bind("<Shift-Tab>", lambda ev: self._cycle(-1))
         e.bind("<Escape>", lambda ev: self._collapse())
         e.bind("<KeyRelease>", lambda ev: self._update_chip())
         e.bind("<FocusIn>", lambda ev: self._hint(False))
         e.bind("<FocusOut>", lambda ev: self._hint(True))
         e.bind("<Button-1>", lambda ev: e.focus_force())
 
+        # the panel that opens downwards
         self.pane = pane = tk.Frame(root, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
-        tabs = tk.Frame(pane, bg=PANEL)
-        tabs.pack(side="top", fill="x", padx=10, pady=(8, 4))
-        self.tabs: dict[str, Any] = {}
-        for key in [*route.ORDER, "more"]:
-            label = route.MODES[key].label if key in route.MODES else "More"
-            t = tk.Label(tabs, text=label, bg=PANEL, fg=MUTED, font=self.small, padx=9, pady=4, cursor="hand2")
-            t.pack(side="left", padx=1)
-            t.bind("<Button-1>", lambda ev, k=key: self._tab(k))
-            self.tabs[key] = t
+        top = tk.Frame(pane, bg=PANEL)
+        top.pack(side="top", fill="x", padx=10, pady=(8, 2))
+        self.net_pill = self._button(top, "", self._cycle_mode, fg=MUTED, bg=PANEL2)
+        self.net_pill.pack(side="left", padx=(0, 6))
+        self.perm_pill = self._button(top, "", self._cycle_perm, fg=MUTED, bg=PANEL2)
+        self.perm_pill.pack(side="left", padx=(0, 6))
+        self._button(top, "Online version ↗", self._open_online, fg=ACCENT, bg=PANEL2).pack(side="right")
+        self._button(top, "Dashboard ↗", lambda: self._run_text(route.DASHBOARD), fg=ACCENT, bg=PANEL2).pack(
+            side="right", padx=6)
+        self._button(top, "More", lambda: self._run_text(route.HELP), fg=MUTED, bg=PANEL2).pack(side="right")
 
-        self.title = tk.Label(pane, text="", bg=PANEL, fg=TEXT, font=(self.ui[0], 10, "bold"), anchor="w")
-        self.title.pack(side="top", fill="x", padx=14)
-        body = tk.Frame(pane, bg=PANEL)
-        body.pack(side="top", fill="both", expand=True, padx=10, pady=4)
-        self.out = tk.Text(body, bg=BG, fg=TEXT, insertbackground=TEXT, relief="flat", font=self.mono, wrap="word",
-                           highlightthickness=0, padx=10, pady=8, height=12)
-        sb = tk.Scrollbar(body, command=self.out.yview, bg=PANEL, troughcolor=BG, relief="flat", width=10)
+        self.banner = tk.Frame(pane, bg="#2a2412", highlightthickness=1, highlightbackground=WARN)
+        self.banner_label = tk.Label(self.banner, text="", bg="#2a2412", fg=TEXT, font=self.small, anchor="w")
+        self.banner_label.pack(side="left", padx=10, pady=6)
+        self._button(self.banner, "Not now", self._dismiss_offer, fg=MUTED, bg="#2a2412").pack(side="right", padx=6)
+        self._button(self.banner, "Switch to offline", lambda: self._set_mode("offline"), fg=WARN,
+                     bg="#2a2412").pack(side="right")
+
+        cols = tk.Frame(pane, bg=PANEL)
+        cols.pack(side="top", fill="both", expand=True, padx=10, pady=6)
+        self.cols = cols
+        left = tk.Frame(cols, bg=BG, width=LEFT_W, highlightthickness=1, highlightbackground=BORDER)
+        left.pack(side="left", fill="y")
+        left.pack_propagate(False)
+        tk.Label(left, text="What APEX is doing", bg=BG, fg=MUTED, font=self.small, anchor="w").pack(
+            side="top", fill="x", padx=10, pady=(8, 2))
+        self.now = tk.Label(left, text="Nothing yet", bg=BG, fg=TEXT, font=self.bold, anchor="w", justify="left",
+                            wraplength=LEFT_W - 24)
+        self.now.pack(side="top", fill="x", padx=10)
+        self.act = tk.Text(left, bg=BG, fg=TEXT, relief="flat", font=self.small, wrap="word", highlightthickness=0,
+                           padx=10, pady=6, width=1, height=1)
+        self.act.pack(side="top", fill="both", expand=True)
+        self.act.configure(state="disabled")
+        self.act.tag_configure("muted", foreground=MUTED)
+        for a, col in AGENT_COL.items():
+            self.act.tag_configure(a, foreground=col)
+        self.act.tag_configure("System", foreground=WARN)
+        lfoot = tk.Frame(left, bg=BG)
+        lfoot.pack(side="bottom", fill="x", padx=8, pady=8)
+        self.undo_b = self._button(lfoot, "Undo file job", self._undo, fg=TEXT, bg=PANEL2)
+        self.undo_b.pack(side="left", padx=(0, 6))
+        self.folder_b = self._button(lfoot, "Open folder", self._open_folder, fg=TEXT, bg=PANEL2)
+        self.folder_b.pack(side="left")
+
+        right = tk.Frame(cols, bg=PANEL)
+        right.pack(side="left", fill="both", expand=True, padx=(10, 0))
+        self.out = tk.Text(right, bg=BG, fg=TEXT, insertbackground=TEXT, relief="flat", font=self.ui, wrap="word",
+                           highlightthickness=1, highlightbackground=BORDER, padx=12, pady=10, width=1, height=1)
+        sb = tk.Scrollbar(right, command=self.out.yview, bg=PANEL, troughcolor=BG, relief="flat", width=10)
         self.out.configure(yscrollcommand=sb.set, state="disabled")
-        sb.pack(side="right", fill="y")
-        self.out.pack(side="left", fill="both", expand=True)
-        for tag, col in (("muted", MUTED), ("good", GOOD), ("bad", BAD), ("accent", ACCENT)):
-            self.out.tag_configure(tag, foreground=col)
-
-        self.more = tk.Frame(pane, bg=PANEL)       # the slash tools, as buttons
-        for i, (cmd, (_argv, label)) in enumerate([*route.TOOLS.items(), (route.DASHBOARD, ([], "Full dashboard"))]):
-            b = self._button(self.more, f"{cmd}   {label}", lambda c=cmd: self._run(c), fg=TEXT, bg=PANEL2,
-                             anchor="w", font=self.small)
-            b.grid(row=i // 2, column=i % 2, sticky="ew", padx=3, pady=3, ipady=4)
-        self.more.columnconfigure(0, weight=1)
-        self.more.columnconfigure(1, weight=1)
-
-        self.ask = tk.Frame(pane, bg=PANEL2, highlightthickness=1, highlightbackground=ACCENT)
-        self.ask_label = tk.Label(self.ask, text="", bg=PANEL2, fg=TEXT, font=self.ui, wraplength=WIDTH - 140,
-                                  justify="left", anchor="w")
+        foot = tk.Frame(right, bg=PANEL)
+        foot.pack(side="bottom", fill="x", pady=(6, 0))
+        self.ask = tk.Frame(right, bg=PANEL2, highlightthickness=1, highlightbackground=ACCENT)
+        self.ask_label = tk.Label(self.ask, text="", bg=PANEL2, fg=TEXT, font=self.ui,
+                                  wraplength=WIDE_W - LEFT_W - 90, justify="left", anchor="w")
         self.ask_label.pack(side="top", fill="x", padx=10, pady=(8, 4))
         self.ask_row = tk.Frame(self.ask, bg=PANEL2)
         self.ask_row.pack(side="top", fill="x", padx=10, pady=(0, 8))
-
-        foot = tk.Frame(pane, bg=PANEL)
-        foot.pack(side="bottom", fill="x", padx=10, pady=(4, 10), before=body)
+        sb.pack(side="right", fill="y")
+        self.out.pack(side="left", fill="both", expand=True)
+        for tag, col in (("muted", MUTED), ("good", GOOD), ("bad", BAD), ("you", ACCENT), ("apex", GOOD)):
+            self.out.tag_configure(tag, foreground=col)
+        self.out.tag_configure("who", font=self.bold, spacing1=8)
+        self.out.tag_configure("code", font=self.mono, background=PANEL2)
         self.stop_b = self._button(foot, "Stop", self._stop, fg=BAD, bg=PANEL2)
-        self.folder_b = self._button(foot, "Open folder", self._open_folder, fg=TEXT, bg=PANEL2)
-        for b in (self.stop_b, self.folder_b,
-                  self._button(foot, "Copy", self._copy, fg=TEXT, bg=PANEL2),
-                  self._button(foot, "Clear", self._clear, fg=TEXT, bg=PANEL2)):
-            b.pack(side="left", padx=(0, 6), ipadx=6, ipady=2)
-        self._button(foot, "Dashboard ↗", lambda: self._run(route.DASHBOARD), fg=ACCENT, bg=PANEL2).pack(
-            side="right", ipadx=6, ipady=2)
+        for b in (self.stop_b, self._button(foot, "Copy", self._copy, fg=TEXT, bg=PANEL2),
+                  self._button(foot, "New chat", self._clear, fg=TEXT, bg=PANEL2)):
+            b.pack(side="left", padx=(0, 6), ipadx=4, ipady=2)
+        self.status = tk.Label(foot, text="", bg=PANEL, fg=MUTED, font=self.small)
+        self.status.pack(side="right")
         self._set_buttons()
+        self._show_prefs()
         self._hint(True)
         self._update_chip()
-        self._say("Type what you want and press Enter. /help shows everything the bar can do.", "muted")
+        self._say_apex("Hi. Ask me anything, or tell me what to do on this laptop: move files, open apps, build "
+                       "something, browse a site, research a topic. /help lists the rest.")
 
     def _button(self, parent: Any, text: str, cmd: Any, *, fg: str, bg: str, anchor: Any = "center",
                 font: tuple | None = None) -> Any:
@@ -155,17 +196,25 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         b.bind("<Leave>", lambda ev: b.configure(bg=bg))
         return b
 
+    def _width(self) -> int:
+        return WIDE_W if self.open else BAR_W
+
     def _place(self) -> None:
+        w = self._width()
         h = DOCK_TOP + DOCK_H + 8 + BAR_H + (PANE_H + 8 if self.open else 0)
-        x = getattr(self, "x", (self.sw - WIDTH) // 2)
-        y = getattr(self, "y", 0)
-        self.root.geometry(f"{WIDTH}x{h}+{x}+{y}")
+        x = self.prefs.get("x")
+        x = (self.sw - w) // 2 if x is None else int(x) - (w - BAR_W) // 2 if self.open else int(x)
+        y = int(self.prefs.get("y") or 0)
+        self.cv.configure(width=w)
+        self.bar.configure(width=w - 80)
+        self.root.geometry(f"{w}x{h}+{max(0, x)}+{y}")
 
     def _drag_start(self, ev: Any) -> None:
         self._grab = (ev.x_root - self.root.winfo_x(), ev.y_root - self.root.winfo_y())
 
     def _drag(self, ev: Any) -> None:
-        self.x, self.y = ev.x_root - self._grab[0], max(0, ev.y_root - self._grab[1])
+        x = ev.x_root - self._grab[0] + ((WIDE_W - BAR_W) // 2 if self.open else 0)
+        self.prefs["x"], self.prefs["y"] = x, max(0, ev.y_root - self._grab[1])
         self._place()
 
     # ── the dock ────────────────────────────────────────────────────────────
@@ -174,7 +223,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         cv.delete("all")
         hide = self.job is not None and self.job.running and self.job_mode == "computer"
         if not hide:            # while computer use runs, its own layer shows the dock and the agents
-            x0 = (WIDTH - DOCK_W) / 2
+            x0 = (self._width() - DOCK_W) / 2
             x1, y0, y1 = x0 + DOCK_W, DOCK_TOP, DOCK_TOP + DOCK_H
             r = 16
             pts = [x0 + r, y0, x1 - r, y0, x1, y0, x1, y0 + r, x1, y1 - r, x1, y1, x1 - r, y1, x0 + r, y1,
@@ -194,9 +243,12 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.root.after(110, self._draw_dock)
 
     def _busy_agent(self) -> str:
+        if self.chat.busy:
+            return "Planner"
         if self.job is None or not self.job.running:
             return ""
-        return route.MODES[self.job_mode].agent if self.job_mode in route.MODES else "Memory"
+        return getattr(self, "last_agent", "") or (route.MODES[self.job_mode].agent
+                                                   if self.job_mode in route.MODES else "Memory")
 
     # ── the bar ─────────────────────────────────────────────────────────────
     def _text(self) -> str:
@@ -205,8 +257,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
     def _hint(self, on: bool) -> None:
         e = self.entry
         if on and not e.get():
-            mode = self.chosen or "ask"
-            e.insert(0, "Ask APEX, or tell it what to do" if not self.chosen else route.MODES[mode].hint)
+            e.insert(0, route.MODES[self.chosen].hint if self.chosen else "Ask APEX, or tell it what to do")
             e.configure(fg=MUTED)
             self.hint_on = True
         elif not on and self.hint_on:
@@ -222,28 +273,12 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             self.chip.configure(text=route.MODES[self.chosen].label)
         else:
             self.chip.configure(text=f"Auto · {route.MODES[route.guess(text)].label}" if text.strip() else "Auto")
-        for key, tab in self.tabs.items():
-            on = key == (self.chosen or ("more" if self.more.winfo_ismapped() else ""))
-            tab.configure(fg=TEXT if on else MUTED, bg=PANEL2 if on else PANEL)
 
-    def _cycle(self, step: int, _ev: Any = None) -> str:
+    def _cycle(self, step: int) -> str:
         keys: list[str | None] = [None, *route.ORDER]
         self.chosen = keys[(keys.index(self.chosen) + step) % len(keys)]
         self._update_chip()
-        return "break"            # keep Tab in the bar
-
-    def _tab(self, key: str) -> None:
-        if key == "more":
-            self.more.pack(side="top", fill="x", padx=10, pady=4, before=self.out.master)
-            self.chosen = None
-        else:
-            self.more.pack_forget()
-            self.chosen = None if self.chosen == key else key
-            if self.hint_on:
-                self._hint(False)
-                self._hint(True)
-        self._update_chip()
-        self.entry.focus_force()
+        return "break"
 
     def _toggle(self) -> None:
         (self._collapse if self.open else self._expand)()
@@ -262,66 +297,185 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             self.fold.configure(text="▾")
             self._place()
 
+    # ── online / offline and permissions ────────────────────────────────────
+    def _show_prefs(self) -> None:
+        mode, perm = self.prefs["mode"], self.prefs["permission"]
+        col = NET_COL.get(self.net_state, MUTED) if mode != "offline" else ACCENT
+        word = {"auto": "Auto", "online": "Online", "offline": "Offline"}[mode]
+        self.net_pill.configure(text=f"● {word} · {NET_WORD[self.net_state] if mode != 'offline' else 'on this laptop'}",
+                                fg=col)
+        self.dot.configure(fg=col)
+        self.perm_pill.configure(text={"ask": "Ask before changes", "edits": "Edits without asking",
+                                       "full": "Full access"}[perm], fg=WARN if perm == "full" else MUTED)
+
+    def _cycle_mode(self) -> None:
+        order = list(prefs.MODES)
+        self._set_mode(order[(order.index(self.prefs["mode"]) + 1) % len(order)])
+
+    def _set_mode(self, mode: str) -> None:
+        self.prefs["mode"] = mode
+        prefs.save(self.prefs)
+        self.banner.pack_forget()
+        self._show_prefs()
+        self._say_apex(prefs.MODES[mode] + ".", "muted")
+
+    def _cycle_perm(self) -> None:
+        order = list(prefs.PERMISSIONS)
+        self.prefs["permission"] = order[(order.index(self.prefs["permission"]) + 1) % len(order)]
+        prefs.save(self.prefs)
+        self._show_prefs()
+        self._say_apex(prefs.PERMISSIONS[self.prefs["permission"]] + ".", "muted")
+
+    def _net_from_thread(self, state: str, ms: float | None) -> None:
+        self.root.after(0, self._net_changed, state, ms)
+
+    def _net_changed(self, state: str, ms: float | None) -> None:
+        self.net_state = state
+        self._show_prefs()
+        bad = state in ("weak", "offline")
+        if bad and self.prefs["mode"] != "offline" and not self.offer_dismissed:
+            word = "is weak" if state == "weak" else "is gone"
+            self.banner_label.configure(text=f"The internet {word}. Switch to the model on this laptop?")
+            self.banner.pack(side="top", fill="x", padx=10, pady=(4, 0), before=self.cols)
+            self._expand()
+        elif not bad:
+            self.banner.pack_forget()
+            self.offer_dismissed = False
+
+    def _dismiss_offer(self) -> None:
+        self.offer_dismissed = True
+        self.banner.pack_forget()
+
+    def _env(self) -> dict[str, str]:
+        return prefs.job_env(self.prefs, self.net_state)
+
     # ── running things ──────────────────────────────────────────────────────
-    def _run(self, typed: str | None = None) -> None:
-        text = typed if typed is not None else self._text()
+    def _enter(self) -> None:
+        text = self._text().strip()
+        if not text:
+            return
+        if self.job is not None and self.job.running:
+            if self.job.waiting:
+                self._reply(text)
+            else:                       # a note while it works: start again with the note added
+                self._say_you(text)
+                self._say_apex("Starting again with that added.", "muted")
+                self.job.stop()
+                task, mode = f"{self.job_task}. Also: {text}", self.job_mode
+                self.root.after(400, lambda: self._start(route.plan(task, mode)))
+            self.entry.delete(0, "end")
+            return
+        self._run_text(text)
+        self.entry.delete(0, "end")
+
+    def _run_text(self, text: str) -> None:
         p = route.plan(text, self.chosen)
         self._expand()
         if p.error:
-            self._say(p.error, "bad")
+            self._say_apex(p.error, "bad")
             return
         if p.mode == "help":
-            self._title("What the bar can do")
-            self._say(route.help_text())
+            self._say_apex(route.help_text(), "muted")
             return
         if p.mode == "dashboard":
-            self._title(p.title)
             threading.Thread(target=self._open_dashboard, daemon=True).start()
             return
-        if self.job is not None and self.job.running:
-            self._say("APEX is still working on the last one. Wait for it, or press Stop.", "bad")
+        if self.chat.busy:
+            self._say_apex("I'm still answering. Press Stop first if you want to change course.", "bad")
             return
-        self.more.pack_forget()
-        self._title(p.title)
-        self._say(f"\n› {p.title}", "accent")
-        self.job_mode, self.folder = p.mode, None
+        self._say_you(text)
+        if p.mode == "ask":
+            self._activity("Planner", "answering in the chat")
+            self.now.configure(text="Answering your question")
+            self._say_who("APEX", "apex")
+            self.answering = True
+            self.chat.send(text, self._env())
+            self.status.configure(text="thinking…", fg=ACCENT)
+            self._set_buttons()
+            return
+        self._start(p)
+
+    def _start(self, p: route.Plan) -> None:
+        self.job_mode, self.job_task, self.folder, self.last_agent = p.mode, p.argv[1] if len(p.argv) > 1 else "", None, ""
+        self.now.configure(text=p.title[:120])
+        self._activity("Planner", f"started: {p.title[:90]}")
         try:
-            self.job = jobs.Job(p.argv, python=self.python)
+            self.job = jobs.Job(p.argv, python=self.python, env=self._env())
         except OSError as e:
-            self._say(f"Couldn't start it: {e}", "bad")
+            self._say_apex(f"Couldn't start it: {e}", "bad")
             return
-        if typed is None:
-            self.entry.delete(0, "end")
         self.status.configure(text="working…", fg=ACCENT)
         self._set_buttons()
         if p.mode == "computer":
-            self._say("APEX is using the computer. The window steps aside until it needs you; "
-                      "move the mouse to a screen corner to stop it.", "muted")
-            self.root.after(900, self.root.withdraw)
+            self.root.after(1500, self._step_aside)
+
+    def _step_aside(self) -> None:
+        """Get out of the way of the mouse while computer use drives the screen (file jobs never need to)."""
+        job = self.job
+        if job is not None and job.running and not job.waiting and not any(
+                "planned in one go" in line for line in job.lines):
+            self.root.withdraw()
 
     def _poll(self) -> None:
+        while True:                                       # the chat
+            try:
+                piece = self.chat.out.get_nowait()
+            except Exception:  # noqa: BLE001 - queue.Empty
+                break
+            if piece.kind == "token":
+                self._append(piece.text)
+            elif piece.kind == "error":
+                self._append(f"\n{piece.text}", "bad")
+            else:
+                self._append("\n")
+                self.answering = False
+                self.status.configure(text="", fg=MUTED)
+                self.now.configure(text="Ready")
+                self._set_buttons()
         job = self.job
-        while job is not None:
+        while job is not None:                            # the running command
             try:
                 ev = job.events.get_nowait()
             except Exception:  # noqa: BLE001 - queue.Empty
                 break
             if ev.kind == "line":
-                if ev.text.strip():
-                    self._say(ev.text, "bad" if ev.text.lstrip().startswith(("Not finished", "Error")) else "")
+                self._job_line(ev.text)
             elif ev.kind == "ask":
                 self.root.deiconify()
                 self._expand()
                 self._question(ev)
             else:
-                self.root.deiconify()
-                self.folder = jobs.output_folder(job.lines) if self.job_mode == "build" else None
-                done = ev.code == 0
-                self._say("Done." if done else f"Stopped (exit code {ev.code}).", "good" if done else "bad")
-                self.status.configure(text="done" if done else "stopped", fg=GOOD if done else BAD)
-                self._clear_question()
-                self._set_buttons()
+                self._job_end(job, ev.code)
         self.root.after(60, self._poll)
+
+    def _job_line(self, line: str) -> None:
+        text = line.strip()
+        if not text:
+            return
+        agent, rest = jobs.agent_of(text)
+        if agent:
+            self.last_agent = agent if agent in AGENT_COL else self.last_agent
+            self._activity(agent, rest)
+            self.now.configure(text=f"{agent}: {rest[:110]}")
+        elif self.job_mode in CHAT_MODES:
+            self._say_apex(line.rstrip())
+        else:
+            self._activity("", text)
+
+    def _job_end(self, job: jobs.Job, code: int) -> None:
+        self.root.deiconify()
+        result = jobs.result_lines(job.lines)
+        if self.job_mode not in CHAT_MODES or not job.lines:
+            self._say_apex("\n".join(result) or ("Done." if code == 0 else f"Stopped (exit code {code})."),
+                           "" if code == 0 else "bad")
+        self.folder = jobs.output_folder(job.lines) if self.job_mode == "build" else None
+        if any("apex computer undo" in line for line in job.lines):
+            self.undo_job = "last"
+        self.now.configure(text="Done" if code == 0 else "Stopped")
+        self._activity("", "finished" if code == 0 else f"stopped (exit code {code})")
+        self.status.configure(text="done" if code == 0 else "stopped", fg=GOOD if code == 0 else BAD)
+        self._clear_question()
+        self._set_buttons()
 
     def _question(self, ev: jobs.Event) -> None:
         self._clear_question()
@@ -339,15 +493,13 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             self._button(self.ask_row, "Send", lambda: self._reply(box.get()), fg=ACCENT, bg=PANEL).pack(
                 side="left", padx=6, ipadx=6)
             box.focus_force()
-        self.ask.pack(side="top", fill="x", padx=10, pady=4, before=self.out.master)
+        self.ask.pack(side="bottom", fill="x", pady=(6, 0), before=self.out)
         self.root.bell()
 
     def _reply(self, value: str) -> None:
         if self.job is not None and self.job.answer(value):
-            self._say(f"You answered: {value or '(nothing)'}", "muted")
+            self._say_you(value or "(nothing)")
             self._clear_question()
-            if self.job_mode == "computer":
-                self.root.after(500, self.root.withdraw)
 
     def _clear_question(self) -> None:
         for w in self.ask_row.winfo_children():
@@ -355,14 +507,23 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.ask.pack_forget()
 
     def _stop(self) -> None:
+        if self.chat.busy:
+            self.chat.stop()
         if self.job is not None and self.job.running:
             self.job.stop()
-            self._say("Stopping…", "muted")
+            self._activity("", "stopping…")
+
+    def _undo(self) -> None:
+        if not self.undo_job or (self.job is not None and self.job.running):
+            return
+        self.undo_job = ""
+        self._start(route.Plan("tool", ["computer", "undo"], "Undo the last file job"))
 
     def _set_buttons(self) -> None:
-        running = self.job is not None and self.job.running
+        running = (self.job is not None and self.job.running) or self.chat.busy
         self.stop_b.configure(state="normal" if running else "disabled", fg=BAD if running else BORDER)
         self.folder_b.configure(state="normal" if self.folder else "disabled", fg=TEXT if self.folder else BORDER)
+        self.undo_b.configure(state="normal" if self.undo_job else "disabled", fg=TEXT if self.undo_job else BORDER)
 
     def _open_folder(self) -> None:
         if not self.folder or not Path(self.folder).is_dir():
@@ -378,27 +539,60 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.status.configure(text="copied", fg=MUTED)
 
     def _clear(self) -> None:
-        self.out.configure(state="normal")
-        self.out.delete("1.0", "end")
-        self.out.configure(state="disabled")
+        self.chat.clear()
+        for t in (self.out, self.act):
+            t.configure(state="normal")
+            t.delete("1.0", "end")
+            t.configure(state="disabled")
+        self.now.configure(text="Nothing yet")
 
-    def _title(self, text: str) -> None:
-        self.title.configure(text=text[:90])
+    # ── writing into the two columns ────────────────────────────────────────
+    def _activity(self, agent: str, text: str) -> None:
+        a = self.act
+        a.configure(state="normal")
+        stamp = time.strftime("%H:%M:%S")
+        a.insert("end", f"{stamp} ", ("muted",))
+        if agent:
+            a.insert("end", f"● {agent} ", (agent if agent in AGENT_COL or agent == "System" else "muted",))
+        a.insert("end", text + "\n")
+        a.configure(state="disabled")
+        a.see("end")
 
-    def _say(self, text: str, tag: str = "") -> None:
-        self.out.configure(state="normal")
-        self.out.insert("end", text + "\n", (tag,) if tag else ())
-        self.out.configure(state="disabled")
-        self.out.see("end")
+    def _say_who(self, who: str, tag: str) -> None:
+        self._append(("" if self.out.index("end-1c") == "1.0" else "\n") + who + "\n", (tag, "who"))
 
-    # ── the browser dashboard, when it's wanted ─────────────────────────────
+    def _say_you(self, text: str) -> None:
+        self._say_who("You", "you")
+        self._append(text + "\n")
+
+    def _say_apex(self, text: str, tag: str = "") -> None:
+        self._say_who("APEX", "apex")
+        self._append(text + "\n", tag)
+
+    def _append(self, text: str, tags: Any = "") -> None:
+        o = self.out
+        o.configure(state="normal")
+        o.insert("end", text, tags if isinstance(tags, tuple) else ((tags,) if tags else ()))
+        o.configure(state="disabled")
+        o.see("end")
+
+    # ── the browser dashboard and the online version ────────────────────────
+    def _open_online(self) -> None:
+        url = str(self.prefs.get("online_url") or "")
+        if prefs.is_safe_url(url):
+            webbrowser.open(url)
+        else:
+            self._expand()
+            self._say_apex("The online version isn't set up on this laptop yet. Put its address in "
+                           f"{prefs.path()} as online_url, or set APEX_ONLINE_URL.", "muted")
+
     def _open_dashboard(self) -> None:
         url = f"http://localhost:{self.port}"
         if not _healthy(url):
-            self.root.after(0, lambda: self._say("Starting the dashboard…", "muted"))
+            self.root.after(0, lambda: self._activity("", "starting the dashboard…"))
             self.server = subprocess.Popen([self.python or sys.executable, "-m", "apex", "serve", "--port",
                                             str(self.port)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                           creationflags=0x08000000 if self.win else 0)
+                                           creationflags=0x08000000 if self.win else 0, env=self._env())
             for _ in range(60):
                 if _healthy(url):
                     break
@@ -406,6 +600,9 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         webbrowser.open(url)
 
     def quit(self) -> None:
+        prefs.save(self.prefs)
+        self.watcher.close()
+        self.chat.stop()
         if self.job is not None:
             self.job.stop()
         if self.server is not None:
@@ -419,7 +616,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
 
 def _healthy(url: str) -> bool:
     try:
-        with urllib.request.urlopen(url + "/api/health", timeout=1.5) as r:
+        with urllib.request.urlopen(url + "/api/health", timeout=1.5) as r:  # noqa: S310 - localhost
             return r.status == 200
     except OSError:
         return False

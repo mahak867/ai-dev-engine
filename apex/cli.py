@@ -777,6 +777,11 @@ def _desk_question(kind: str, question: str, offer_always: bool = False) -> str 
 def _confirm_tty(question: str) -> str:
     """yes / always / no. 'always' is only offered for sites and windows, never for risky steps."""
     offer_always = question.startswith("Let APEX use")
+    if offer_always and os.environ.get("APEX_PERMISSION", "").lower() == "full":
+        # Full access: apps and sites need no yes. Deletes, sends, payments and sign-ins still ask,
+        # and windows showing keys or secrets stay off limits whatever the mode.
+        print(f"  {muted('Full access:')} {question.removeprefix('Let APEX use').strip(' ?')}")
+        return "yes"
     desk = _desk_question("confirm", question, offer_always)
     if desk is not None:
         got = desk.lower()

@@ -155,3 +155,14 @@ def test_a_job_can_be_stopped(tmp_path):
     job.stop()
     assert _drain(job, "end")[-1].code != 0
     assert not job.running
+
+
+def test_full_access_skips_only_app_and_site_asks(monkeypatch, capsys):
+    from apex import cli
+    monkeypatch.setenv("APEX_PERMISSION", "full")
+    monkeypatch.setattr(cli, "_desk_question", lambda *a, **k: "no")
+    assert cli._confirm_tty("Let APEX use Notepad?") == "yes"
+    assert "Full access" in capsys.readouterr().out
+    assert cli._confirm_tty("Move 3 files to the bin?") == "no"       # risky steps still ask
+    monkeypatch.setenv("APEX_PERMISSION", "ask")
+    assert cli._confirm_tty("Let APEX use Notepad?") == "no"
