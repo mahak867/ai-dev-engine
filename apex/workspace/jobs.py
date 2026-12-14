@@ -39,6 +39,7 @@ MAX_EXCERPTS = 8          # top-ranked files shown to the Planner (head only)
 EXCERPT_LINES = 60
 MAX_JOB_FILES = 8         # files one job may change or create
 MAX_NEW_FILES = 4
+REPO_MAP_TOKENS = 800     # size of the repository map the Planner and Architect get
 TEXT_EXT = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".rs", ".java", ".kt", ".rb",
             ".php", ".cs", ".c", ".h", ".cpp", ".hpp", ".swift", ".vue", ".svelte", ".html", ".css",
             ".scss", ".md", ".toml", ".yaml", ".yml", ".json", ".ini", ".cfg", ".txt", ".sql", ".sh"}
@@ -147,10 +148,13 @@ def _json(text: str) -> dict:
 
 
 def _ask(agent: str, system: str, user: str, model: str, max_tokens: int,
-         root: Path | None = None) -> tuple[str, str]:
+         root: Path | None = None, task: str = "") -> tuple[str, str]:
     llm = roles.provider_for(agent, model)
     if root is not None:
         system = project.with_notes(system, root)
+    if task:
+        from apex import skills
+        system = skills.with_skills(system, agent, task, root)
     with telemetry.agent_scope(agent):
         text = llm.complete([{"role": "system", "content": with_profile(system)},
                              {"role": "user", "content": user}], max_tokens=max_tokens)
@@ -222,6 +226,26 @@ def run_job(instruction: str, repo: str | os.PathLike = ".", *, apply: bool = Fa
     return result
 
 
+def repo_map(root: Path, instruction: str, files: list[Path] | None = None) -> str:
+    """The Aider-style repository map (apex/workspace/repomap.py) the Planner and Architect see.
+
+    ``APEX_REPO_MAP_TOKENS`` sets its size (default 800); 0 turns it off.
+    """
+    from apex.workspace import repomap
+    try:
+        tokens = int(os.getenv("APEX_REPO_MAP_TOKENS", str(REPO_MAP_TOKENS)))
+    except ValueError:
+        tokens = REPO_MAP_TOKENS
+    if tokens <= 0:
+        return ""
+    code = [p for p in (files if files is not None else candidate_files(root))
+            if p.suffix.lower() in repomap.CODE_EXT]
+    try:
+        return repomap.build(root, instruction, tokens, code)
+    except (OSError, RecursionError, ValueError):
+        return ""
+
+
 def _plan(instruction: str, root: Path, model: str) -> dict:
     files = candidate_files(root)
     if not files:
@@ -238,11 +262,14 @@ def _plan(instruction: str, root: Path, model: str) -> dict:
         excerpts.append(f"--- {fixer._rel(p, root)}\n{head}")
     from apex.memory import longterm
     remembered = "\n\n".join(x for x in (longterm.repo_context(root), longterm.recall_context(instruction, root)) if x)
+    the_map = repo_map(root, instruction, files)
     plan_text, plan_model = _ask("Planner", PLAN_SYSTEM,
                                  f"Instruction: {instruction}\n\nFile list:\n" + "\n".join(sorted(rel_all)[:MAX_TREE])
+                                 + (f"\n\nRepository map (what each file defines, most used first):\n{the_map}"
+                                    if the_map else "")
                                  + "\n\nMost relevant files (start of each):\n" + "\n\n".join(excerpts)
                                  + ("\n\n" + remembered if remembered else ""),
-                                 model, 1200, root)
+                                 model, 1200, root, instruction)
     raw = _json(plan_text)
     edit = [_norm(e) for e in raw.get("edit") or [] if isinstance(e, str)]
     edit = [e for e in edit if e in existing][:MAX_JOB_FILES]
@@ -283,9 +310,11 @@ def _run_job(instruction: str, repo: str | os.PathLike, *, apply: bool, model: s
     models = dict(the_plan.get("models") or {})
 
     if plan_only:
+        the_map = repo_map(root, instruction)
         brief = (f"Instruction: {instruction}\n\nPlan: {summary}\nSteps:\n" + "\n".join(f"- {x}" for x in steps)
-                 + f"\n\nFiles to change: {', '.join(edit) or 'none'}\nFiles to create: {', '.join(create) or 'none'}")
-        arch_text, arch_model = _ask("Architect", ARCHITECT_SYSTEM, brief, model, 800, root)
+                 + f"\n\nFiles to change: {', '.join(edit) or 'none'}\nFiles to create: {', '.join(create) or 'none'}"
+                 + (f"\n\nRepository map (what each file defines, most used first):\n{the_map}" if the_map else ""))
+        arch_text, arch_model = _ask("Architect", ARCHITECT_SYSTEM, brief, model, 800, root, instruction)
         arch = _json(arch_text)
         models["Architect"] = arch_model
         out = JobResult("planned", instruction, summary, steps, list(edit), list(create), models=models,
@@ -305,7 +334,7 @@ def _run_job(instruction: str, repo: str | os.PathLike, *, apply: bool, model: s
     brief = (f"Instruction: {instruction}\n\nPlan: {summary}\nSteps:\n" + "\n".join(f"- {s}" for s in steps)
              + (f"\n\nCreate these new files: {', '.join(create)}" if create else "")
              + f"\n\nCurrent files:\n{code}")
-    raw, code_model = _ask("Coder", CODE_SYSTEM, brief, model, 12_000, root)
+    raw, code_model = _ask("Coder", CODE_SYSTEM, brief, model, 12_000, root, instruction)
     parser = CoderAgent.__new__(CoderAgent)
     patch = _patch(parser._parse_files(raw), originals, set(create))
     models["Coder"] = code_model
@@ -314,7 +343,8 @@ def _run_job(instruction: str, repo: str | os.PathLike, *, apply: bool, model: s
                          note="The Coder produced no change to the planned files.")
 
     diff = _diff(originals, patch)
-    review_text, review_model = _ask("Reviewer", REVIEW_SYSTEM, security.redact(diff)[:60_000], model, 1500, root)
+    review_text, review_model = _ask("Reviewer", REVIEW_SYSTEM, security.redact(diff)[:60_000], model, 1500, root,
+                                       instruction)
     models["Reviewer"] = review_model
     verdict = _json(review_text)
     critical = [str(c)[:300] for c in verdict.get("critical") or [] if str(c).strip()]
@@ -324,7 +354,8 @@ def _run_job(instruction: str, repo: str | os.PathLike, *, apply: bool, model: s
         fix_code = "\n\n".join(f"```\n# file: {k}\n{v}\n```" for k, v in current.items())
         raw2, _ = _ask("Coder", CODE_SYSTEM,
                        f"Instruction: {instruction}\n\nThe Reviewer found problems that must be fixed:\n"
-                       + "\n".join(f"- {c}" for c in critical) + f"\n\nFiles:\n{fix_code}", model, 12_000, root)
+                       + "\n".join(f"- {c}" for c in critical) + f"\n\nFiles:\n{fix_code}", model, 12_000, root,
+                       instruction)
         more = _patch(parser._parse_files(raw2), originals, set(create))
         if more:
             patch = {**patch, **more}

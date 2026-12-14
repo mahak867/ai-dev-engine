@@ -122,6 +122,19 @@ apex bg list / apex bg show ID / apex bg apply ID
 
 In research mode the Planner writes the searches, the Executor reads the pages (text only, nothing on this machine or a private network), the DocWriter answers with numbered sources, and the Reviewer sends back any claim without one. Search uses DuckDuckGo with no key, or Brave with `BRAVE_API_KEY`. MCP servers are listed in `mcp.json` on the stick, in Claude Desktop's format; a repo can't add one. A server gets only its own `env`, never your provider keys, and every tool call asks first unless the tool is on that server's `trust` list. A background job at the `ask` level stops at the diff, so nothing is written while you're away. The same commands work inside `apex code` as `/research`, `/tools` and `/bg`.
 
+#### Agent Skills and the repository map
+
+APEX reads skills in the open `SKILL.md` format that Claude Code and other coding agents use: a folder with a `SKILL.md` whose front matter has a `name` and a `description`, followed by instructions. When a task's words match a skill's description (or the task names it), its instructions go into the prompts of the agents it is for. Skills are read from APEX's own built-ins (`python-testing`, `debugging-checklist`, `readme-writing`, `git-commit-messages`), `~/.apex/skills`, `~/.claude/skills`, and a repo's `.claude/skills` and `.apex/skills`; a later folder wins on a name clash. APEX only reads `SKILL.md`: scripts in a skill folder are listed, never run, and a skill that looks like it holds a secret is skipped. An optional `metadata: agents: Coder, Reviewer` picks the agents (default: Planner and Coder).
+
+When a job works on an existing repo, the Planner and Architect also get a repository map: each source file's classes and functions with their arguments, ranked by how much the rest of the code uses them, cut to about 800 tokens (`APEX_REPO_MAP_TOKENS`, 0 turns it off).
+
+```bash
+apex skills                                   # list skills and which agents get them
+apex skills show python-testing
+apex skills match "add tests for the CSV parser"   # which skills a task would use
+apex map . --task "speed up the nightly job"  # the repository map the Planner sees
+```
+
 The agents can also use a browser or the whole computer while you watch:
 
 In the dashboard, type the task and press **Computer** next to Run: the agents do it on this laptop, their steps scroll in a panel, and every question (a new app, a delete, a send) waits there for your Yes or No. **Stop**, or pushing the mouse into a screen corner, ends it. From a terminal:
@@ -521,7 +534,8 @@ apex/
   ai/provider.py         providers, per-run keys, fallback
   ai/router.py           apex/code etc.: best reachable model (cloud, Ollama, bundled)
   openai_api.py          OpenAI-compatible /v1 API for editors and tools
-  workspace/             your own code: folder allowlist, skip rules, offline index, ask/explain/review
+  workspace/             your own code: folder allowlist, skip rules, offline index, ask/explain/review, repo map
+  skills/                Agent Skills (SKILL.md) loader, matcher and the built-in skills
   telemetry.py           per-agent tokens, cost and latency
   security.py            path containment, no-shell exec, redaction
   syntax_check.py        static syntax validation
@@ -538,6 +552,17 @@ tests/                   unit, pipeline, security-boundary, sandbox (real Docker
 
 Planned, not built yet. Each keeps the same nine agents rather than adding a tenth.
 
+
+## Built on the shoulders of
+
+APEX reuses open formats, libraries and ideas rather than reinventing them. No third-party code or text is copied into this repo; each item below is used as a dependency or reimplemented from its published description.
+
+| What | Used for | Licence |
+|---|---|---|
+| [Agent Skills format](https://github.com/agentskills/agentskills) (from Anthropic, [example skills](https://github.com/anthropics/skills)) | the `SKILL.md` folders APEX reads (`apex/skills/`); APEX's built-in skills are its own text | Apache-2.0 (spec code), CC-BY-4.0 (spec docs) |
+| [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) (`mcp>=1.13,<2`, optional extra) | APEX's MCP server (`apex-mcp`) and its client for your own MCP servers (`apex tools`) | MIT |
+| [Model Context Protocol](https://modelcontextprotocol.io) config shape (`mcpServers`, as in Claude Desktop) | the layout of `~/.apex/mcp.json` | MIT (specification) |
+| [Aider's repository map](https://aider.chat/docs/repomap.html) | the idea behind `apex/workspace/repomap.py`: definitions per file ranked with PageRank over references; written from scratch with `ast` and regular expressions | Apache-2.0 |
 
 ## Contributing
 

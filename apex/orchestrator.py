@@ -157,6 +157,7 @@ class Orchestrator:
         run = self._begin(name, request, output_dir)
         self._stage_team(run, skip_review)
         self._stage_memory(run)
+        self._stage_skills(run.request)
         self._stage_plan(run)
         if self.dry_run:
             self._stage_code(run)
@@ -244,6 +245,24 @@ class Orchestrator:
                    f"Found {len(self.memory.list_projects())} past projects — injecting learned context")
         self._dialogue("Memory", "Planner", "context",
                        f"Relevant past project context loaded. {context[:300]}")
+
+    def _stage_skills(self, request: str, root: str | os.PathLike | None = None) -> None:
+        """Agent Skills (apex/skills): give each agent the instructions of the skills this task
+        matches. Only SKILL.md is read; nothing in a skill folder is ever run."""
+        from apex import skills
+        agents = {"Planner": self.planner, "Architect": self.architect, "Coder": self.coder,
+                  "Reviewer": self.reviewer, "Debugger": self.debugger, "SelfHealer": self.healer,
+                  "DocWriter": self.docwriter}
+        try:
+            picked = skills.for_agents(request, root, agents)
+        except OSError:
+            picked = {}
+        for name, agent in agents.items():
+            agent.skill_notes = picked.get(name, ([], ""))[1]
+        if picked:
+            used = sorted({s for names, _ in picked.values() for s in names})
+            self._emit("System", "running", f"Using skills: {', '.join(used)}",
+                       {"skills": {a: names for a, (names, _) in picked.items()}})
 
     def _stage_plan(self, run: _Run) -> None:
         """Planner and Architect run in parallel on the same request."""
@@ -697,6 +716,7 @@ class Orchestrator:
             "request": instruction,
             "code": "\n\n".join(f"// {p}\n{c}" for p, c in existing.items()),
         }
+        self._stage_skills(instruction, path)
         self._emit("Coder", "running", f"Applying: {instruction}")
         result = self.coder.run({**ctx, "name": path.name, "plan": ""})
         files = dict(result.files)

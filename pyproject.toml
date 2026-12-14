@@ -71,7 +71,7 @@ where = ["."]
 include = ["apex*"]
 
 [tool.setuptools.package-data]
-apex = ["web/*.html", "evals/tasks.json"]
+apex = ["web/*.html", "evals/tasks.json", "skills/builtin/*/SKILL.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
