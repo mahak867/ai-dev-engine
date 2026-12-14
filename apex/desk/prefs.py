@@ -21,7 +21,7 @@ PERMISSIONS = {
     "full": "Full access: any app, any folder, without asking; permanent deletes, sends and payments still ask",
 }
 ONLINE_HOW_TO = ("The online version isn't set yet. Type /online https://<you>-apex.hf.space here "
-                 "(it's under More too), or run: apex online https://<you>-apex.hf.space. "
+                 "(or More > Online version address…), or run: apex online https://<you>-apex.hf.space. "
                  "Setting up the Space itself: docs/online.md.")
 DEFAULTS: dict[str, Any] = {"mode": "auto", "permission": "ask", "online_url": "", "x": None, "y": None,
                             "before_offline": "auto"}

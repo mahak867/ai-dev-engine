@@ -21,6 +21,8 @@ from pathlib import Path
 
 # ── colour helpers (no deps) ───────────────────────────────────────────────────
 def _c(code: str, text: str) -> str:
+    if os.environ.get("NO_COLOR"):
+        return text  # https://no-color.org: the desk's jobs and anyone who asks get plain text
     if os.name == "nt" and not os.environ.get("WT_SESSION"):
         return text  # plain on old Windows terminals
     return f"\033[{code}m{text}\033[0m"
@@ -35,7 +37,7 @@ def dim(t):     return _c("2",        t)
 
 BANNER = f"""
 {amber("╔══════════════════════════════════════════════════╗")}
-{amber("║")}  {bold("APEX AI DEV ENGINE")}  {_c("38;5;214","v3.0")}                    {amber("║")}
+{amber("║")}  {bold("APEX AI DEV ENGINE")}  {_c("38;5;214","v3.0")}                        {amber("║")}
 {amber("║")}  {teal("Qwen Cloud • Groq • OpenRouter • Ollama")}         {amber("║")}
 {amber("║")}  {muted("Multi-Agent • Self-Healing • Persistent Memory")}  {amber("║")}
 {amber("╚══════════════════════════════════════════════════╝")}
@@ -1164,7 +1166,7 @@ def cmd_when(args: argparse.Namespace):
                       "--ask \"summarise {file}\"")
             for r in rules:
                 mark = green("●") if r.get("enabled", True) else muted("○")
-                last = f"  last: {r['last_result'][:50]}" if r.get("last_result") else ""
+                last = f"  last: {_one_line(r['last_result'], 50)}" if r.get("last_result") else ""
                 print(f"  {mark} {bold(r['id'])}  {r['name'][:70]}  {muted(str(r.get('runs', 0)) + ' runs' + last)}")
             pid = auto.running_pid()
             print(f"  {muted('Watching in the background (apex when stop ends it).' if pid else 'Not watching. apex when start (background) or apex when watch (here).')}")
@@ -1216,6 +1218,12 @@ def cmd_when(args: argparse.Namespace):
     except ValueError as e:
         print(f"  {red(str(e))}")
         sys.exit(2)
+
+
+def _one_line(text: str, limit: int) -> str:
+    """A multi-line answer squeezed onto one line of a list, cut with an ellipsis."""
+    flat = " ".join(str(text).split())
+    return flat if len(flat) <= limit else flat[:limit - 1].rstrip() + "…"
 
 
 def _print_run(e: dict) -> None:

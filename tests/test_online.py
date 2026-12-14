@@ -299,3 +299,14 @@ def test_button_message_and_bar_command():
     p = route.plan("/online https://mahak867-apex.hf.space extra words")
     assert p.mode == "tool" and p.argv == ["online", "https://mahak867-apex.hf.space"]
     assert "/online" in route.help_text()
+
+
+def test_how_to_names_a_menu_item_the_more_menu_really_has():
+    """The button's message sends people to More; that entry must exist and start /online in the bar."""
+    import inspect
+
+    from apex.desk import ui
+    assert f"More > {ui.ONLINE_MENU}" in prefs.ONLINE_HOW_TO
+    menu = inspect.getsource(ui.Desk._more_menu)
+    assert "label=ONLINE_MENU" in menu and "self._type_online" in menu
+    assert "route.ONLINE" in inspect.getsource(ui.Desk._type_online)

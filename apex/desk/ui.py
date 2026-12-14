@@ -36,6 +36,7 @@ AGENT_COL = {a["id"]: a["shirt"] for a in AGENTS}
 NET_COL = {"online": GOOD, "weak": WARN, "offline": BAD, "checking": MUTED}
 NET_WORD = {"online": "Online", "weak": "Weak Wi-Fi", "offline": "No internet", "checking": "Checking…"}
 CHAT_MODES = ("research", "files", "explain", "tool")       # jobs whose output is the answer
+ONLINE_MENU = "Online version address…"                   # in More; prefs.ONLINE_HOW_TO sends people there
 
 
 class Desk:  # pragma: no cover - needs a display; the logic it calls is tested in route, jobs, net, prefs, chat
@@ -431,10 +432,11 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             return
         self._start(p)
 
-    def _start(self, p: route.Plan) -> None:
-        self.job_mode, self.job_task, self.folder, self.last_agent = p.mode, p.argv[1] if len(p.argv) > 1 else "", None, ""
+    def _start(self, p: route.Plan, agent: str = "") -> None:
+        """Run a job; ``agent`` is who it was handed to (the Planner starts everything else)."""
+        self.job_mode, self.job_task, self.folder, self.last_agent = p.mode, p.argv[1] if len(p.argv) > 1 else "", None, agent
         self.now.configure(text=p.title[:120])
-        self._activity("Planner", f"started: {p.title[:90]}")
+        self._activity(agent or "Planner", f"started: {p.title[:90]}")
         if p.mode == "build" and prefs.role(self.prefs, self.net_state) == "desktop":
             self._say_apex("Offline is the desktop assistant, so this build uses the small team on this laptop. "
                            "Go online for the full coding agent.", "muted")
@@ -759,10 +761,10 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             return
         name = Path(h.path).name
         if h.argv:
-            self._start(route.Plan("hand", h.argv, h.title))
-            self.last_agent = h.agent
+            self._start(route.Plan("hand", h.argv, h.title), h.agent)
             return
-        ask = ac.Ask(h.agent, h.prompt or h.title, run=h.run)
+        what = h.title.removeprefix(f"{h.agent}: ")         # the activity line names the agent already
+        ask = ac.Ask(h.agent, h.prompt or what, run=h.run)
         self.team.start([ask], user=f"(I handed {name} to the {h.agent})" if h.prompt else "", env=self._env())
         self.status.configure(text="working…", fg=ACCENT)
         self._set_buttons()
@@ -808,10 +810,20 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
     def _more_menu(self) -> None:
         m = self.tk.Menu(self.root, tearoff=0, bg=PANEL2, fg=TEXT, activebackground=ACCENT, activeforeground=TEXT)
         m.add_command(label="What the bar can do (/help)", command=lambda: self._run_text(route.HELP))
+        m.add_command(label=ONLINE_MENU, command=self._type_online)
         self.autostart_var = self.tk.BooleanVar(value=autostart.is_enabled())
         m.add_checkbutton(label=autostart.label(), variable=self.autostart_var, command=self._toggle_autostart)
         b = self.more_b
         m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+
+    def _type_online(self) -> None:
+        """Start "/online " in the bar, so the address can be pasted after it (prefs.ONLINE_HOW_TO points here)."""
+        self._hint(False)
+        self.entry.delete(0, "end")
+        self.entry.insert(0, f"{route.ONLINE} ")
+        self.entry.icursor("end")
+        self.entry.focus_force()
+        self._update_chip()
 
     def _toggle_autostart(self) -> None:
         try:
