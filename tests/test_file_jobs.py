@@ -1,0 +1,149 @@
+"""File and app jobs: planned once, shown whole, run as one batch, undone in one go."""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import pytest
+
+from apex import cli
+from apex.computer import files
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    h = tmp_path / "home"
+    for d in ("Downloads", "Desktop", "Documents", "Pictures"):
+        (h / d).mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("USERPROFILE", str(h))
+    monkeypatch.setenv("APEX_MEMORY_DIR", str(tmp_path / "apex" / "memory"))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: h))
+    dl = h / "Downloads"
+    for name in ("bill-jan.pdf", "Bill-Feb.PDF", "photo.jpg", "notes.txt", "keys.env"):
+        (dl / name).write_text(name)
+    return h
+
+
+@pytest.mark.parametrize("task", [
+    "find all the PDF files in the Downloads folder and make a new folder called receipts",
+    "move all pdfs from downloads into a new folder called receipts",
+    "Put all the PDFs in Downloads into a folder called receipts",
+])
+def test_the_receipts_job_needs_no_model(home, task):
+    batch = files.plan(task, use_model=False)
+    assert batch is not None and batch.planner == "rules"
+    kinds = [s.kind for s in batch.steps]
+    assert kinds == ["mkdir", "move", "move"]
+    assert {Path(s.src).name for s in batch.steps if s.kind == "move"} == {"bill-jan.pdf", "Bill-Feb.PDF"}
+    assert all(Path(s.dst).parent == home / "Downloads" / "receipts" for s in batch.steps if s.kind == "move")
+
+
+def test_it_runs_in_one_batch_and_undoes_in_one_go(home):
+    batch = files.plan("move all pdfs from downloads into a new folder called receipts", use_model=False)
+    out = files.execute(batch)
+    receipts = home / "Downloads" / "receipts"
+    assert sorted(p.name for p in receipts.iterdir()) == ["Bill-Feb.PDF", "bill-jan.pdf"]
+    assert not out.failed and out.journal
+    got = files.undo()
+    assert got["undone"] == 3 and not got["problems"]
+    assert not receipts.exists()
+    assert (home / "Downloads" / "bill-jan.pdf").is_file()
+    with pytest.raises(ValueError):
+        files.undo()
+
+
+def test_delete_goes_to_apex_bin_and_comes_back(home):
+    (home / "Desktop" / "Screenshot 1.png").write_text("x")
+    (home / "Desktop" / "holiday.png").write_text("y")
+    batch = files.plan("delete all the screenshots on my desktop", use_model=False)
+    assert [(s.kind, Path(s.src).name) for s in batch.steps] == [("trash", "Screenshot 1.png")]
+    files.execute(batch)
+    assert not (home / "Desktop" / "Screenshot 1.png").exists()
+    assert (home / "Desktop" / "holiday.png").exists()
+    files.undo()
+    assert (home / "Desktop" / "Screenshot 1.png").read_text() == "x"
+
+
+def test_secrets_are_never_touched(home):
+    batch = files.expand("x", [files.Op("move", path="Downloads", pattern=["*"], to="Downloads/all")])
+    names = {Path(s.src).name for s in batch.steps}
+    assert "keys.env" not in names and "notes.txt" in names
+    assert any("keys.env" in s for s in batch.skipped)
+
+
+def test_system_folders_are_refused(home):
+    batch = files.expand("x", [files.Op("trash", path="/etc", pattern=["*"])])
+    assert not batch.steps and batch.skipped
+
+
+def test_names_never_collide(home):
+    (home / "Documents" / "bill-jan.pdf").write_text("old")
+    batch = files.plan("copy pdfs from downloads to documents", use_model=False)
+    files.execute(batch)
+    assert (home / "Documents" / "bill-jan.pdf").read_text() == "old"
+    assert (home / "Documents" / "bill-jan (2).pdf").read_text() == "bill-jan.pdf"
+    assert (home / "Downloads" / "bill-jan.pdf").exists()            # a copy leaves the original
+
+
+def test_other_shapes():
+    assert [o.op for o in files.plan_by_rules("open notepad")] == ["app"]
+    assert [o.op for o in files.plan_by_rules("open my downloads folder")] == ["open"]
+    assert [o.op for o in files.plan_by_rules("find all zip files in downloads")] == ["list"]
+    assert files.plan_by_rules("move all PDF files from Downloads into receipts and email them") is None
+    assert files.plan_by_rules("organise my desktop") is None
+    assert files.plan_by_rules("what's the weather") is None
+
+
+def test_the_model_plans_the_rest_in_one_call(home, monkeypatch):
+    calls = []
+
+    def fake(task, model):
+        calls.append(task)
+        return "files", [files.Op("mkdir", path="Documents/2026"),
+                         files.Op("move", path="Downloads", pattern=["*.txt"], to="Documents/2026")]
+    monkeypatch.setattr(files, "plan_by_model", fake)
+    batch = files.plan("tidy my notes from downloads into a 2026 folder in documents")
+    assert len(calls) == 1 and batch.planner == "model"
+    assert [s.kind for s in batch.steps] == ["mkdir", "move"]
+    monkeypatch.setattr(files, "plan_by_model", lambda t, m: ("screen", []))
+    assert files.plan("open the settings and turn on dark mode") is None
+
+
+def test_the_cli_asks_once_then_runs_everything(home, monkeypatch, capsys):
+    asked = []
+    monkeypatch.setattr(cli, "_confirm_tty", lambda q: asked.append(q) or "yes")
+    monkeypatch.delenv("APEX_PERMISSION", raising=False)
+    with pytest.raises(SystemExit) as e:
+        cli._run_file_job("move all pdfs from downloads into a new folder called receipts", "auto")
+    assert e.value.code == 0 and len(asked) == 1
+    assert len(list((home / "Downloads" / "receipts").iterdir())) == 2
+    assert "apex computer undo" in capsys.readouterr().out
+    cli.cmd_computer(argparse.Namespace(task=["undo"]))
+    assert not (home / "Downloads" / "receipts").exists()
+
+
+def test_a_no_changes_nothing(home, monkeypatch):
+    monkeypatch.setattr(cli, "_confirm_tty", lambda q: "no")
+    monkeypatch.delenv("APEX_PERMISSION", raising=False)
+    with pytest.raises(SystemExit):
+        cli._run_file_job("move all pdfs from downloads into a new folder called receipts", "auto")
+    assert not (home / "Downloads" / "receipts").exists()
+
+
+def test_edits_mode_skips_the_question_but_not_for_the_bin(home, monkeypatch):
+    asked = []
+    monkeypatch.setattr(cli, "_confirm_tty", lambda q: asked.append(q) or "yes")
+    monkeypatch.setenv("APEX_PERMISSION", "edits")
+    with pytest.raises(SystemExit):
+        cli._run_file_job("move all pdfs from downloads into a new folder called receipts", "auto")
+    assert asked == []
+    (home / "Desktop" / "Screenshot 2.png").write_text("x")
+    with pytest.raises(SystemExit):
+        cli._run_file_job("delete all the screenshots on my desktop", "auto")
+    assert len(asked) == 1
+
+
+def test_screen_jobs_fall_through(home, monkeypatch):
+    monkeypatch.setattr(files, "plan_by_model", lambda t, m: ("screen", []))
+    assert cli._run_file_job("click the blue button in Spotify", "auto") is False

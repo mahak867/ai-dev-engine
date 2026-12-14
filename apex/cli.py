@@ -792,6 +792,8 @@ def _run_computer(args: argparse.Namespace, mode: str) -> None:
     if args.record:
         record = Path(args.record) if args.record != "auto" else \
             Path.home() / ".apex" / "computer" / _time.strftime("%Y%m%d-%H%M%S")
+    if mode == "desktop" and not getattr(args, "screen", False) and _run_file_job(task, args.model):
+        return
     from apex.computer.overlay import Overlay
     agents = Overlay(enabled=not args.no_agents and not getattr(args, "headless", False))
     driver: typing.Any
@@ -833,6 +835,46 @@ def _run_computer(args: argparse.Namespace, mode: str) -> None:
     sys.exit(0 if out.done else 1)
 
 
+def _run_file_job(task: str, model: str) -> bool:
+    """Files and apps done straight through the file system in one batch. False when the task needs the screen."""
+    from apex.computer import files
+    try:
+        batch = files.plan(task, model)
+    except Exception as e:  # noqa: BLE001 - no model reachable: fall back to the screen
+        print(f"  {muted('Planner: ' + str(e)[:120])}")
+        return False
+    if batch is None:
+        return False
+    print(f"  {muted('Planner'.ljust(10))} planned in one go ({'no model needed' if batch.planner == 'rules' else 'one model call'})")
+    for line in batch.summary(limit=25).splitlines():
+        print(f"  {line}")
+    for s in batch.skipped[:10]:
+        print(f"  {muted('skipped: ' + s)}")
+    if not batch.steps:
+        print(f"\n  {red('Not finished:')} nothing matched, so nothing changed.")
+        sys.exit(1)
+    if batch.counts().get("found") == len(batch.steps):
+        print(f"\n  {green('Done.')} Found {len(batch.steps)} file(s); nothing was changed.")
+        sys.exit(0)
+    level = os.environ.get("APEX_PERMISSION", "ask")
+    trash = batch.counts().get("trash", 0)
+    needs_yes = level not in ("edits", "auto", "full") or (trash and level != "full")
+    if needs_yes:
+        q = "Go ahead with all of this?" if not trash else f"Go ahead? {trash} file(s) go to APEX's bin (undo brings them back)."
+        if _confirm_tty(q) != "yes":
+            print(f"\n  {red('Not finished:')} you said no, so nothing changed.")
+            sys.exit(1)
+    out = files.execute(batch)
+    for f in out.failed[:10]:
+        print(f"  {red('failed: ' + f)}")
+    n = sum(1 for s in out.done if s.kind != "mkdir")
+    msg = f"{n} done" + (f", {len(out.failed)} failed" if out.failed else "")
+    print(f"\n  {green('Done.') if not out.failed else red('Partly done:')} {msg}.")
+    if out.journal:
+        print(f"  {muted('Undo all of it: apex computer undo')}")
+    sys.exit(0 if not out.failed else 1)
+
+
 def cmd_browse(args: argparse.Namespace):
     _run_computer(args, "browser")
 
@@ -854,6 +896,24 @@ def cmd_computer(args: argparse.Namespace):
             sys.exit(2)
         items = safety.allowed(kind)
         print(f"  Allowed {kind}: " + (", ".join(items) if items else "none yet (APEX asks the first time)"))
+        return
+    if words[:1] == ["undo"]:
+        from apex.computer import files
+        try:
+            got = files.undo(words[1] if len(words) > 1 else None)
+        except ValueError as e:
+            print(f"  {red(str(e))}")
+            sys.exit(1)
+        print(f"  {green('Undone:')} {got['task'][:80]} ({got['undone']} change(s) put back)")
+        for p in got["problems"]:
+            print(f"  {red('left as is: ' + p)}")
+        return
+    if words == ["jobs"]:
+        from apex.computer import files
+        found = files.jobs()
+        print("  No file jobs to undo." if not found else "  File jobs you can undo, newest first:")
+        for j in found[:20]:
+            print(f"  {j['id']}  {j['changes']:>4} change(s)  {j['task'][:70]}")
         return
     if words == ["failures"]:
         from apex.computer import agent as cu_agent
@@ -1457,6 +1517,7 @@ Examples:
     cu.add_argument("--record", nargs="?", const="auto", help="Keep each step and a screenshot (folder)")
     cu.add_argument("--no-agents", action="store_true", help="Don't show the nine agents on the desktop")
     cu.add_argument("--model", default="auto")
+    cu.add_argument("--screen", action="store_true", help="Always use the mouse and keyboard, even for file jobs")
     cu.set_defaults(func=cmd_computer)
 
     tl = sub.add_parser("tools", help="MCP servers the agents can call (list, add, remove, call, run)")
