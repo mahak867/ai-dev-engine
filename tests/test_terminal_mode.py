@@ -198,7 +198,7 @@ def test_built_in_commands_cannot_be_overridden(repo, fake):
 
 def test_skills_are_shared_through_git_but_state_is_not(repo):
     project.state_dir(repo, create=True)
-    assert (repo / ".apex" / ".gitignore").read_text() == "*\n!skills/\n!skills/*.md\n"
+    assert (repo / ".apex" / ".gitignore").read_text() == "*\n!skills/\n!skills/**\n"
 
 
 def test_cli_has_code_command():

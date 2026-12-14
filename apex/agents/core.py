@@ -48,6 +48,9 @@ class Agent:
 
     def __init__(self, provider: LLMProvider | None = None):
         self.llm = provider or LLMProvider(self.model_profile)
+        # Instructions from the Agent Skills a run's task matched (apex/skills), set per run by
+        # the orchestrator and added to every system prompt this agent sends.
+        self.skill_notes = ""
 
     # Attribute every LLM call made inside these methods to this agent, so the
     # usage tracker can report tokens / cost / latency per agent.
@@ -65,6 +68,9 @@ class Agent:
 
     def _messages(self, system: str, user: str) -> list[dict]:
         from apex.memory.profile import with_profile
+        notes = getattr(self, "skill_notes", "")
+        if notes:
+            system = f"{system}\n\n{notes}"
         return [{"role": "system", "content": with_profile(system)},
                 {"role": "user",   "content": user}]
 

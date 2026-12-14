@@ -1237,6 +1237,46 @@ def cmd_notes(args: argparse.Namespace):
     print(text or "  No APEX.md here yet. Run apex notes --init to start one.")
 
 
+def cmd_skills(args: argparse.Namespace):
+    """Agent Skills (SKILL.md folders): list them, show one, or see which a task would use."""
+    from apex import skills
+    root = Path(args.repo).resolve()
+    found = skills.discover(root)
+    if args.action == "list":
+        for s in found.values():
+            print(f"  {bold(s.name):<28} {muted(s.source + ', for ' + ', '.join(s.agents))}")
+            print(f"      {s.description[:110]}")
+        print(f"  {muted('Add your own: a folder with a SKILL.md in ' + str(skills.personal_dir()) + ' or <repo>/.apex/skills')}")
+    elif args.action == "show":
+        one = found.get((args.text or [""])[0])
+        if not one:
+            print(f"  {red('No skill by that name. See: apex skills list')}")
+            sys.exit(2)
+        print(f"  {bold(one.name)} ({one.source}) {muted(str(one.path))}\n  {one.description}\n")
+        print(one.body)
+        if one.files:
+            print(f"\n  {muted('Other files (read only, never run by APEX): ' + ', '.join(one.files))}")
+    else:
+        task = " ".join(args.text or [])
+        picked = skills.for_agents(task, root)
+        if not picked:
+            print("  No skill matches that task.")
+        for agent, (names, _) in picked.items():
+            print(f"  {agent:<11} {', '.join(names)}")
+
+
+def cmd_map(args: argparse.Namespace):
+    """Print the repository map the Planner and Architect see (offline, read-only)."""
+    from apex.workspace import fixer, repomap
+    from apex.workspace.folders import NotAllowedError
+    try:
+        root = fixer._repo(args.path, True)
+    except (NotAllowedError, ValueError, OSError) as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    print(repomap.build(root, args.task, args.tokens) or "  No source files here.")
+
+
 def cmd_git(args: argparse.Namespace):
     from apex.workspace import gitops
     root = Path(args.repo).resolve()
@@ -1619,6 +1659,18 @@ Examples:
     nt.add_argument("--repo", default=".")
     nt.add_argument("--init", action="store_true", help="Start an APEX.md here")
     nt.set_defaults(func=cmd_notes)
+
+    sk = sub.add_parser("skills", help="Agent Skills (SKILL.md folders, as in Claude Code): list, show, match")
+    sk.add_argument("action", choices=["list", "show", "match"], nargs="?", default="list")
+    sk.add_argument("text", nargs="*", help="show: a skill's name; match: a task")
+    sk.add_argument("--repo", default=".")
+    sk.set_defaults(func=cmd_skills)
+
+    rm = sub.add_parser("map", help="Show the repository map: each file's classes and functions, most used first")
+    rm.add_argument("path", nargs="?", default=".")
+    rm.add_argument("--task", default="", help="put the files this task is about first")
+    rm.add_argument("--tokens", type=int, default=1024, help="about how long the map may be")
+    rm.set_defaults(func=cmd_map)
 
     gt = sub.add_parser("git", help="Branch, commit (message by the DocWriter), push or open a PR")
     gt.add_argument("action", choices=["branch", "commit", "push", "pr"])

@@ -39,7 +39,7 @@ def state_dir(root: str | os.PathLike, create: bool = False) -> Path:
     if create and not d.is_dir():
         d.mkdir(parents=True, exist_ok=True)
         # Ignore APEX's own state, but let a repo share its skills.
-        (d / ".gitignore").write_text("*\n!skills/\n!skills/*.md\n", encoding="utf-8")
+        (d / ".gitignore").write_text("*\n!skills/\n!skills/**\n", encoding="utf-8")
     return d
 
 

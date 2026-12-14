@@ -301,6 +301,9 @@ class Session:
                 self.say("No skills yet. Save one: /skill save review-api Check each route for missing validation")
             for s in found.values():
                 self.say(f"/{s.name}  {s.description}  ({s.kind}, {s.source})")
+            from apex import skills as agent_skills
+            for a in agent_skills.discover(self.root).values():
+                self.say(f"{a.name}  {a.description[:90]}  (SKILL.md, {a.source}; used when a task matches)")
         elif cmd == "/skill":
             if len(args) < 3 or args[0] != "save":
                 raise ValueError("Use: /skill save <name> <prompt>   (add --job to make it a change)")
