@@ -45,6 +45,7 @@ mcp = [
 computer = [
     "playwright>=1.45,<2",
     "pillow>=10.0",
+    "pypdf>=4.0,<8",       # apex read: text out of PDFs
     "pyautogui>=0.9.54; sys_platform != 'win32'",   # Windows needs nothing: apex/computer/winput.py
     "uiautomation>=2.0.18; sys_platform == 'win32'",
 ]

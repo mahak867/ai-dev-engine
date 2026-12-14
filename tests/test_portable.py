@@ -292,7 +292,7 @@ class TestPrepare:
     def test_windows_gets_its_marker_only_dependencies(self):
         win = prepare.platform_extras("win-x64")
         assert win[0] == "colorama" and "uiautomation>=2.0.18" in win and any(p.startswith("playwright") for p in win)
-        assert prepare.platform_extras("linux-x64") == ["playwright>=1.45,<2", "pillow>=10.0"]
+        assert prepare.platform_extras("linux-x64") == ["playwright>=1.45,<2", "pillow>=10.0", "pypdf>=4.0,<8"]
 
     def test_every_model_lists_gguf_files(self):
         for info in prepare.MODELS.values():
