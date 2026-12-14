@@ -19,7 +19,8 @@ DEFAULT_NAMES = {
     "bash": "script.sh", "sh": "script.sh", "shell": "script.sh", "powershell": "script.ps1", "ps1": "script.ps1",
     "go": "main.go", "rust": "main.rs", "rs": "main.rs", "java": "Main.java", "c": "main.c",
     "cpp": "main.cpp", "c++": "main.cpp", "ruby": "main.rb", "rb": "main.rb", "php": "index.php",
-    "html": "index.html", "css": "style.css", "sql": "schema.sql",
+    "html": "index.html", "htm": "index.html", "css": "style.css", "sql": "schema.sql",
+    "markdown": "README.md", "md": "README.md", "dockerfile": "Dockerfile",
 }
 
 
@@ -69,40 +70,59 @@ class Agent:
 
     def _parse_files(self, text: str) -> dict[str, str]:
         """
-        Extract code blocks from LLM output.
+        Extract the files a model wrote from its answer.
 
-        CRITICAL DESIGN NOTE: this used to try whole-text regex patterns in
-        priority order and return as soon as ANY pattern found a match
-        anywhere in the text. That silently dropped every file that used a
-        DIFFERENT format than the first matched file — e.g. if file 1 used
-        "# file: x.json" and files 2-10 used "// src/y.ts" comments (very
-        common since JSON/YAML can't use # comments the same way JS/TS
-        does), only file 1 would ever be extracted. This is now fixed by
-        finding every fenced code block first, then trying each path-
-        extraction pattern independently PER BLOCK, so mixed formats in a
-        single response are all captured correctly.
+        Every fenced block is found first, then each block is named on its own, so one answer
+        can mix layouts ("# file: x.py" in one block, "**`index.html`**" above the next). Models
+        name files in many ways, and an answer whose layout the parser didn't know used to come
+        back as zero files: the overnight stick run lost a whole web page that way. Handled:
+
+          * the name as the block's first line: ``# file: a.py``, ``// a.js``, ``<!-- a.html -->``
+          * the name in the fence's info string: ```` ```python:a.py ````, ```` ```python title="a.py" ````
+          * the name on the line above, however it's dressed: ``### 2. `a.py` (backend)``,
+            ``**File:** a.py``, ``a.py:``
+          * ``<file path="a.py">...</file>`` tags, ``~~~`` fences and longer fences that wrap
+            a README with its own code blocks
+          * a last block the model never closed, kept only when nothing else came through
+
+        Blocks with no name still count when nothing was named: a lone ```python block becomes
+        main.py, a lone ```html block index.html.
         """
+        text = text.replace("\r\n", "\n")
         files: dict[str, str] = {}
         unnamed: list[tuple[str, str]] = []
 
-        # Step 1: find every fenced code block ```lang\n...content...```
-        # Capture the block's own header line for path attempts, plus
-        # whatever plain text appears in the ~150 chars immediately before
-        # the fence (covers "**file.ts**\n```" and "File: file.ts\n```").
-        block_pattern = r"```(\w*)\n(.*?)```"
+        for m in re.finditer(r'<file\s+(?:path|name)\s*=\s*["\']([^"\']+)["\']\s*>\n?(.*?)</file>',
+                             text, re.DOTALL | re.IGNORECASE):
+            path = _clean_path(m.group(1))
+            body = _unfence(m.group(2))
+            if path and body.strip():
+                files[path] = body.rstrip()
 
-        for m in re.finditer(block_pattern, text, re.DOTALL):
-            lang = m.group(1)
-            body = m.group(2)
-            block_start = m.start()
-            preceding_text = text[max(0, block_start-150):block_start]
-
-            path = self._extract_path_for_block(body, preceding_text, lang)
+        last_end = 0
+        for m in _FENCE.finditer(text):
+            info, body = m.group("info").strip(), m.group("body")
+            lang = info.split()[0].split(":")[0].lower() if info else ""
+            preceding_text = text[max(last_end, m.start() - 200):m.start()]
+            last_end = m.end()
+            path = _path_from_info(info) or self._extract_path_for_block(body, preceding_text, lang)
             if path:
-                content = self._strip_leading_path_comment(body, path)
-                files[path] = content.rstrip()
+                files[path] = self._strip_leading_path_comment(body, path).rstrip()
             elif body.strip():
-                unnamed.append((lang.lower(), body))
+                unnamed.append((lang, body))
+
+        if not files and not unnamed:
+            # A last block the model never closed, usually because it ran out of tokens.
+            tail = re.search(r'^[ \t]*(`{3,}|~{3,})[ \t]*([^\n`]*)\n(.*)\Z', text[last_end:], re.DOTALL | re.MULTILINE)
+            if tail and tail.group(3).strip():
+                info = tail.group(2).strip()
+                lang = info.split()[0].split(":")[0].lower() if info else ""
+                pre = text[last_end:][:tail.start()][-200:]
+                path = _path_from_info(info) or self._extract_path_for_block(tail.group(3), pre, lang)
+                if path:
+                    files[path] = self._strip_leading_path_comment(tail.group(3), path).rstrip()
+                else:
+                    unnamed.append((lang, tail.group(3)))
 
         # Small local models often answer a one-file job with a bare ```python block and no
         # file name. Name such blocks by their language rather than lose the whole answer.
@@ -177,6 +197,17 @@ class Agent:
         if m and '://' not in m.group(1):
             return m.group(1).strip()
 
+        # F) the line above, once markdown dressing is stripped: "### 2. `index.html` (page)",
+        # "**File:** `src/app.js`", "1) app.py:". The name must close the line (a short note in
+        # brackets may follow), so a sentence that only mentions a file doesn't name the block.
+        cleaned = re.sub(r'[*`_]', '', last_line)
+        cleaned = re.sub(r'^\s*(?:#+\s*)?(?:(?:step\s*)?\d+[.)]\s*|[-•]\s*)?', '', cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r'^(?:file(?:name)?|path|create|update)\s*[:\-]?\s*', '', cleaned, flags=re.IGNORECASE)
+        if len(cleaned.split()) <= 8:
+            m = re.search(rf'(?:^|[\s:])([\w./\-]+{multi_ext})\s*(?:\([^)]*\))?\s*[:.]?\s*$', cleaned, re.IGNORECASE)
+            if m:
+                return _clean_path(m.group(1))
+
         return None
 
     def _strip_leading_path_comment(self, body: str, path: str) -> str:
@@ -191,3 +222,42 @@ class Agent:
                 return '\n'.join(lines[:i] + lines[i+1:])
             break
         return body
+
+
+# A fenced block: ``` or ~~~ (three or more), an info string, the body, and the same fence again.
+_FENCE = re.compile(r'^[ \t]*(?P<fence>`{3,}|~{3,})[ \t]*(?P<info>[^\n`]*)\n(?P<body>.*?)\n?[ \t]*(?P=fence)[ \t]*$',
+                    re.DOTALL | re.MULTILINE)
+_PATHLIKE = r'[\w./\-]+\.[A-Za-z0-9]{1,10}|Dockerfile|Makefile|Procfile|\.env|\.gitignore'
+
+
+def _clean_path(path: str) -> str | None:
+    """A relative file path a model named, or None when it isn't one APEX should write."""
+    path = path.strip().strip('"\'').replace("\\", "/")
+    while path.startswith("./"):
+        path = path[2:]
+    if not path or "://" in path or path.startswith("/") or ".." in path.split("/"):
+        return None
+    if not re.fullmatch(rf'(?:{_PATHLIKE})', path.split("/")[-1]) or not re.fullmatch(r'[\w./\-]+', path):
+        return None
+    return path
+
+
+def _path_from_info(info: str) -> str | None:
+    """The file name a fence's info string carries: python:a.py, python title="a.py", a.py."""
+    if not info:
+        return None
+    m = re.search(r'(?:title|file(?:name)?|path)\s*=\s*["\']?([^"\'\s]+)', info, re.IGNORECASE)
+    if m:
+        return _clean_path(m.group(1))
+    for token in re.split(r'[\s:]+', info)[0:3]:
+        if "." in token or token in ("Dockerfile", "Makefile"):
+            path = _clean_path(token)
+            if path:
+                return path
+    return None
+
+
+def _unfence(body: str) -> str:
+    """The code inside a <file> tag, with a fence around it taken off."""
+    m = re.fullmatch(r'\s*(`{3,}|~{3,})[^\n]*\n(.*?)\n?[ \t]*\1\s*', body, re.DOTALL)
+    return m.group(2) if m else body
