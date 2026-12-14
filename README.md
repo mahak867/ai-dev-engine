@@ -250,6 +250,22 @@ Choices are remembered in `desk.json` beside APEX's memory, so on the stick they
 
 ![The APEX panel: activity on the left, chat on the right](docs/img/desk-panel.png)
 
+### Read any file or folder, judge your pictures
+
+```bash
+apex read ~/Downloads "which bills are due this month?"   # PDFs, Word, Excel, slides, text and code
+apex read report.pdf                                        # what it says, in a few lines
+apex pictures ~/Pictures                 # blurry, too dark, washed out, blank, exact and near copies
+apex pictures ~/Downloads --look 5       # the vision model also says what 5 of them show
+apex pictures ~/Pictures --move-copies   # copies go to "APEX duplicates"; apex computer undo puts them back
+```
+
+For a folder, several agents read the files side by side and the Architect answers from their notes.
+Pictures are measured on your own laptop: focus, exposure, contrast and how cluttered they are. Exact copies
+match byte for byte; near copies (resized, re-saved or slightly blurred) match by a perceptual hash. Each group
+keeps its sharpest, largest version, and APEX only moves the others after you say yes. Secret files and
+folders (keys, .env, .ssh) are never read. In the bar, try "which photos in Downloads are blurry?".
+
 ### From a USB stick, on any laptop
 
 APEX can live on a USB stick with its own Python, its own local model and launchers for Windows, macOS and Linux. Plug it into any laptop, double-click, and the APEX bar opens at the top of the screen: no install, no admin rights, no internet needed.
