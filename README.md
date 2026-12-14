@@ -250,6 +250,10 @@ Choices are remembered in `desk.json` beside APEX's memory, so on the stick they
 
 ![The APEX panel: activity on the left, chat on the right](docs/img/desk-panel.png)
 
+### Online: your own private copy
+
+Use APEX from anywhere without keeping it running on your laptop: your own private Hugging Face Space runs the dashboard on cloud models (Groq) with your key, behind a login token. Computer use, your folders and running generated code stay off there (`APEX_HOSTED=1`); those need the laptop. Set it up once with the steps in [docs/online.md](docs/online.md), then `apex online https://<you>-apex.hf.space` and the panel's **Online version ↗** button opens it.
+
 ### From a USB stick, on any laptop
 
 APEX can live on a USB stick with its own Python, its own local model and launchers for Windows, macOS and Linux. Plug it into any laptop, double-click, and the APEX bar opens at the top of the screen: no install, no admin rights, no internet needed.
@@ -446,6 +450,7 @@ Generated code and model output are untrusted (OWASP LLM05 / LLM06).
 | `APEX_HOST` / `APEX_PORT` / `APEX_API_TOKEN` | Server bind address and bearer token |
 | `APEX_ALLOWED_HOSTS` / `APEX_ALLOWED_ORIGINS` | Host and Origin allowlists (`.hf.space` and `https://*.hf.space` wildcards) |
 | `APEX_PUBLIC_DEMO` / `APEX_RUNS_PER_HOUR` | Public demo mode and its per-visitor run limit |
+| `APEX_HOSTED` | `1` = your private online copy ([docs/online.md](docs/online.md)): needs `APEX_API_TOKEN`, turns off computer use, your folders and the sandbox |
 | `APEX_MAX_CONCURRENT_JOBS` / `APEX_MAX_TASK_CHARS` | Server limits (2 / 500) |
 
 Deploy the public demo to a Hugging Face Space with `HF_TOKEN=hf_... python scripts/deploy_hf_space.py --space <you>/apex-society`.

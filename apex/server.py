@@ -190,7 +190,7 @@ async def lifespan(_app: FastAPI):
     _loop = asyncio.get_running_loop()
     _install_replay_llm()
     tasks = [asyncio.create_task(_cleanup_sessions())]
-    if not get_settings().public_demo:
+    if not (get_settings().public_demo or get_settings().hosted):   # online: no laptop to back up
         tasks.append(asyncio.create_task(_nightly_backup()))
     try:
         yield
@@ -424,8 +424,8 @@ async def health():
     s = get_settings()
     from apex.ai import provider
     runtime = await run_in_threadpool(provider.runtime_summary)
-    return {"status": "ok", "public_demo": s.public_demo, "byok_providers": sorted(BYOK_PROVIDERS),
-            "auth_required": s.auth_required, "runtime": runtime}
+    return {"status": "ok", "public_demo": s.public_demo, "hosted": s.hosted,
+            "byok_providers": sorted(BYOK_PROVIDERS), "auth_required": s.auth_required, "runtime": runtime}
 
 
 def _demo_forbidden():
@@ -524,6 +524,9 @@ def _computer_allowed():
     settings = get_settings()
     if settings.public_demo:
         return _demo_forbidden()
+    if settings.hosted:
+        return JSONResponse({"error": "not in the online version: computer use runs on your laptop"},
+                            status_code=403)
     if not web_security.is_loopback_host(settings.host):
         return JSONResponse({"error": "computer use runs only when APEX listens on this laptop alone "
                                       "(APEX_HOST=127.0.0.1)"}, status_code=403)

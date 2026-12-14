@@ -67,7 +67,10 @@ def docker_available() -> bool:
 
 
 def sandbox_mode() -> str:
-    """"docker", "local" or "" (off), from APEX_SANDBOX. Docker counts only if it answers."""
+    """"docker", "local" or "" (off), from APEX_SANDBOX. Docker counts only if it answers.
+    Always off in the hosted copy (APEX_HOSTED=1): generated code never runs on the server."""
+    if os.environ.get("APEX_HOSTED", "").strip() == "1":
+        return ""
     want = os.environ.get("APEX_SANDBOX", "").strip().lower()
     if want == "docker":
         return "docker" if docker_available() else ""

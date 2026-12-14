@@ -1,24 +1,24 @@
 ---
-title: APEX Society
-emoji: 🤖
+title: APEX
 colorFrom: indigo
 colorTo: purple
 sdk: docker
 app_port: 7860
 pinned: false
 license: mit
-short_description: 9-agent AI software team — watch agents plan, code, review
+short_description: My private APEX online, on cloud models
 ---
 
-# APEX Society — live demo
+# APEX online
 
-A 9-agent software team (Planner, Architect, Coder, Reviewer, SelfHealer,
-Debugger, Executor, DocWriter, Memory) that plans, writes, reviews and repairs
-a project while you watch.
+Keep this Space **private**. It is your own copy of the APEX dashboard (`apex serve`), running
+on cloud models (Groq) with your key, so you can use APEX without keeping it running on your laptop.
 
-- **Demo replay** (default, no key): runs the real pipeline with canned agent
-  outputs, so you can see the agents hand work to each other. No LLM is called.
-- **Real run**: paste your own Groq (free tier), OpenRouter or Qwen key. It is
-  used for your run only and never stored. Download the result as a ZIP.
+- Asks for a login token on first visit: the `APEX_API_TOKEN` secret of this Space.
+- Needs the `GROQ_API_KEY` secret for its models.
+- Never touches the machine it runs on: computer use, your folders and running generated code
+  are off here (`APEX_HOSTED=1`). Use APEX on your laptop for those.
+- What it builds lives in the Space until it restarts; download each build as a ZIP.
 
-Source, eval harness and MCP server: https://github.com/mahak867/ai-dev-engine
+Deployed from https://github.com/mahak867/ai-dev-engine with the "Deploy online version"
+workflow. Setup steps: `docs/online.md` in that repository.
