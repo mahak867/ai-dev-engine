@@ -53,18 +53,39 @@ def mime_of(data: bytes) -> str | None:
     return None
 
 
+def _as_png(p: Path, side: int = 1600) -> bytes:
+    """The picture shrunk to at most ``side`` pixels and saved as PNG, or b"" without Pillow."""
+    try:
+        import io
+
+        from PIL import Image
+        with Image.open(p) as im:
+            im = im.convert("RGB")
+            im.thumbnail((side, side))
+            buf = io.BytesIO()
+            im.save(buf, "PNG", optimize=True)
+        data = buf.getvalue()
+        return data if len(data) <= MAX_IMAGE_BYTES else b""
+    except Exception:  # noqa: BLE001 - not a picture Pillow knows, or no Pillow
+        return b""
+
+
 def image_part(path: str | os.PathLike) -> dict:
     """An OpenAI ``image_url`` part holding the picture at ``path`` as base64."""
     p = Path(path).expanduser()
     if not p.is_file():
         raise VisionError(f"no picture at {p}")
     size = p.stat().st_size
-    if size > MAX_IMAGE_BYTES:
-        raise VisionError(f"{p.name} is {size // 1_048_576} MB; pictures over 8 MB are not sent")
-    data = p.read_bytes()
-    mime = mime_of(data)
+    data = p.read_bytes() if size <= MAX_IMAGE_BYTES else b""
+    mime = mime_of(data) if data else None
     if not mime:
-        raise VisionError(f"{p.name} is not a PNG, JPEG, WebP or GIF picture")
+        # A big photo, or a BMP, TIFF or HEIC: shrink it to a PNG when Pillow is there.
+        data = _as_png(p)
+        mime = "image/png"
+        if not data:
+            if size > MAX_IMAGE_BYTES:
+                raise VisionError(f"{p.name} is {size // 1_048_576} MB; pictures over 8 MB are not sent")
+            raise VisionError(f"{p.name} is not a PNG, JPEG, WebP or GIF picture")
     return {"type": "image_url",
             "image_url": {"url": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"}}
 

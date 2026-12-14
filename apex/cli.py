@@ -386,8 +386,32 @@ def cmd_transcribe(args: argparse.Namespace):
     print("\n  " + dim(f"transcribed by {'Groq Whisper' if out['engine'] == 'groq' else 'the local speech model'}"))
 
 
+def cmd_read(args: argparse.Namespace):
+    from apex.files import understand
+    target = Path(args.path).expanduser()
+    if not target.exists():
+        print(f"  {red(f'Nothing at {target}')}")
+        sys.exit(2)
+    try:
+        out = understand.about(target, " ".join(args.question), model=args.model,
+                               on_progress=lambda agent, msg: _event(agent, "running", msg))
+    except Exception as e:  # noqa: BLE001 - a clear line, never a traceback
+        print(f"  {red(str(e) or type(e).__name__)}")
+        sys.exit(2)
+    print()
+    print(out.answer)
+    if out.skipped:
+        print("\n  " + dim(f"Not read ({len(out.skipped)}): " + "; ".join(out.skipped[:6]) +
+                           (" …" if len(out.skipped) > 6 else "")))
+    _print_model(out.model)
+
+
 def cmd_explain(args: argparse.Namespace):
+    from apex.files import readers
     from apex.workspace import assist, folders
+    if readers.kind_of(args.file) != "text" or Path(args.file).expanduser().is_dir():
+        args.path, args.question = args.file, []
+        return cmd_read(args)
     try:
         out = assist.explain(args.file, model=args.model, check_allowed=False)
     except (folders.NotAllowedError, ValueError) as e:
@@ -1438,6 +1462,11 @@ Examples:
     tr.add_argument("file")
     tr.add_argument("--language", help="Language code like en or hi (default: detect)")
     tr.set_defaults(func=cmd_transcribe)
+    rd = sub.add_parser("read", help="Ask about any file or folder: documents, PDFs, sheets, slides, code, pictures")
+    rd.add_argument("path")
+    rd.add_argument("question", nargs="*", help="what you want to know (default: what it is and what it says)")
+    rd.add_argument("--model", default="auto")
+    rd.set_defaults(func=cmd_read)
     ex = sub.add_parser("explain", help="Explain a file")
     ex.add_argument("file")
     ex.add_argument("--model", default="auto")

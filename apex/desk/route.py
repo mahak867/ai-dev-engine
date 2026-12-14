@@ -26,6 +26,7 @@ MODES: dict[str, Mode] = {m.key: m for m in (
     Mode("research", "Research", "Reviewer", "What should APEX look into? It reads sources and cites them"),
     Mode("files", "Files", "Memory", "Search the folders you've given APEX"),
     Mode("explain", "Explain", "DocWriter", "A file to explain, for example src/app.py"),
+    Mode("read", "Read", "DocWriter", "A file or folder and what you want to know, e.g. Downloads: which bills are due?"),
 )}
 ORDER = list(MODES)
 
@@ -51,6 +52,10 @@ _BUILD_THINGS = (r"(?:app|application|script|tool|page|website|site|api|program|
 _DOMAIN = r"\b[\w-]+\.(?:com|org|net|io|in|dev|xyz|ai|co|edu|gov|app|me)\b"
 _COMPUTER_VERBS = (r"(?:open|click|move|drag|delete|remove|rename|organi[sz]e|tidy|clean up|close|minimi[sz]e|"
                    r"maximi[sz]e|launch|start|type|copy|paste|empty|sort|zip|unzip|install|uninstall)")
+_READ_VERBS = (r"(?:read|summari[sz]e|go through|look through|look at|what(?:'s| is) in|tell me about|"
+               r"understand|check|describe|which|what)")
+_PATHLIKE = r"(?:~[\\/]\S+|[A-Za-z]:[\\/]\S*|/\S+|\S+\.(?:pdf|docx?|xlsx?|pptx?|csv|txt|md|png|jpe?g|webp|py|js|ts|json))"
+_FOLDER_WORDS = r"\b(?:downloads|desktop|documents|pictures|photos|videos|music)\b"
 _PLACES = (r"\b(?:folder|downloads|desktop|documents|pictures|explorer|finder|recycle bin|bin|notepad|settings|"
            r"window|screen|my laptop|my computer|wallpaper|taskbar)\b")
 
@@ -83,6 +88,10 @@ def guess(text: str) -> str:
         return "computer"
     if re.search(_PLACES, t) and re.match(rf"^(?:please\s+)?{_COMPUTER_VERBS}\b", t):
         return "computer"
+    if re.search(r"\b(?:put|move|copy|sort|organi[sz]e|rename|delete|zip)\b", t) and re.search(_PLACES, t):
+        return "computer"                 # "find the PDFs in Downloads and put them in a folder"
+    if re.match(rf"^(?:please\s+)?{_READ_VERBS}\b", t) and (re.search(_PATHLIKE, text) or re.search(_FOLDER_WORDS, t)):
+        return "read"
     if re.match(r"^(?:find|search|where(?:'s| is))\b.*\b(?:file|files|notes?|code|function|in my)\b", t):
         return "files"
     return "ask"
@@ -122,8 +131,26 @@ def plan(text: str, chosen: str | None = None, *, projects: Path | None = None) 
         return Plan(mode, ["research", text], title)
     if mode == "files":
         return Plan(mode, ["search", text], title)
+    if mode == "read":
+        target = read_target(text)
+        if not target:
+            return Plan(mode, error="Name a file or folder to read, for example: Downloads: which bills are due?")
+        return Plan(mode, ["read", target, text], title)
     path = re.sub(r"^explain\s+", "", text, flags=re.IGNORECASE).strip().strip('"\'')
     return Plan(mode, ["explain", path], title)
+
+
+def read_target(text: str) -> str:
+    """The file or folder named in what was typed: a path, or Downloads, Desktop and the like."""
+    m = re.search(_PATHLIKE, text)
+    if m:
+        return m.group(0).rstrip(".,:;?!\"'")
+    m = re.search(_FOLDER_WORDS, text.lower())
+    if m:
+        from apex.computer.files import known_folder
+        folder = known_folder(m.group(0))
+        return str(folder) if folder else ""
+    return ""
 
 
 def default_projects() -> Path:
