@@ -1,0 +1,1 @@
+{"date": "2026-12-15", "commit": "86fd29f", "model": "groq/qwen3.8-27b", "n": 3, "resolved": 0, "tasks": {"django__django-16873": false, "django__django-15851": false, "django__django-11039": false}}
