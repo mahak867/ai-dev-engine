@@ -508,11 +508,13 @@ def _draw_bin(cv: Any, x: float, y: float, open_lid: bool) -> None:  # pragma: n
 
 
 def _draw_dock(cv: Any, box: tuple[float, float, float, float], mono: tuple) -> None:  # pragma: no cover
+    from apex.desk import glass  # the same Apple glass as the desk's own dock
     x0, y0, x1, y1 = box
-    _round_rect(cv, x0, y0, x1, y1, 16, fill="#14162b", outline="#2b2f5c", width=1)
-    cv.create_line(x0 + 16, y0 + 1, x1 - 16, y0 + 1, fill="#3a3f78")
-    cv.create_rectangle(x0 + 20, y1 - 15, x1 - 20, y1 - 12, fill="#232650", width=0)   # the ledge they sit on
-    cv.create_text(x0 + 14, y0 + 12, text="APEX", anchor="w", fill="#8b7fe8", font=mono)
+    p = glass.SHADOW_PAD
+    glass.draw_glass(cv, x1 - x0 + 2 * p, y1 - y0 + 2 * p, r=18, x=x0 - p, y=y0 - p, pad=p, lower=False)
+    cv.create_polygon(glass.squircle(x0 + 18, y1 - 16, x1 - 18, y1 - 10, 3), fill="#272934", outline="")
+    cv.create_line(x0 + 21, y1 - 16, x1 - 21, y1 - 16, fill="#4b4e61")     # the shelf they sit on
+    cv.create_text(x0 + 16, y0 + 13, text="APEX", anchor="w", fill="#9794ff", font=mono)
 
 
 def _click_through(root: Any) -> None:  # pragma: no cover - Windows only

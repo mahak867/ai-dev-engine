@@ -2,6 +2,8 @@
 and a dock-only button that folds it all away and brings it back as it was."""
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from apex.computer import overlay
@@ -222,3 +224,130 @@ def test_blend_and_rounded():
     assert glass.blend("#102030", "#102030", 0.3) == "#102030"
     pts = glass.rounded(0, 0, 100, 40, 14)
     assert len(pts) == 24 and min(pts[0::2]) == 0 and max(pts[0::2]) == 100 and max(pts[1::2]) == 40
+
+
+# ── Apple glass: motion, type, blur ─────────────────────────────────────────
+def test_easing_starts_at_0_ends_at_1_and_never_overshoots():
+    for ease in (glass.spring, glass.ease_out_cubic):
+        assert ease(0) == 0 and ease(1) == 1 and ease(-3) == 0 and ease(9) == 1
+        vals = [ease(i / 100) for i in range(101)]
+        assert all(b >= a for a, b in zip(vals, vals[1:], strict=False))  # monotonic: settles, no bounce
+        assert all(0 <= v <= 1 for v in vals)
+        assert ease(0.5) > 0.5                                      # ease-out: most of the move up front
+
+
+def test_steps_end_exactly_on_target():
+    s = glass.steps(10, 470, 220, 16)
+    assert len(s) == 14 and s[-1] == 470 and s[0] > 10
+    assert glass.steps(3, 3) == [3] and glass.steps(0, 1, reduce=True) == [1]
+
+
+def test_frames_end_at_the_exact_size():
+    for start, end in (((932, 72), (932, 590)), ((932, 590), (700, 128)), ((700, 128), (300, 72))):
+        f = glass.frames(start, end)
+        assert f[-1] == end and all(isinstance(v, int) for wh in f for v in wh)
+        assert len(f) == math.ceil(glass.MOTION_MS / glass.FRAME_MS)
+    assert glass.frames((10, 10), (20, 30), reduce=True) == [(20, 30)]
+
+
+class FakeTkRoot:
+    """``after`` runs nothing by itself; ``drain`` plays the queued callbacks like Tk's event loop."""
+
+    def __init__(self):
+        self.queue, self.cancelled, self.n = [], set(), 0
+
+    def after(self, ms, fn, *args):
+        self.n += 1
+        self.queue.append((self.n, fn, args))
+        return self.n
+
+    def after_cancel(self, job):
+        self.cancelled.add(job)
+
+    def drain(self):
+        while self.queue:
+            job, fn, args = self.queue.pop(0)
+            if job not in self.cancelled:
+                fn(*args)
+
+
+def test_animation_ends_at_the_exact_target_size():
+    root, shown, done = FakeTkRoot(), [], []
+    a = glass.Animator(root)
+    a.run(glass.frames((932, 72), (932, 590)), shown.append, lambda: done.append(shown[-1]))
+    assert a.running
+    root.drain()
+    assert shown[-1] == (932, 590) and done == [(932, 590)] and not a.running
+    assert all(shown[i][1] <= shown[i + 1][1] for i in range(len(shown) - 1))
+
+
+def test_a_new_animation_cancels_the_old_one():
+    root, shown, done = FakeTkRoot(), [], []
+    a = glass.Animator(root)
+    a.run(glass.frames((900, 72), (900, 590)), shown.append, lambda: done.append("open"))
+    a.run(glass.frames((900, 120), (900, 72)), shown.append, lambda: done.append("fold"))
+    root.drain()
+    assert shown[-1] == (900, 72) and done == ["fold"]
+
+
+def test_reduce_motion_pref_and_env(monkeypatch):
+    monkeypatch.delenv("APEX_REDUCED_MOTION", raising=False)
+    assert prefs.DEFAULTS["reduce_motion"] is False
+    assert not glass.reduce_motion({}) and glass.reduce_motion({"reduce_motion": True})
+    monkeypatch.setenv("APEX_REDUCED_MOTION", "1")
+    assert glass.reduce_motion({})
+
+
+def test_reduce_motion_is_saved(tmp_path, monkeypatch):
+    monkeypatch.setenv("APEX_MEMORY_DIR", str(tmp_path / "mem"))
+    p = prefs.load()
+    assert p["reduce_motion"] is False
+    p["reduce_motion"] = True
+    prefs.save(p)
+    assert prefs.load()["reduce_motion"] is True
+
+
+def test_system_fonts():
+    assert glass.ui_family("win32", ["Arial", "Segoe UI", "Segoe UI Variable Text"]) == "Segoe UI Variable Text"
+    assert glass.ui_family("win32", ["Segoe UI"]) == "Segoe UI"
+    assert glass.ui_family("darwin", ["Helvetica Neue", "SF Pro Text"]) == "SF Pro Text"
+    assert glass.ui_family("darwin", ["Helvetica Neue"]) == "Helvetica Neue"
+    assert glass.ui_family("linux", ["DejaVu Sans"]) is None and glass.ui_family("win32", []) is None
+
+
+def test_blur_is_a_no_op_off_windows():
+    r = FakeRoot()
+    assert glass.blur_behind(r, platform="linux") == {} and glass.blur_behind(r, platform="darwin") == {}
+    assert glass.clip_region(r, [(0, 0, 10, 10, 4)], platform="linux") is False
+
+
+def test_blur_never_raises_when_ctypes_fails():
+    class Broken:
+        def update_idletasks(self):
+            raise RuntimeError("no window")
+
+        def winfo_id(self):
+            raise RuntimeError("no window")
+    # forced onto the Windows path where there is no windll (this machine) or no window: alpha only
+    assert glass.blur_behind(Broken(), platform="win32", build=22631) == {"backdrop": False, "acrylic": False}
+    assert glass.blur_behind(FakeRoot(), platform="win32", build=19045) == {"acrylic": False}
+    assert glass.blur_behind(FakeRoot(), platform="win32", build=7601) == {}
+    assert glass.clip_region(Broken(), [(0, 0, 10, 10, 4)], platform="win32") is False
+
+
+def test_blur_plan_by_windows_build():
+    assert glass.blur_plan(22621) == ["backdrop", "acrylic"]        # Windows 11 22H2+
+    assert glass.blur_plan(22000) == ["acrylic"]                    # Windows 11 21H2
+    assert glass.blur_plan(19045) == ["acrylic"]                    # Windows 10 22H2
+    assert glass.blur_plan(15063) == ["blur"]                       # Windows 10 before 1803
+    assert glass.blur_plan(9600) == [] and glass.windows_build("linux") == 0
+
+
+def test_continuous_corners():
+    pts = glass.squircle(0, 0, 200, 40, 18)
+    xs, ys = pts[0::2], pts[1::2]
+    assert min(xs) == 0 and max(xs) == 200 and min(ys) == 0 and max(ys) == 40
+    assert glass.corner_inset(18, 18) == 0 and glass.corner_inset(0, 18) == 18
+    # a continuous corner hugs the edge longer than a circle's arc
+    circle = 18 - (18 ** 2 - (18 - 6) ** 2) ** 0.5
+    assert glass.corner_inset(6, 18) < circle
