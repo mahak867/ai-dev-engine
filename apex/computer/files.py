@@ -489,7 +489,8 @@ def undo(jid: str | None = None) -> dict[str, Any]:
                 shutil.move(str(dst), str(src))
             elif kind == "copy":
                 if dst.is_file():
-                    dst.unlink()
+                    from apex.files.trash import to_trash
+                    to_trash(dst)          # the copy APEX made goes to the bin, not into thin air
             elif kind == "mkdir":
                 if dst.is_dir() and not any(dst.iterdir()):
                     dst.rmdir()

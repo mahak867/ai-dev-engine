@@ -50,6 +50,11 @@ computer = [
     "pyautogui>=0.9.54; sys_platform != 'win32'",   # Windows needs nothing: apex/computer/winput.py
     "uiautomation>=2.0.18; sys_platform == 'win32'",
 ]
+# Better file reading and deletes that go to the bin (each optional; APEX falls back without them)
+files = [
+    "markitdown[docx,pptx,xlsx]>=0.1.2,<0.2",   # MIT: Word, PowerPoint, Excel and web pages as Markdown
+    "send2trash>=1.8,<3",                      # BSD-3-Clause: deletes go to the Recycle Bin / Trash
+]
 # Eval harness scorers
 eval = [
     "ruff>=0.5",
@@ -57,6 +62,8 @@ eval = [
 ]
 dev = [
     "pytest>=8.0",
+    "markitdown[docx,pptx,xlsx]>=0.1.2,<0.2",
+    "send2trash>=1.8,<3",
     "httpx>=0.27",      # required by fastapi.testclient
     "mcp>=1.13,<2",
     "ruff>=0.5",

@@ -8,8 +8,12 @@ from __future__ import annotations
 import os
 import queue
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
+
+# (message, say) -> notes from MCP tools to add to the message, or "" (apex.tools.mcp_turns)
+ToolStep = Callable[[str, Callable[[str], None]], str]
 
 SYSTEM = (
     "You are APEX, the user's own AI on their laptop, answering in a small chat panel. Be direct and "
@@ -26,10 +30,12 @@ class Piece:
 
 
 class Chat:
-    def __init__(self, model: str = "auto") -> None:
+    def __init__(self, model: str = "auto", tools: ToolStep | None = None) -> None:
         self.model = model
+        self.tools = tools                       # MCP tools for each turn, when servers are set up
         self.history: list[dict[str, str]] = []
         self.out: queue.Queue[Piece] = queue.Queue()
+        self.notes: queue.Queue[str] = queue.Queue()     # what the tools did, for the activity column
         self.busy = False
         self._cancel = threading.Event()
 
@@ -50,7 +56,13 @@ class Chat:
         reply = ""
         try:
             provider = _provider(self.model, env)
-            for token in provider.stream(self.messages(text), max_tokens=2048):
+            asked = text
+            if self.tools is not None:
+                try:
+                    asked = _with_notes(text, self.tools(text, self.notes.put))
+                except Exception as e:  # noqa: BLE001 - a tool problem never stops the answer
+                    self.notes.put(f"MCP tools: {str(e)[:120]}")
+            for token in provider.stream(self.messages(asked), max_tokens=2048):
                 if self._cancel.is_set():
                     break
                 reply += token
@@ -96,3 +108,7 @@ def _provider(model: str, env: dict[str, str] | None) -> Any:
         else:
             os.environ.pop("APEX_OFFLINE", None)
     return LLMProvider(model)
+
+
+def _with_notes(text: str, notes: str) -> str:
+    return f"{text}\n\n{notes}" if notes else text

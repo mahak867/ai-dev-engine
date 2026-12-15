@@ -73,21 +73,72 @@ def make_png(path: Path, color=(200, 30, 30)) -> Path:
 
 
 # ── readers ─────────────────────────────────────────────────────────────────
-def test_word(tmp_path):
+def test_word(tmp_path, monkeypatch):
+    monkeypatch.setenv("APEX_READER", "builtin")     # APEX's own reader (markitdown: below)
     r = readers.read(make_docx(tmp_path / "bill.docx"))
     assert r.kind == "word" and "Invoice 1042" in r.text and "Total:\t4,500 INR" in r.text
 
 
-def test_excel(tmp_path):
+def test_excel(tmp_path, monkeypatch):
+    monkeypatch.setenv("APEX_READER", "builtin")     # APEX's own reader (markitdown: below)
     r = readers.read(make_xlsx(tmp_path / "bills.xlsx"))
     assert r.kind == "excel" and r.pages == 1
     assert "## Sheet: Bills" in r.text and "Electricity\t1200\tDue" in r.text and "Water\t300" in r.text
 
 
-def test_slides_in_number_order(tmp_path):
+def test_slides_in_number_order(tmp_path, monkeypatch):
+    monkeypatch.setenv("APEX_READER", "builtin")     # APEX's own reader (markitdown: below)
     r = readers.read(make_pptx(tmp_path / "deck.pptx"))
     assert r.kind == "slides" and r.pages == 3
     assert r.text.index("Roadmap") < r.text.index("Launch in March") < r.text.index("Thanks")
+
+
+def test_markitdown_reads_word_and_web_pages_as_markdown(tmp_path):
+    pytest.importorskip("markitdown")
+    r = readers.read(make_docx(tmp_path / "bill.docx"))
+    assert r.kind == "word" and r.meta == {"reader": "markitdown"} and "Invoice 1042" in r.text
+    (tmp_path / "bills.html").write_text(
+        "<html><body><h1>Quarterly bills</h1><table><tr><th>Bill</th><th>Amount</th></tr>"
+        "<tr><td>Electricity</td><td>1200</td></tr></table><script>steal()</script></body></html>")
+    r = readers.read(tmp_path / "bills.html")
+    assert r.kind == "html" and r.meta["reader"] == "markitdown"
+    assert "# Quarterly bills" in r.text and "| Electricity | 1200 |" in r.text and "steal" not in r.text
+
+
+def test_markitdown_reads_slides_and_counts_them(tmp_path):
+    pptx = pytest.importorskip("pptx")
+    pytest.importorskip("markitdown")
+    deck = pptx.Presentation()
+    for title in ("Roadmap", "Launch in March"):
+        slide = deck.slides.add_slide(deck.slide_layouts[1])
+        slide.shapes.title.text = title
+    deck.save(tmp_path / "d.pptx")
+    r = readers.read(tmp_path / "d.pptx")
+    assert r.kind == "slides" and r.pages == 2 and r.meta["reader"] == "markitdown"
+    assert r.text.index("Roadmap") < r.text.index("Launch in March")
+
+
+def test_a_file_markitdown_cant_read_falls_back_to_apex_reader(tmp_path):
+    pytest.importorskip("markitdown")
+    r = readers.read(make_xlsx(tmp_path / "bills.xlsx"))     # a hand-made zip markitdown refuses
+    assert r.kind == "excel" and "Electricity\t1200\tDue" in r.text and r.meta == {}
+
+
+def test_without_markitdown_apex_reads_on_its_own(tmp_path, monkeypatch):
+    import builtins
+    real = builtins.__import__
+
+    def no_markitdown(name, *a, **k):
+        if name.startswith("markitdown"):
+            raise ImportError(name)
+        return real(name, *a, **k)
+    monkeypatch.setattr(builtins, "__import__", no_markitdown)
+    r = readers.read(make_docx(tmp_path / "bill.docx"))
+    assert r.kind == "word" and "Total:\t4,500 INR" in r.text
+    (tmp_path / "page.html").write_text("<html><style>p{}</style><h1>Hi &amp; bye</h1><script>x()</script><p>Due Friday</p>")
+    r = readers.read(tmp_path / "page.html")
+    assert r.kind == "html" and "Hi & bye" in r.text and "Due Friday" in r.text and "x()" not in r.text
+    assert readers.kind_of(tmp_path / "page.html") == "text"      # apex explain still treats it as code
 
 
 def test_pdf(tmp_path):

@@ -292,7 +292,8 @@ class TestPrepare:
     def test_windows_gets_its_marker_only_dependencies(self):
         win = prepare.platform_extras("win-x64")
         assert win[0] == "colorama" and "uiautomation>=2.0.18" in win and any(p.startswith("playwright") for p in win)
-        assert prepare.platform_extras("mac-arm64") == ["playwright>=1.45,<2", "pillow>=10.0", "pypdf>=4.0,<8"]
+        assert prepare.platform_extras("mac-arm64") == ["playwright>=1.45,<2", "pillow>=10.0", "pypdf>=4.0,<8",
+                                                       "send2trash>=1.8,<3"]
         linux = prepare.platform_extras("linux-x64")
         assert linux[:3] == ["playwright>=1.45,<2", "pillow>=10.0", "pypdf>=4.0,<8"]
         assert "pystray>=0.19,<0.20" in linux and "pystray>=0.19,<0.20" in win   # the tray icon, optional

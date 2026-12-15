@@ -114,23 +114,32 @@ Beyond your files, the agents can research, use MCP tools and work in the backgr
 ```bash
 apex research "what changed in Python 3.14's free threading?"   # web search and reading, every claim cited [1]
 apex research --local "where do we validate uploads?"            # offline, from your indexed folders
-apex tools add github -- npx -y @modelcontextprotocol/server-github   # an MCP server the agents may call
+apex tools catalogue                                             # reference MCP servers you can add in one go
+apex tools add time                                              # from the catalogue (also fetch, memory, sequential-thinking)
+apex tools add filesystem ~/projects/site                        # filesystem and git need the folder or repo they may touch
+apex tools add github -- npx -y @modelcontextprotocol/server-github   # any other MCP server, by its command
+apex tools list --detail                                         # servers, their tools, and which ones ask first
 apex tools run "list my open pull requests"                      # the Executor picks and calls the tools
 apex bg "add tests for the CSV parser"                           # runs in the background, notifies you when done
 apex bg list / apex bg show ID / apex bg apply ID
 ```
 
-In research mode the Planner writes the searches, the Executor reads the pages (text only, nothing on this machine or a private network), the DocWriter answers with numbered sources, and the Reviewer sends back any claim without one. Search uses DuckDuckGo with no key, or Brave with `BRAVE_API_KEY`. MCP servers are listed in `mcp.json` on the stick, in Claude Desktop's format; a repo can't add one. A server gets only its own `env`, never your provider keys, and every tool call asks first unless the tool is on that server's `trust` list. A background job at the `ask` level stops at the diff, so nothing is written while you're away. The same commands work inside `apex code` as `/research`, `/tools` and `/bg`.
+In research mode the Planner writes the searches, the Executor reads the pages (text only, nothing on this machine or a private network), the DocWriter answers with numbered sources, and the Reviewer sends back any claim without one. Search uses DuckDuckGo with no key, or Brave with `BRAVE_API_KEY`. MCP servers are listed in `mcp.json` on the stick, in Claude Desktop's format; a repo can't add one. A server gets only its own `env`, never your provider keys, and every tool call asks first unless the tool is on that server's `trust` list. The catalogue holds six of the official reference servers (filesystem, fetch, git, memory, sequential-thinking, time), started with `npx` (Node.js) or `uvx` (uv) as their READMEs say; `apex tools add` tells you if the one it needs is missing. Their read-only tools run without asking; writing a file, a commit or a memory, and fetching a page, ask first. Once servers are set up, a chat, `@agent` or `@team` message in the desk panel can use them too: when the message's words fit a tool, the Executor calls what it needs (asking on the panel before anything that writes) and the answer is written from the results. A message that fits no tool starts no server and costs no extra model call. Offline, only servers on this machine that don't reach the internet are used. Type `/tools` in the panel to see your servers, their tools and the catalogue. A background job at the `ask` level stops at the diff, so nothing is written while you're away. The same commands work inside `apex code` as `/research`, `/tools` and `/bg`.
 
 #### Agent Skills and the repository map
 
-APEX reads skills in the open `SKILL.md` format that Claude Code and other coding agents use: a folder with a `SKILL.md` whose front matter has a `name` and a `description`, followed by instructions. When a task's words match a skill's description (or the task names it), its instructions go into the prompts of the agents it is for. Skills are read from APEX's own built-ins (`python-testing`, `debugging-checklist`, `readme-writing`, `git-commit-messages`), `~/.apex/skills`, `~/.claude/skills`, and a repo's `.claude/skills` and `.apex/skills`; a later folder wins on a name clash. APEX only reads `SKILL.md`: scripts in a skill folder are listed, never run, and a skill that looks like it holds a secret is skipped. An optional `metadata: agents: Coder, Reviewer` picks the agents (default: Planner and Coder).
+APEX reads skills in the open `SKILL.md` format that Claude Code and other coding agents use: a folder with a `SKILL.md` whose front matter has a `name` and a `description`, followed by instructions. Skills are disclosed in steps, as the format intends: APEX first reads only each skill's name and description, and the Planner sees that list. A skill's instructions go into the agents' prompts only when it is picked: the task's words match its description, the task names it, or the Planner writes `$skill-name` in its plan. A text file in the skill's folder (`reference.md`, `forms.md`) is read only when the picked skill's instructions name it. Skills are read from APEX's own built-ins (`python-testing`, `debugging-checklist`, `readme-writing`, `git-commit-messages`), `~/.apex/skills`, `~/.claude/skills`, and a repo's `.claude/skills` and `.apex/skills`; a later folder wins on a name clash. A skill that looks like it holds a secret is skipped. An optional `metadata: agents: Coder, Reviewer` picks the agents (default: Planner and Coder).
+
+`apex skills add` takes a GitHub folder link (or a folder on this laptop), fetches it without git, and shows you its `SKILL.md`, its files and its licence before asking whether to install it into `~/.apex/skills`. Anthropic's document skills (docx, pdf, pptx, xlsx in `anthropics/skills`) are refused: they are source-available, not open source. Agents never run a skill's scripts; `apex skills run` does, on a throwaway copy, in the Docker sandbox when `APEX_SANDBOX=docker` (no network) or on this laptop with no keys in its environment, and only after you've seen the script and said yes (Full access skips that yes).
 
 When a job works on an existing repo, the Planner and Architect also get a repository map: each source file's classes and functions with their arguments, ranked by how much the rest of the code uses them, cut to about 800 tokens (`APEX_REPO_MAP_TOKENS`, 0 turns it off).
 
 ```bash
 apex skills                                   # list skills and which agents get them
-apex skills show python-testing
+apex skills add https://github.com/<owner>/<repo>/tree/main/skills/<name>   # shows it, installs after your yes
+apex skills remove <name>                     # one of yours, to the Recycle Bin / Trash
+apex skills show python-testing [file.md]     # its instructions, or one of its files
+apex skills run <name> <script> [args]        # a skill's script, in the sandbox, after your yes
 apex skills match "add tests for the CSV parser"   # which skills a task would use
 apex map . --task "speed up the nightly job"  # the repository map the Planner sees
 ```
@@ -543,7 +552,7 @@ apex/
   ai/router.py           apex/code etc.: best reachable model (cloud, Ollama, bundled)
   openai_api.py          OpenAI-compatible /v1 API for editors and tools
   workspace/             your own code: folder allowlist, skip rules, offline index, ask/explain/review, repo map
-  skills/                Agent Skills (SKILL.md) loader, matcher and the built-in skills
+  skills/                Agent Skills (SKILL.md): loader, matcher, installer, script runner, built-in skills
   telemetry.py           per-agent tokens, cost and latency
   security.py            path containment, no-shell exec, redaction
   syntax_check.py        static syntax validation
@@ -563,14 +572,20 @@ Planned, not built yet. Each keeps the same nine agents rather than adding a ten
 
 ## Built on the shoulders of
 
-APEX reuses open formats, libraries and ideas rather than reinventing them. No third-party code or text is copied into this repo; each item below is used as a dependency or reimplemented from its published description.
+APEX reuses open formats, libraries and ideas rather than reinventing them. No third-party code or text is copied into this repo; each item below is a dependency (optional ones have a fallback), something APEX starts for you, or an idea reimplemented from its published description. Licences were checked against PyPI and GitHub metadata.
 
-| What | Used for | Licence |
+| What | Licence | What APEX does with it |
 |---|---|---|
-| [Agent Skills format](https://github.com/agentskills/agentskills) (from Anthropic, [example skills](https://github.com/anthropics/skills)) | the `SKILL.md` folders APEX reads (`apex/skills/`); APEX's built-in skills are its own text | Apache-2.0 (spec code), CC-BY-4.0 (spec docs) |
-| [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) (`mcp>=1.13,<2`, optional extra) | APEX's MCP server (`apex-mcp`) and its client for your own MCP servers (`apex tools`) | MIT |
-| [Model Context Protocol](https://modelcontextprotocol.io) config shape (`mcpServers`, as in Claude Desktop) | the layout of `~/.apex/mcp.json` | MIT (specification) |
-| [Aider's repository map](https://aider.chat/docs/repomap.html) | the idea behind `apex/workspace/repomap.py`: definitions per file ranked with PageRank over references; written from scratch with `ast` and regular expressions | Apache-2.0 |
+| [Agent Skills format](https://github.com/agentskills/agentskills) (from Anthropic) | Apache-2.0 (spec code), CC-BY-4.0 (spec docs) | The `SKILL.md` folders in `apex/skills/`: read in steps (name and description, then instructions, then files they name), added with `apex skills add`. APEX's four built-in skills are its own text. |
+| [Example skills](https://github.com/anthropics/skills) (Anthropic) | Apache-2.0 for most; the docx/pdf/pptx/xlsx skills are source-available | Not copied. `apex skills add` can fetch an open-licensed one for you after showing its licence; it refuses the four source-available ones. |
+| [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) (`mcp>=1.13,<2`, optional) | MIT | APEX's own MCP server (`apex-mcp`) and its client for your servers (`apex tools`, and tools in chat, `@agent` and `@team` turns). |
+| [Model Context Protocol](https://modelcontextprotocol.io) config shape (`mcpServers`, as in Claude Desktop) | MIT (specification) | The layout of `~/.apex/mcp.json`, so a config from Claude Desktop works as is. |
+| [MCP reference servers](https://github.com/modelcontextprotocol/servers): filesystem, fetch, git, memory, sequential-thinking, time | MIT | Listed in `apex tools catalogue` (data only); `apex tools add <name>` writes the entry, and `npx`/`uvx` download and start the server the way its README says. |
+| [MarkItDown](https://github.com/microsoft/markitdown) (`markitdown[docx,pptx,xlsx]>=0.1.2,<0.2`, optional `files` extra) | MIT | Reads Word, PowerPoint, Excel and web pages into Markdown with headings and tables kept (`apex read`, files handed to agents). Without it APEX's own reader is used. |
+| [Send2Trash](https://github.com/arsenetar/send2trash) (`send2trash>=1.8,<3`, optional `files` extra, on the stick) | BSD-3-Clause | Deletes APEX does after your yes (removing a skill, undoing a copy, undoing a run's new files) go to the Recycle Bin / Trash. Without it they are deleted. |
+| [Aider's repository map](https://aider.chat/docs/repomap.html) | Apache-2.0 | The idea behind `apex/workspace/repomap.py`: definitions per file ranked with PageRank over references; written from scratch with `ast` and regular expressions. |
+
+Considered and left out: `python-docx`, `openpyxl` and `python-pptx` on their own (MarkItDown already uses them, and APEX's zip reader covers the no-install case); `pdfplumber`/`pdfminer.six` (MIT, but pypdf already reads PDFs here and they add nothing APEX uses); MarkItDown on the USB stick (with onnxruntime and pandas it adds about 60 MB per platform for the same text); `GitPython` (APEX calls `git` directly, and the git MCP server covers agent use); `docling` (heavy ML models, too big for a laptop-first tool).
 
 ## Contributing
 

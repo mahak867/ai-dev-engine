@@ -1081,22 +1081,53 @@ def cmd_computer(args: argparse.Namespace):
 def cmd_tools(args: argparse.Namespace):
     import json as _json
 
-    from apex.tools import mcp_client
+    from apex.tools import mcp_catalogue, mcp_client, mcp_turns
+    _tools_flags(args)
     try:
         if args.action == "list":
+            if args.detail:
+                print("\n".join("  " + line for line in mcp_turns.describe().splitlines()))
+                print(f"  {muted('Config: ' + str(mcp_client.config_path()))}")
+                return
             found = mcp_client.servers()
             if not found:
-                print("  No MCP servers yet. Add one: apex tools add github -- npx -y @modelcontextprotocol/server-github")
+                print("  No MCP servers yet. See the catalogue: apex tools catalogue")
                 print(f"  {muted('Config: ' + str(mcp_client.config_path()))}")
             for name, srv in found.items():
                 print(f"  {bold(name)}  {srv.url or ' '.join([srv.command, *srv.args])}")
-                if args.detail:
-                    for tool in mcp_client.list_tools(name):
-                        mark = green("trusted") if tool["trusted"] else muted("asks first")
-                        print(f"      {tool['name']:<28} {mark}  {tool['description'][:70]}")
+        elif args.action == "catalogue":
+            have = mcp_client.servers()
+            print(f"  {bold('Reference MCP servers')} {muted('(github.com/modelcontextprotocol/servers, MIT)')}")
+            for r in mcp_catalogue.rows():
+                state = green("added") if r["name"] in have else \
+                    (muted("ready") if r["ready"] else red(f"needs {'Node.js' if r['runner'] == 'npx' else 'uv'}"))
+                need = f" <{r['needs']}>" if r["needs"] else ""
+                net = muted(" (internet)") if r["network"] else ""
+                print(f"  {bold(r['name']):<30} {state}  {r['what']}{net}")
+                print(f"      {muted('apex tools add ' + r['name'] + need + '   via ' + r['runner'])}")
         elif args.action == "add":
             if not args.name:
-                raise ValueError("Name the server, e.g. apex tools add github -- npx -y @modelcontextprotocol/server-github")
+                raise ValueError("Name the server: apex tools add time   (see apex tools catalogue), or "
+                                 "apex tools add github -- npx -y @modelcontextprotocol/server-github")
+            if args.name in mcp_catalogue.CATALOGUE and args.rest[:1] != ["--"] and not args.url:
+                entry = mcp_catalogue.CATALOGUE[args.name]
+                cfg = mcp_catalogue.build(args.name, args.rest[0] if args.rest else "")
+                missing = mcp_catalogue.missing_runner(entry)
+                if missing and not args.force:
+                    raise ValueError(missing + " (or add it anyway with --force)")
+                srv = mcp_client.add_entry(args.alias or args.name, cfg)
+                print(f"  {green('Added')} {srv.name}: {' '.join([srv.command, *srv.args])}")
+                if srv.trust:
+                    print(f"  {muted('Runs without asking (reads only): ' + ', '.join(srv.trust) + '. Everything else asks first.')}")
+                else:
+                    print(f"  {muted('Every tool call asks you first.')}")
+                if entry.network:
+                    print(f"  {muted('It reaches the internet, so it is left out while APEX is offline.')}")
+                if not entry.network:
+                    print(f"  {muted('The first start downloads it with ' + entry.runner + '; after that it works offline.')}")
+                if missing:
+                    print(f"  {red(missing)}")
+                return
             cmd = args.rest[1:] if args.rest[:1] == ["--"] else args.rest
             srv = mcp_client.add(args.name, command=cmd[0] if cmd else "", args=cmd[1:], url=args.url or "",
                                  trust=args.trust)
@@ -1116,6 +1147,27 @@ def cmd_tools(args: argparse.Namespace):
     except (ValueError, OSError) as e:
         print(f"  {red(str(e))}")
         sys.exit(2)
+
+
+def _tools_flags(args: argparse.Namespace) -> None:
+    """``rest`` takes everything after the server's name, flags too (``apex tools add time --force``):
+    take APEX's own flags back out of it, up to a ``--`` that starts a server's own command line."""
+    rest, out = list(args.rest or []), []
+    if args.name in ("--detail", "--force"):
+        setattr(args, args.name[2:], True)
+        args.name = rest.pop(0) if rest and not rest[0].startswith("-") else None
+    while rest:
+        word = rest.pop(0)
+        if word == "--":
+            out += [word, *rest]
+            break
+        if word in ("--detail", "--force"):
+            setattr(args, word[2:], True)
+        elif word == "--as" and rest:
+            args.alias = rest.pop(0)
+        else:
+            out.append(word)
+    args.rest = out
 
 
 def _yes(question: str) -> bool:
@@ -1360,31 +1412,100 @@ def cmd_notes(args: argparse.Namespace):
 
 
 def cmd_skills(args: argparse.Namespace):
-    """Agent Skills (SKILL.md folders): list them, show one, or see which a task would use."""
+    """Agent Skills (SKILL.md folders): list, show, match, add, remove, run."""
     from apex import skills
     root = Path(args.repo).resolve()
+    words = list(args.text or [])
+    if args.action in ("add", "remove", "run"):
+        return _skills_change(args, words, root)
     found = skills.discover(root)
     if args.action == "list":
         for s in found.values():
-            print(f"  {bold(s.name):<28} {muted(s.source + ', for ' + ', '.join(s.agents))}")
+            extra = f", {len(s.files)} file(s)" if s.files else ""
+            print(f"  {bold(s.name):<28} {muted(s.source + ', for ' + ', '.join(s.agents) + extra)}")
             print(f"      {s.description[:110]}")
-        print(f"  {muted('Add your own: a folder with a SKILL.md in ' + str(skills.personal_dir()) + ' or <repo>/.apex/skills')}")
+        print(f"  {muted('Add one: apex skills add https://github.com/<owner>/<repo>/tree/<branch>/<folder>  (or a folder)')}")
+        print(f"  {muted('Yours live in ' + str(skills.personal_dir()) + '; a repo can add its own in .apex/skills')}")
     elif args.action == "show":
-        one = found.get((args.text or [""])[0])
+        one = found.get(words[0] if words else "")
         if not one:
             print(f"  {red('No skill by that name. See: apex skills list')}")
             sys.exit(2)
+        if len(words) > 1:                       # one of its files, read on demand
+            try:
+                print(one.read_file(words[1], limit=200_000))
+            except (ValueError, OSError) as e:
+                print(f"  {red(str(e))}")
+                sys.exit(2)
+            return
         print(f"  {bold(one.name)} ({one.source}) {muted(str(one.path))}\n  {one.description}\n")
         print(one.body)
         if one.files:
-            print(f"\n  {muted('Other files (read only, never run by APEX): ' + ', '.join(one.files))}")
+            print(f"\n  {muted('Files, read when its instructions name them: ' + ', '.join(one.files))}")
+        if one.scripts:
+            print(f"  {muted('Scripts run only when you run one: apex skills run ' + one.name + ' <script>')}")
     else:
-        task = " ".join(args.text or [])
+        task = " ".join(words)
         picked = skills.for_agents(task, root)
-        if not picked:
+        if not any(names for names, _ in picked.values()):
             print("  No skill matches that task.")
         for agent, (names, _) in picked.items():
-            print(f"  {agent:<11} {', '.join(names)}")
+            if names:
+                print(f"  {agent:<11} {', '.join(names)}")
+
+
+def _skills_change(args: argparse.Namespace, words: list[str], root: Path) -> None:
+    from apex import skills
+    from apex.skills import install, scripts
+    try:
+        if args.action == "add":
+            if not words:
+                raise ValueError("Say where from: apex skills add https://github.com/<owner>/<repo>/tree/<branch>/<folder>")
+            print(f"  {muted(('Fetching ' if words[0].startswith('http') else 'Reading ') + words[0] + ' …')}")
+            staged = install.stage(words[0])
+            try:
+                print("\n".join("  " + line for line in install.preview(staged).splitlines()))
+                verb = "Replace your" if staged.replaces else "Add"
+                if not (args.yes or _yes(f"{verb} skill {staged.skill.name} to {skills.personal_dir()}?")):
+                    print("  Not added.")
+                    return
+                where = install.install(staged)
+            finally:
+                staged.cleanup()
+            print(f"  {green('Added')} {staged.skill.name} to {where}. The agents use it when a task fits its description.")
+        elif args.action == "remove":
+            name = words[0] if words else ""
+            if not name:
+                raise ValueError("Name the skill: apex skills remove <name>")
+            if not (args.yes or _yes(f"Remove your skill {name} ({skills.personal_dir() / name})?")):
+                print("  Not removed.")
+                return
+            went = install.remove(name)
+            print(f"  Removed {name}" + (" (it's in the Recycle Bin / Trash)." if went == "bin" else "."))
+        else:
+            if len(words) < 2:
+                raise ValueError("Use: apex skills run <skill> <script> [args]")
+            one = skills.discover(root).get(words[0])
+            if not one:
+                raise ValueError(f"No skill called {words[0]}. See: apex skills list")
+            out = scripts.run(one, words[1], words[2:], confirm=lambda q: _yes_long(q),
+                              say=lambda m: print(f"  {muted(m)}"))
+            if not out.ran:
+                print(f"  {out.note}")
+                return
+            print(out.output.rstrip())
+            print(f"  {muted(f'Ran {one.name}/{words[1]} ({out.where}), exit code {out.code}. {out.note}'.strip())}")
+    except (ValueError, OSError) as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+
+
+def _yes_long(question: str) -> bool:
+    """A yes for a question with a preview above it (a script to run): the preview, then [y/N]."""
+    *preview, last = question.rstrip().splitlines() or [""]
+    if preview:
+        print("\n".join("  " + line for line in preview))
+    return _yes(last)
 
 
 def cmd_map(args: argparse.Namespace):
@@ -1755,13 +1876,16 @@ Examples:
     cu.add_argument("--screen", action="store_true", help="Always use the mouse and keyboard, even for file jobs")
     cu.set_defaults(func=cmd_computer)
 
-    tl = sub.add_parser("tools", help="MCP servers the agents can call (list, add, remove, call, run)")
-    tl.add_argument("action", choices=["list", "add", "remove", "call", "run"], nargs="?", default="list")
+    tl = sub.add_parser("tools", help="MCP servers the agents can call (list, catalogue, add, remove, call, run)")
+    tl.add_argument("action", choices=["list", "catalogue", "add", "remove", "call", "run"], nargs="?", default="list")
     tl.add_argument("name", nargs="?")
     tl.add_argument("rest", nargs=argparse.REMAINDER)
     tl.add_argument("--url", help="For add: a remote MCP server's https address")
     tl.add_argument("--trust", nargs="*", default=None, help="For add: tool names (globs) that may run without asking")
     tl.add_argument("--detail", action="store_true", help="For list: show each server's tools")
+    tl.add_argument("--as", dest="alias", default="", help="For add from the catalogue: a name of your own "
+                                                             "(e.g. two filesystem servers)")
+    tl.add_argument("--force", action="store_true", help="For add from the catalogue: add it even if Node or uv is missing")
     tl.add_argument("--model", default="auto")
     tl.set_defaults(func=cmd_tools)
 
@@ -1821,10 +1945,13 @@ Examples:
     nt.add_argument("--init", action="store_true", help="Start an APEX.md here")
     nt.set_defaults(func=cmd_notes)
 
-    sk = sub.add_parser("skills", help="Agent Skills (SKILL.md folders, as in Claude Code): list, show, match")
-    sk.add_argument("action", choices=["list", "show", "match"], nargs="?", default="list")
-    sk.add_argument("text", nargs="*", help="show: a skill's name; match: a task")
+    sk = sub.add_parser("skills", help="Agent Skills (SKILL.md folders, as in Claude Code): list, show, match, "
+                                       "add, remove, run")
+    sk.add_argument("action", choices=["list", "show", "match", "add", "remove", "run"], nargs="?", default="list")
+    sk.add_argument("text", nargs="*", help="show: a skill's name [and one of its files]; match: a task; "
+                                            "add: a GitHub link or folder; remove: a name; run: skill script [args]")
     sk.add_argument("--repo", default=".")
+    sk.add_argument("--yes", action="store_true", help="add/remove: you've seen it; don't ask")
     sk.set_defaults(func=cmd_skills)
 
     rm = sub.add_parser("map", help="Show the repository map: each file's classes and functions, most used first")

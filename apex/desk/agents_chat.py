@@ -211,10 +211,13 @@ def system_for(agent: str) -> str:
 class AgentChat:
     """Several agents answering at once. Read ``out`` from the UI thread; it never blocks."""
 
-    def __init__(self, model: str = "auto", provider: Factory | None = None, workers: int = MAX_PARALLEL) -> None:
+    def __init__(self, model: str = "auto", provider: Factory | None = None, workers: int = MAX_PARALLEL,
+                 tools: Callable[[str, Callable[[str], None]], str] | None = None) -> None:
         self.model = model
         self.provider = provider or _role_provider
         self.workers = workers
+        self.tools = tools                       # MCP tools, once per turn, shared by every agent asked
+        self.notes: queue.Queue[str] = queue.Queue()
         self.history: list[dict[str, str]] = []
         self.out: queue.Queue[Piece] = queue.Queue()
         self.busy = False
@@ -286,6 +289,16 @@ class AgentChat:
     def _run(self, asks: list[Ask], summary: bool, user: str) -> None:
         answers: list[str] = []
         try:
+            if self.tools is not None and any(a.run is None for a in asks):
+                try:
+                    notes = self.tools(" ".join(dict.fromkeys(a.text for a in asks)), self.notes.put)
+                except Exception as e:  # noqa: BLE001 - a tool problem never stops the agents
+                    notes = ""
+                    self.notes.put(f"MCP tools: {str(e)[:120]}")
+                if notes:
+                    for a in asks:
+                        if a.run is None:
+                            a.text = f"{a.text}\n\n{notes}"
             with ThreadPoolExecutor(max_workers=max(1, min(self.workers, len(asks)))) as pool:
                 answers = list(pool.map(self._one, asks))
             if summary and len(asks) > 1 and not self._cancel.is_set() and any(a.strip() for a in answers):
