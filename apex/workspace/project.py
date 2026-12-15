@@ -244,7 +244,8 @@ def undo(root: str | os.PathLike, cid: str | None = None) -> dict[str, Any]:
             shutil.copy2(d / "files" / rel, target)
             restored.append(rel)
         elif target.is_file():
-            target.unlink()
+            from apex.files.trash import to_trash
+            to_trash(target)               # a file the agents added: to the bin, so it can still come back
             removed.append(rel)
     shutil.rmtree(d, ignore_errors=True)
     return {"id": pick["id"], "label": pick["label"], "restored": sorted(restored), "removed": sorted(removed)}

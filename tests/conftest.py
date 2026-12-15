@@ -33,6 +33,8 @@ def _hermetic_env(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("APEX_MEMORY_DIR", str(home / ".apex" / "memory"))
     for var in _SECRET_VARS:
         monkeypatch.delenv(var, raising=False)
+    # Deletes in tests never reach the machine's Recycle Bin or Trash (tests/test_trash.py covers it).
+    monkeypatch.setenv("APEX_NO_SYSTEM_BIN", "1")
     from apex.web_security import get_settings
     get_settings.cache_clear()
     # The router probes the network and a local Ollama; keep tests independent of

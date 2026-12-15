@@ -138,6 +138,10 @@ def platform_extras(plat: str) -> list[str]:
     """pip evaluates environment markers for the machine running prepare, not the
     target, so dependencies that only apply on Windows have to be named here."""
     computer = ["playwright>=1.45,<2", "pillow>=10.0", "pypdf>=4.0,<8"]   # apex browse, the desktop grid, apex read
+    # Deletes APEX does go to the Recycle Bin / Trash (BSD-3-Clause, pure Python, a few KB). markitdown
+    # isn't on the stick: with onnxruntime and pandas it is ~60 MB per platform, and APEX's own
+    # reader already reads Word, Excel and PowerPoint offline.
+    computer.append("send2trash>=1.8,<3")
     tray = ["pystray>=0.19,<0.20"]       # the APEX icon by the clock (not on macOS: Tk owns the main thread)
     if plat.startswith("win"):
         return ["colorama", *computer, *tray, "uiautomation>=2.0.18", "comtypes"]

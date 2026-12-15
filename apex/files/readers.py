@@ -1,11 +1,16 @@
 """Text out of any file APEX may read: plain text and code, PDF, Word, Excel, PowerPoint,
 OpenDocument, and pictures (which go to the vision model instead).
 
-Everything here is read-only and works offline. Office files are zip archives of XML, so they need
-nothing beyond Python itself; PDFs use ``pypdf`` when it's installed (it is on the stick).
+Everything here is read-only and works offline. Word, Excel, PowerPoint and web pages go through
+Microsoft's ``markitdown`` (MIT, optional: ``pip install "apex-dev-engine[files]"``) when it is
+installed, which keeps headings, lists and tables as Markdown. Without it, or when it can't read a
+file, APEX's own reader takes over: Office files are zip archives of XML, so that needs nothing
+beyond Python itself. PDFs use ``pypdf`` when it's installed (it is on the stick).
+``APEX_READER=builtin`` always uses APEX's own reader.
 """
 from __future__ import annotations
 
+import os
 import re
 import zipfile
 from dataclasses import dataclass, field
@@ -24,12 +29,13 @@ WORD_EXT = {".docx", ".docm", ".dotx"}
 EXCEL_EXT = {".xlsx", ".xlsm"}
 SLIDES_EXT = {".pptx", ".pptm"}
 ODF_EXT = {".odt", ".ods", ".odp"}
+HTML_EXT = {".html", ".htm"}
 
 
 @dataclass
 class Read:
     path: Path
-    kind: str                       # text | pdf | word | excel | slides | odf | image | binary | blocked
+    kind: str                       # text | html | pdf | word | excel | slides | odf | image | binary | blocked
     text: str = ""
     pages: int = 0                  # pages, sheets or slides
     cut: bool = False               # the text was longer than MAX_CHARS
@@ -213,6 +219,56 @@ def _pdf(path: Path) -> tuple[str, int, str]:
         return "", 0, f"couldn't read the PDF ({type(e).__name__})"
 
 
+def _zip_sizes_ok(path: Path) -> bool:
+    """markitdown unpacks the whole file, so it only gets Office files with no oversized part
+    (a zip bomb goes to APEX's own reader, which skips that part)."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            sizes = [i.file_size for i in z.infolist()]
+    except (zipfile.BadZipFile, OSError):
+        return False
+    return all(n <= MAX_ZIP_MEMBER for n in sizes) and sum(sizes) <= 4 * MAX_ZIP_MEMBER
+
+
+def _markitdown(path: Path, kind: str) -> tuple[str, int] | None:
+    """Markdown from Microsoft's markitdown, or None when it isn't installed or can't read the file.
+
+    Its converters are called directly for the file's type: that skips the file-type model
+    (magika) that ``MarkItDown()`` loads, which takes seconds and isn't needed here."""
+    if os.environ.get("APEX_READER", "").strip().lower() == "builtin":
+        return None
+    try:
+        from markitdown import StreamInfo
+        from markitdown.converters import DocxConverter, HtmlConverter, PptxConverter, XlsxConverter
+    except Exception:  # noqa: BLE001 - not installed, or a dependency missing: use APEX's own reader
+        return None
+    conv = {"word": DocxConverter, "excel": XlsxConverter, "slides": PptxConverter, "html": HtmlConverter}.get(kind)
+    if conv is None or (kind != "html" and not _zip_sizes_ok(path)):
+        return None
+    try:
+        with path.open("rb") as f:
+            text = conv().convert(f, StreamInfo(extension=path.suffix.lower(), filename=path.name)).markdown
+    except Exception:  # noqa: BLE001 - a file markitdown can't read: APEX's reader may still can
+        return None
+    if not (text or "").strip():
+        return None
+    if kind == "slides":
+        pages = len(re.findall(r"<!-- Slide number: \d+ -->", text))
+    elif kind == "excel":
+        pages = len(re.findall(r"^## ", text, re.M))
+    else:
+        pages = 0
+    return text, pages
+
+
+def _html_text(raw: str) -> str:
+    """Words out of a web page without markitdown: scripts and styles dropped, tags removed."""
+    import html
+    raw = re.sub(r"(?is)<(script|style|noscript)\b.*?</\1>", " ", raw)
+    raw = re.sub(r"(?i)<br\s*/?>|</(p|div|li|h[1-6]|tr)>", "\n", raw)
+    return html.unescape(re.sub(r"<[^>]+>", " ", raw))
+
+
 def read(path: str | Path, limit: int = MAX_CHARS) -> Read:
     """The text in ``path``. Never raises for a bad file: ``note`` says what went wrong."""
     p = Path(path).expanduser()
@@ -221,13 +277,24 @@ def read(path: str | Path, limit: int = MAX_CHARS) -> Read:
         return Read(p, "blocked", note=why)
     if not p.is_file():
         return Read(p, "binary", note="not a file")
-    kind = kind_of(p)
+    kind = "html" if p.suffix.lower() in HTML_EXT else kind_of(p)    # html is code to `explain`, a page here
     if kind == "image":
         return Read(p, "image", meta={"bytes": p.stat().st_size})
     if kind == "pdf":
         text, pages, note = _pdf(p)
         text, cut = _cut(text, limit)
         return Read(p, "pdf", text, pages, cut, note)
+    if kind in ("word", "excel", "slides", "html"):
+        got = _markitdown(p, kind)
+        if got is not None:
+            text, cut = _cut(got[0], limit)
+            return Read(p, kind, text, got[1], cut, meta={"reader": "markitdown"})
+    if kind == "html":
+        raw = rules.read_text(p)
+        if raw is None:
+            return Read(p, "binary", note="binary or too big to read as text")
+        text, cut = _cut(_html_text(raw), limit)
+        return Read(p, "html", text, cut=cut, note="" if text else "no text in it")
     if kind in ("word", "excel", "slides", "odf"):
         try:
             with zipfile.ZipFile(p) as z:

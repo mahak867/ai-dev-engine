@@ -67,7 +67,7 @@ def about_file(path: str | Path, question: str = "", model: str = "auto") -> Ans
     if not r.ok:
         raise ValueError(f"{r.path.name}: {r.note or 'nothing to read'}")
     what = {"pdf": f"PDF, {r.pages} pages", "excel": f"spreadsheet, {r.pages} sheets",
-            "slides": f"slides, {r.pages} slides", "word": "Word document"}.get(r.kind, r.kind)
+            "slides": f"slides, {r.pages} slides", "word": "Word document", "html": "web page"}.get(r.kind, r.kind)
     user = f"File: {r.path.name} ({what}{', cut' if r.cut else ''})\n\n{r.text}\n\nQuestion: {question or 'default'}"
     text, used = _ask("Architect", FILE_SYSTEM, user, model)
     return Answer(text, used, [str(r.path)])
