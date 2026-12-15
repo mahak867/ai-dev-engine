@@ -159,6 +159,7 @@ class Orchestrator:
         self._stage_memory(run)
         self._stage_skills(run.request)
         self._stage_plan(run)
+        self._stage_planner_picks(run)
         if self.dry_run:
             self._stage_code(run)
             self._stage_document(run)
@@ -259,10 +260,22 @@ class Orchestrator:
             picked = {}
         for name, agent in agents.items():
             agent.skill_notes = picked.get(name, ([], ""))[1]
-        if picked:
-            used = sorted({s for names, _ in picked.values() for s in names})
+        used = sorted({s for names, _ in picked.values() for s in names})
+        if used:
             self._emit("System", "running", f"Using skills: {', '.join(used)}",
                        {"skills": {a: names for a, (names, _) in picked.items()}})
+
+    def _stage_planner_picks(self, run: _Run) -> None:
+        """Progressive disclosure: the Planner saw only skill names and descriptions. A skill it named
+        as ``$skill-name`` in its plan now gives its full instructions to the agents after it."""
+        from apex import skills
+        try:
+            named = skills.named_in(str(run.ctx.get("plan") or ""), skills.discover().values())
+        except OSError:
+            return
+        if named:
+            self._dialogue("Planner", "Coder", "skills", f"Picked skills: {', '.join(named)}")
+            self._stage_skills(run.request + " " + " ".join(f"${n}" for n in named))
 
     def _stage_plan(self, run: _Run) -> None:
         """Planner and Architect run in parallel on the same request."""

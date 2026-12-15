@@ -80,8 +80,11 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.hint_on = False
         self.net_state = "checking"
         self.offer_dismissed = False
-        self.chat = chat_mod.Chat()
-        self.team = ac.AgentChat()
+        from apex.tools import mcp_turns
+        self.tool_asker = mcp_turns.Asker()
+        self.tool_ask: dict[str, Any] | None = None       # a tool call waiting for Yes / No
+        self.chat = chat_mod.Chat(tools=self._mcp_step)
+        self.team = ac.AgentChat(tools=self._mcp_step)
         self.talking: set[str] = set()
         self.answering = False
         self._build()
@@ -575,6 +578,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
                 self.now.configure(text="Ready")
                 self._set_buttons()
         self._poll_team()
+        self._poll_tools()
         job = self.job
         while job is not None:                            # the running command
             try:
@@ -595,6 +599,8 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         text = line.strip()
         if not text:
             return
+        if self.job_mode == "tool":          # shown whole when it ends, in columns (jobs.tool_output)
+            return
         agent, rest = jobs.agent_of(text)
         if agent:
             self.last_agent = agent if agent in AGENT_COL else self.last_agent
@@ -608,7 +614,10 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
     def _job_end(self, job: jobs.Job, code: int) -> None:
         self.root.deiconify()
         result = jobs.result_lines(job.lines)
-        if self.job_mode not in CHAT_MODES or not job.lines:
+        if self.job_mode == "tool":
+            self._say_apex(jobs.tool_output(job.lines) or ("Done." if code == 0 else f"Stopped (exit code {code})."),
+                           "code" if code == 0 else "bad")
+        elif self.job_mode not in CHAT_MODES or not job.lines:
             self._say_apex("\n".join(result) or ("Done." if code == 0 else f"Stopped (exit code {code})."),
                            "" if code == 0 else "bad")
         self.folder = jobs.output_folder(job.lines) if self.job_mode == "build" else None
@@ -639,7 +648,44 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.ask.pack(side="bottom", fill="x", pady=(6, 0), before=self.out)
         self.root.bell()
 
+    # ── MCP tools in chat turns (logic in apex.tools.mcp_turns) ──────────────
+    def _mcp_step(self, text: str, say: Any) -> str:
+        """Runs on the chat's thread: MCP tools for this turn, asking here before any that writes."""
+        from apex.tools import mcp_turns
+        return mcp_turns.tool_notes(text, confirm=self.tool_asker, say=say)
+
+    def _poll_tools(self) -> None:
+        for q in (self.chat.notes, self.team.notes):
+            while True:
+                try:
+                    note = q.get_nowait()
+                except Exception:  # noqa: BLE001 - queue.Empty
+                    break
+                self._activity("Executor", note)
+        if self.tool_ask is None:
+            try:
+                box = self.tool_asker.pending.get_nowait()
+            except Exception:  # noqa: BLE001 - queue.Empty
+                return
+            self.tool_ask = box
+            self.root.deiconify()
+            self._expand()
+            self._clear_question()
+            self.ask_label.configure(text=f"APEX asks: {box['question']}")
+            for label, value, col in (("Yes", "yes", GOOD), ("No", "no", BAD)):
+                self._button(self.ask_row, label, lambda v=value: self._reply(v), fg=col, bg=PANEL).pack(
+                    side="left", padx=(0, 6), ipadx=8, ipady=2)
+            self.ask.pack(side="bottom", fill="x", pady=(6, 0), before=self.out)
+            self.root.bell()
+
     def _reply(self, value: str) -> None:
+        if self.tool_ask is not None:
+            from apex.tools import mcp_turns
+            box, self.tool_ask = self.tool_ask, None
+            mcp_turns.Asker.answer(box, value == "yes")
+            self._activity("", f"you said {value} to the tool call")   # the agent's answer is already on its way
+            self._clear_question()
+            return
         if self.job is not None and self.job.answer(value):
             self._say_you(value or "(nothing)")
             self._clear_question()

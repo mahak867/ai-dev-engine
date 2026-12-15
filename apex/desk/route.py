@@ -44,6 +44,8 @@ TOOLS: dict[str, tuple[list[str], str]] = {
     "/folders": (["folders", "list"], "The folders APEX can search"),
     "/when": (["when"], "Automations that start on their own"),
     "/sessions": (["list"], "Past builds"),
+    "/tools": (["tools", "list", "--detail"], "Your MCP servers and their tools, and the catalogue to add from"),
+    "/skills": (["skills", "list"], "Agent Skills the agents use when a task fits"),
 }
 DASHBOARD = "/dashboard"
 HELP = "/help"

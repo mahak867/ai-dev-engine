@@ -1,0 +1,108 @@
+"""A short list of MCP servers worth adding, so ``apex tools add <name>`` needs no command line.
+
+Data only: every entry is one of the reference servers in github.com/modelcontextprotocol/servers
+(MIT), started the way its README says. APEX doesn't ship or copy them: ``npx`` (Node.js) or ``uvx``
+(uv) downloads the server the first time it starts, then runs it from their cache.
+
+``trust`` lists the tools that only read, which run without asking; everything else (writing a
+file, a commit, storing a memory, fetching a web page) asks you first.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+
+@dataclass(frozen=True)
+class Entry:
+    name: str
+    what: str
+    runner: str                     # npx | uvx
+    package: str
+    needs: str = ""                 # folder | repo: the argument the user must give
+    network: bool = False           # the server itself reaches the internet
+    trust: tuple[str, ...] = ()
+    env: dict[str, str] = field(default_factory=dict)
+    readme: str = ""
+
+
+REPO = "https://github.com/modelcontextprotocol/servers/tree/main/src"
+
+CATALOGUE: dict[str, Entry] = {e.name: e for e in (
+    Entry("filesystem", "Read, search and (with your yes) write files, only inside the folder you name",
+          "npx", "@modelcontextprotocol/server-filesystem", needs="folder",
+          trust=("read_*", "list_*", "directory_tree", "search_files", "get_file_info"),
+          readme=f"{REPO}/filesystem"),
+    Entry("fetch", "Fetch a web page and turn it into Markdown for the agents",
+          "uvx", "mcp-server-fetch", network=True, readme=f"{REPO}/fetch"),
+    Entry("git", "Status, diffs, log and (with your yes) commits in one git repo",
+          "uvx", "mcp-server-git", needs="repo",
+          trust=("git_status", "git_diff*", "git_log", "git_show", "git_branch"), readme=f"{REPO}/git"),
+    Entry("memory", "A knowledge graph the agents can keep notes in, stored next to APEX's memory",
+          "npx", "@modelcontextprotocol/server-memory",
+          trust=("read_graph", "search_nodes", "open_nodes"), readme=f"{REPO}/memory"),
+    Entry("sequential-thinking", "Lets an agent think through a hard problem step by step",
+          "npx", "@modelcontextprotocol/server-sequential-thinking",
+          trust=("sequentialthinking",), readme=f"{REPO}/sequentialthinking"),
+    Entry("time", "The current time and time-zone conversions",
+          "uvx", "mcp-server-time", trust=("get_current_time", "convert_time", "get_time_ago"), readme=f"{REPO}/time"),
+)}
+
+INSTALL_HINT = {
+    "npx": "Node.js isn't installed (no npx). Get the LTS from https://nodejs.org, then run this again.",
+    "uvx": "uv isn't installed (no uvx). Install it: pip install uv (or see https://docs.astral.sh/uv/), "
+           "then run this again.",
+}
+
+
+def missing_runner(entry: Entry) -> str:
+    """Why this server can't start on this machine, or "" when its runner is there."""
+    return "" if shutil.which(entry.runner) else INSTALL_HINT[entry.runner]
+
+
+def build(name: str, target: str = "") -> dict[str, Any]:
+    """The ``mcpServers`` entry for a catalogue server, as its README starts it."""
+    entry = CATALOGUE.get(name)
+    if entry is None:
+        raise ValueError(f"{name} isn't in the catalogue. See: apex tools catalogue")
+    args = ["-y", entry.package] if entry.runner == "npx" else [entry.package]
+    env = dict(entry.env)
+    if entry.needs:
+        if not target:
+            kind = "a folder" if entry.needs == "folder" else "a git repo folder"
+            raise ValueError(f"{name} needs {kind}: apex tools add {name} <path>")
+        p = Path(target).expanduser().resolve()
+        if not p.is_dir():
+            raise ValueError(f"No folder at {p}.")
+        if entry.needs == "repo" and not (p / ".git").exists():
+            raise ValueError(f"{p} isn't a git repo (no .git in it).")
+        from apex.workspace import rules
+        if rules.is_system_path(p) or p == Path.home().resolve() or p.parent == p:
+            raise ValueError(f"Name a project folder, not {p}: the server can touch everything under it.")
+        args += [str(p)] if entry.needs == "folder" else ["--repository", str(p)]
+    elif target:
+        raise ValueError(f"{name} takes no folder.")
+    if name == "memory":
+        from apex.memory.store import default_memory_dir
+        env["MEMORY_FILE_PATH"] = str(Path(default_memory_dir()).expanduser().parent / "mcp-memory.jsonl")
+    cfg: dict[str, Any] = {"command": entry.runner, "args": args}
+    if env:
+        cfg["env"] = env
+    if entry.trust:
+        cfg["trust"] = list(entry.trust)
+    if entry.network:
+        cfg["network"] = True
+    return cfg
+
+
+def rows() -> list[dict[str, Any]]:
+    """The catalogue for display: name, what it does, its runner and whether that runner is here."""
+    return [{"name": e.name, "what": e.what, "runner": e.runner, "ready": not missing_runner(e),
+             "needs": e.needs, "network": e.network, "readme": e.readme} for e in CATALOGUE.values()]
+
+
+def offline() -> bool:
+    return os.environ.get("APEX_OFFLINE", "").strip() not in ("", "0")

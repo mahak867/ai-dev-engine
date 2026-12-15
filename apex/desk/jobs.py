@@ -99,6 +99,15 @@ def result_lines(lines: list[str], limit: int = 40) -> list[str]:
     return out[-limit:]
 
 
+def tool_output(lines: list[str], limit: int = 8000) -> str:
+    """A slash command's whole output (/tools, /log, ...) as one block, its columns kept: unlike
+    :func:`result_lines`, nothing is taken for an agent's progress line ("memory  A knowledge graph"
+    is a row of /tools, not the Memory agent)."""
+    out = [_ANSI.sub("", raw).rstrip() for raw in lines if not raw.startswith(ASK_MARK)]
+    text = "\n".join(out).strip("\n")
+    return text if len(text) <= limit else "…\n" + text[-limit:]
+
+
 class Job:
     """One running command. Read ``events`` from the UI thread; it never blocks."""
 
