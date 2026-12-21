@@ -226,7 +226,10 @@ def test_a_skill_file_outside_the_folder_or_with_a_secret_is_not_read(repo, tmp_
                     files={"secret.md": "OPENAI_API_KEY=sk-" + "a" * 40})
     outside = tmp_path / "outside.md"
     outside.write_text("private")
-    (d / "link.md").symlink_to(outside)
+    try:
+        (d / "link.md").symlink_to(outside)
+    except OSError:                 # Windows without Developer Mode can't make links; the rest still holds
+        pass
     skill = skills.discover(repo)["notes"]
     assert "link.md" not in skill.files
     with pytest.raises(ValueError):
