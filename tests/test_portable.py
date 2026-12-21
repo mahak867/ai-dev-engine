@@ -418,6 +418,7 @@ class TestLocalBudget:
 
     def test_exhausted_error_says_what_each_model_said(self, monkeypatch):
         import pytest
+
         from apex.ai import provider
         monkeypatch.setattr(provider.LLMProvider, "_resolve_cascade", lambda self, m=None: ["local/auto"])
 
