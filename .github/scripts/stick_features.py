@@ -18,7 +18,10 @@ stick = Path(sys.argv[1]).resolve()
 win = os.name == "nt"
 launcher = stick / ("Start APEX (Windows).bat" if win else "start-apex.sh")
 py = stick / "runtime" / ("win-x64/python/python.exe" if win else "linux-x64/python/bin/python3")
-work = Path(tempfile.mkdtemp(prefix="apex-stick-"))
+# Not the system temp folder: on Windows that is inside AppData, which APEX refuses to read
+# or change on purpose. A plain folder next to where the test runs, like a user's own folder.
+(Path.cwd() / "stick-test-work").mkdir(exist_ok=True)
+work = Path(tempfile.mkdtemp(prefix="apex-stick-", dir=Path.cwd() / "stick-test-work"))
 
 
 def apex(*args: str, timeout: int = 600) -> tuple[int, str]:
