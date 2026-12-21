@@ -386,3 +386,45 @@ def test_fonts_css_points_at_files_on_the_stick():
     out, files = prepare.localize_fonts_css(css)
     assert [n for _, n in files] == ["PixelifySans-400-latin-ext.woff2", "IBMPlexMono-500-latin.woff2"]
     assert "gstatic" not in out and "url(IBMPlexMono-500-latin.woff2)" in out
+
+
+class TestLocalBudget:
+    def test_reply_budget_fits_beside_the_prompt_in_the_slot(self):
+        from apex.ai import provider
+        msgs = [{"role": "user", "content": "x" * 4000}]
+        assert provider.local_budget(msgs, 3000, 0) == 3000          # unknown slot size: as asked
+        small = provider.local_budget(msgs, 3000, 2048)
+        assert 128 <= small < 2048 - 1000
+        assert provider.local_budget(msgs, 3000, 16384) == 3000
+
+    def test_local_reads_the_slot_size_and_retries_smaller_on_400(self, monkeypatch):
+        from apex.ai import provider
+        base = "http://127.0.0.1:59998/v1"
+        monkeypatch.setenv("APEX_LOCAL_URL", base)
+        monkeypatch.setattr(provider, "local_available", lambda b=None, ttl=10.0: True)
+        provider._local_ctx[base] = 2048
+        asked = []
+
+        def fake(self, url, key, model_id, messages, max_tokens, stream, **kw):
+            asked.append(max_tokens)
+            if len(asked) == 1:
+                raise RuntimeError("local failed: HTTP 400: the request exceeds the available context size")
+            return "ok"
+        monkeypatch.setattr(provider.LLMProvider, "_openai_compat", fake)
+        out = provider.LLMProvider()._local("local/auto", [{"role": "user", "content": "hi"}], 3000, False)
+        assert out == "ok"
+        assert asked[0] < 2048 and asked[1] < asked[0]
+        provider._local_ctx.pop(base, None)
+
+    def test_exhausted_error_says_what_each_model_said(self, monkeypatch):
+        import pytest
+
+        from apex.ai import provider
+        monkeypatch.setattr(provider.LLMProvider, "_resolve_cascade", lambda self, m=None: ["local/auto"])
+
+        def boom(self, model, messages, max_tokens, stream):
+            raise RuntimeError("local failed: HTTP 400: too long")
+        monkeypatch.setattr(provider.LLMProvider, "_call", boom)
+        with pytest.raises(RuntimeError) as e:
+            provider.LLMProvider().complete([{"role": "user", "content": "hi"}])
+        assert "HTTP 400: too long" in str(e.value)

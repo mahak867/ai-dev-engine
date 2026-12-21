@@ -291,6 +291,35 @@ def local_available(base: str | None = None, ttl: float = 10.0) -> bool:
     return ok
 
 
+_local_ctx: dict[str, int] = {}
+
+
+def local_ctx(base: str) -> int:
+    """The context window of one request slot on the llama.cpp server at ``base`` (0 if unknown).
+    llama-server splits ``-c`` between its parallel slots, so this can be well under ``-c``."""
+    if base in _local_ctx:
+        return _local_ctx[base]
+    n = 0
+    root = base[:-3] if base.endswith("/v1") else base
+    try:
+        r = requests.get(f"{root}/props", timeout=2)
+        if r.ok:
+            data = r.json()
+            n = int((data.get("default_generation_settings") or {}).get("n_ctx") or data.get("n_ctx") or 0)
+    except (requests.RequestException, ValueError, TypeError):
+        n = 0
+    _local_ctx[base] = n
+    return n
+
+
+def local_budget(messages: list[dict], max_tokens: int, n_ctx: int) -> int:
+    """A reply budget that fits next to the prompt in a slot of ``n_ctx`` tokens."""
+    if n_ctx <= 0:
+        return max_tokens
+    prompt = int(telemetry.estimate_tokens(messages) * 1.2) + 64
+    return max(128, min(max_tokens, n_ctx - prompt))
+
+
 def runtime_summary() -> dict[str, Any]:
     """What this process can talk to right now — shown in the dashboard and `apex doctor`."""
     cloud = [name for name, var in (("Qwen", "QWEN_API_KEY"), ("Groq", "GROQ_API_KEY"),
@@ -426,6 +455,15 @@ class _RateLimited(Exception):
     """HTTP 429 on a key that has a spare: switch keys instead of waiting."""
 
 
+def _exhausted(errors: list[str]) -> str:
+    msg = ("All providers exhausted — set GROQ_API_KEY, QWEN_API_KEY or HF_TOKEN, start "
+           "Ollama or the local model (APEX USB launcher / APEX_LOCAL_URL), "
+           "or pin one with APEX_MODEL (e.g. openai/gpt-4o-mini with OPENAI_API_KEY).")
+    if errors:
+        msg += "\nWhat each model said:\n  " + "\n  ".join(errors[-4:])
+    return msg
+
+
 class LLMProvider:
     """Unified LLM interface — Qwen-first cascade with Groq fallback."""
 
@@ -440,6 +478,7 @@ class LLMProvider:
 
     # ── Public API ─────────────────────────────────────────────────────────────
     def complete(self, messages: list[dict], max_tokens: int = 8192) -> str:
+        errors: list[str] = []
         for model in self._resolve_cascade(messages):
             self._usage.value = None
             t0 = time.time()
@@ -447,6 +486,7 @@ class LLMProvider:
                 out = self._call(model, messages, max_tokens, stream=False)
             except Exception as e:
                 log.warning(f"[{model}] failed: {e}, trying next...")
+                errors.append(f"{model}: {str(e)[:200]}")
                 if not isinstance(e, KeyError) and "not set" not in str(e) and "not running" not in str(e):
                     telemetry.record(model, 0, 0, time.time() - t0, ok=False)
                 continue
@@ -461,9 +501,7 @@ class LLMProvider:
                 time.time() - t0, estimated=estimated,
             )
             return out
-        raise RuntimeError("All providers exhausted — set GROQ_API_KEY, QWEN_API_KEY or HF_TOKEN, start "
-                           "Ollama or the local model (APEX USB launcher / APEX_LOCAL_URL), "
-                           "or pin one with APEX_MODEL (e.g. openai/gpt-4o-mini with OPENAI_API_KEY).")
+        raise RuntimeError(_exhausted(errors))
 
     def stream(self, messages: list[dict], max_tokens: int = 8192) -> Iterator[str]:
         """Yield tokens. Falls back to the next model only if nothing was sent yet,
@@ -626,14 +664,25 @@ class LLMProvider:
             base = local_fast_url()
         if not local_available(base):
             raise RuntimeError(f"local model not running at {base} (start it with the APEX USB launcher)")
-        # Small local models have small context windows; keep the reply budget sane.
+        # Small local models have small context windows: ask for no more reply than fits
+        # beside the prompt in the server's slot, or llama-server turns the request away.
         budget = min(max_tokens, int(os.getenv("APEX_LOCAL_MAX_TOKENS", "4096")))
-        return self._openai_compat(f"{base}/chat/completions", "local", os.getenv("APEX_LOCAL_MODEL", "local"),
-                                   messages, budget, stream,
-                                   timeout=float(os.getenv("APEX_LOCAL_TIMEOUT", "900")), retries=1,
-                                   # Reuse the work already done on the same opening text: a review
-                                   # round or a follow-up question skips re-reading what came before.
-                                   extra_body={"cache_prompt": True})
+        budget = local_budget(messages, budget, local_ctx(base))
+
+        def call(n):
+            return self._openai_compat(f"{base}/chat/completions", "local", os.getenv("APEX_LOCAL_MODEL", "local"),
+                                       messages, n, stream,
+                                       timeout=float(os.getenv("APEX_LOCAL_TIMEOUT", "900")), retries=1,
+                                       # Reuse the work already done on the same opening text: a review
+                                       # round or a follow-up question skips re-reading what came before.
+                                       extra_body={"cache_prompt": True})
+        try:
+            return call(budget)
+        except RuntimeError as e:
+            if "HTTP 400" not in str(e) or budget <= 256:
+                raise
+            log.warning(f"local model turned away {budget} tokens ({str(e)[:120]}); retrying with {budget // 3}")
+            return call(max(128, budget // 3))
 
     # ── Ollama (FREE / local) ──────────────────────────────────────────────────
     def _ollama(self, model, messages, max_tokens, stream):
