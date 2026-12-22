@@ -25,6 +25,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from apex import security
 
@@ -39,7 +40,7 @@ class Skill:
     kind: str          # ask | job
     body: str
     source: str        # repo | personal | a SKILL.md skill's source (builtin, claude, ...)
-    agent_skill: object = None     # the SKILL.md skill behind this command, if it is one
+    agent_skill: Any = None     # the SKILL.md skill behind this command, if it is one
 
     def prompt(self, args: str = "") -> str:
         args = " ".join(args.split())

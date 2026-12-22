@@ -66,7 +66,7 @@ def substitute(skill: AgentSkill, text: str, args: str = "") -> str:
                       else m.group(0), text)
         for i, name in enumerate(skill.arguments):
             if i < len(words) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
-                text = re.sub(rf"\${re.escape(name)}(?![A-Za-z0-9_])", lambda _m, w=words[i]: w, text)
+                text = re.sub(rf"\${re.escape(name)}(?![A-Za-z0-9_])", words[i].replace("\\", "\\\\"), text)
     if args and not had:
         text = f"{text}\n\nARGUMENTS: {args}"
     return text
