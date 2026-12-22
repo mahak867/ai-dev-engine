@@ -53,8 +53,12 @@ jobs:
           else
             echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
+      # pytest runs every task's hidden tests. Without it each test run exits "No module named
+      # pytest" and every task fails, which is what made 15-22 Dec score 0/10.
       - if: steps.key.outputs.ok == 'true'
-        run: pip install -e ".[eval]"
+        run: |
+          pip install -e ".[eval]" "pytest>=8.0"
+          python -m pytest --version
       - name: Fetch the score history
         if: steps.key.outputs.ok == 'true'
         run: |
@@ -68,21 +72,29 @@ jobs:
         run: |
           python -m apex.evals.personal --model "$MODEL" --pause "$PAUSE" \
             --json personal.json --history history/personal.jsonl --commit "$GITHUB_SHA"
+      # swebench 5.x only grades datasets with a prebuilt image per issue (SWE-bench Lite has
+      # none) and crashed with KeyError: 'image' every night, so pin the 4.x harness.
       - name: SWE-bench Lite
-        if: steps.key.outputs.ok == 'true' && env.SWE_COUNT != '0'
+        if: steps.key.outputs.ok == 'true' && env.SWE_COUNT != '0' && !cancelled()
         continue-on-error: true
         run: |
-          pip install swebench datasets
+          pip install "swebench>=4,<5" datasets
           python -m apex.evals.swebench_lite --model "$MODEL" --count "$SWE_COUNT" \
-            --pause "$PAUSE" --json swe.json
-          python - <<'PY'
-          import json, os, time
-          s = json.load(open("swe.json"))
-          entry = {"date": time.strftime("%Y-%m-%d"), "commit": os.environ["GITHUB_SHA"][:7],
-                   "model": s["model"], "n": s["n"], "resolved": s["resolved"], "tasks": s["tasks"]}
-          with open("history/swebench.jsonl", "a") as f:
-              f.write(json.dumps(entry) + "\n")
-          PY
+            --pause "$PAUSE" --json swe.json --history history/swebench.jsonl --commit "$GITHUB_SHA"
+      - name: Keep the raw results
+        if: steps.key.outputs.ok == 'true' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-eval-${{ github.run_id }}
+          path: |
+            personal.json
+            swe.json
+            apex-predictions.jsonl
+            apex.nightly*.json
+            logs/run_evaluation/**/report.json
+            logs/run_evaluation/**/test_output.txt
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Save the score history
         if: steps.key.outputs.ok == 'true' && always()
         run: |

@@ -6,10 +6,17 @@
 Each task gets a fresh copy of its repo. APEX's job runner (Planner, Coder, Reviewer) proposes
 the change from the instruction alone, the change is written, and then the task's hidden tests
 run. Scoring asks no model: a task passes when its hidden tests pass.
+
+A task only counts as failed when its hidden tests ran and failed. When the tests could not run
+at all (pytest missing, nothing collected, a usage error) that is a fault in the grader, not in
+APEX: the task is marked ``grader_error``, the night is not added to the history, and the command
+exits non-zero so the workflow shows red instead of recording a false 0%. A task whose model calls
+the provider refused outright (rate limits) is tried once more after a longer pause.
 """
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import subprocess
@@ -35,6 +42,25 @@ class TaskResult:
     models: dict = field(default_factory=dict)
 
 
+class GraderError(RuntimeError):
+    """The hidden tests could not be run, so the task says nothing about APEX."""
+
+
+# pytest exit codes that mean the run itself went wrong: 3 internal error, 4 usage error,
+# 5 no tests collected. 1 (tests failed) and 2 (interrupted, which includes an import error in
+# the code under test) are honest failures of the task.
+GRADER_EXIT_CODES = {3, 4, 5}
+REFUSED_STATUSES = {"error"}
+RETRY_PAUSE = 60.0
+
+
+def preflight() -> None:
+    """Fail fast when the grader can't work: the hidden tests need pytest in this Python."""
+    if importlib.util.find_spec("pytest") is None:
+        raise GraderError(f"pytest is not installed for {sys.executable}, so no hidden test can run. "
+                          "Install it (pip install pytest) before running the personal eval.")
+
+
 def write_repo(task: dict, root: Path) -> None:
     for rel, text in task["files"].items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -53,12 +79,31 @@ def hidden_tests(task: dict, root: Path, timeout: int = 120) -> tuple[bool, str]
                            cwd=root, capture_output=True, text=True, timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         return False, "hidden tests timed out"
-    return r.returncode == 0, (r.stdout + r.stderr)[-1500:]
+    tail = (r.stdout + r.stderr)[-1500:]
+    if r.returncode in GRADER_EXIT_CODES or "No module named pytest" in tail:
+        raise GraderError(f"hidden tests could not run (pytest exit {r.returncode}): {tail[-400:]}")
+    return r.returncode == 0, tail
 
 
-def run_task(task: dict, model: str, work: Path) -> TaskResult:
+def refused(r: TaskResult) -> bool:
+    """The provider gave nothing back (a crash or rate limit before any token), not a wrong answer."""
+    return r.status in REFUSED_STATUSES and r.tokens == 0
+
+
+def run_task(task: dict, model: str, work: Path, retry_pause: float = RETRY_PAUSE) -> TaskResult:
+    """One task; tried once more, on a fresh copy, when the provider refused the first try."""
+    r = _attempt(task, model, work / task["id"])
+    if refused(r) and retry_pause >= 0:
+        print(f"  ....  {task['id']:<30} provider refused ({r.note[:80]}); retrying in {retry_pause:.0f}s",
+              flush=True)
+        time.sleep(retry_pause)
+        r = _attempt(task, model, work / f"{task['id']}-retry")
+        r.note = ("retried after a refusal. " + r.note)[:300]
+    return r
+
+
+def _attempt(task: dict, model: str, root: Path) -> TaskResult:
     from apex.workspace import jobs
-    root = work / task["id"]
     root.mkdir(parents=True, exist_ok=True)
     write_repo(task, root)
     t0 = time.time()
@@ -72,20 +117,27 @@ def run_task(task: dict, model: str, work: Path) -> TaskResult:
         dest = root / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(text, encoding="utf-8")
-    passed, tail = hidden_tests(task, root)
+    try:
+        passed, tail = hidden_tests(task, root)
+    except GraderError as e:
+        return TaskResult(task["id"], task["kind"], False, "grader_error", seconds,
+                          int((out.usage or {}).get("total_tokens") or 0), note=str(e)[:300])
     tokens = int((out.usage or {}).get("total_tokens") or 0)
     return TaskResult(task["id"], task["kind"], passed, out.status, seconds, tokens,
                       note=out.note[:300], test_tail="" if passed else tail, models=dict(out.models))
 
 
-def run(model: str = "auto", only: list[str] | None = None, pause: float = 0.0) -> list[TaskResult]:
+def run(model: str = "auto", only: list[str] | None = None, pause: float = 0.0,
+        retry_pause: float | None = None) -> list[TaskResult]:
+    preflight()
+    retry_pause = max(RETRY_PAUSE, 3 * pause) if retry_pause is None else retry_pause
     tasks = [t for t in TASKS if not only or t["id"] in only]
     results = []
     with tempfile.TemporaryDirectory(prefix="apex-personal-") as tmp:
         for i, task in enumerate(tasks):
             if i and pause:
                 time.sleep(pause)
-            r = run_task(task, model, Path(tmp))
+            r = run_task(task, model, Path(tmp), retry_pause)
             print(f"  {'PASS' if r.passed else 'FAIL'}  {r.id:<30} {r.seconds:>6.1f}s  {r.tokens:>6} tokens  {r.status}",
                   flush=True)
             results.append(r)
@@ -103,6 +155,8 @@ def summary(results: list[TaskResult], model: str) -> dict:
         "by_kind": {k: f"{sum(r.passed for r in results if r.kind == k)}/{sum(r.kind == k for r in results)}"
                     for k in sorted({r.kind for r in results})},
         "tasks": {r.id: r.passed for r in results},
+        "grader_errors": [r.id for r in results if r.status == "grader_error"],
+        "refused": [r.id for r in results if refused(r)],
     }
 
 
@@ -118,6 +172,11 @@ def markdown(s: dict, results: list[TaskResult], history: list[dict] | None = No
     lines = [f"## Personal eval: {s['passed']}/{s['n']} passed ({s['pass_rate']}%) with `{s['model']}`", "",
              f"{s['seconds']:.0f} s and {s['tokens']:,} tokens in all. By kind: "
              + ", ".join(f"{k} {v}" for k, v in s["by_kind"].items()) + ".", "",
+             *([f"**Not a real score:** the grader could not run the hidden tests for "
+                f"{', '.join(s['grader_errors'])}, so this night was not added to the history.", ""]
+               if s.get("grader_errors") else []),
+             *([f"The provider refused every call (rate limits) for {', '.join(s['refused'])}, "
+                "even after a retry; those count as failed.", ""] if s.get("refused") else []),
              "| Task | Kind | Result | Seconds | Tokens |", "|---|---|---|---|---|"]
     for r in results:
         lines.append(f"| {r.id} | {r.kind} | {'pass' if r.passed else 'fail: ' + r.status} | {r.seconds} | {r.tokens} |")
@@ -142,11 +201,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--history", help="append to this history file (JSON lines)")
     ap.add_argument("--commit", default=os.getenv("GITHUB_SHA", "")[:7])
     args = ap.parse_args(argv)
-    results = run(args.model, args.only, args.pause)
+    try:
+        results = run(args.model, args.only, args.pause)
+    except GraderError as e:
+        print(f"Personal eval not run: {e}", file=sys.stderr)
+        return 2
     s = summary(results, args.model)
     s["date"] = time.strftime("%Y-%m-%d")
     s["commit"] = args.commit
-    history = append_history(Path(args.history), s) if args.history else None
+    history = append_history(Path(args.history), s) if args.history and not s["grader_errors"] else None
     md = markdown(s, results, history)
     print("\n" + md)
     if os.getenv("GITHUB_STEP_SUMMARY"):
@@ -155,6 +218,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         Path(args.json).write_text(json.dumps({"summary": s, "results": [asdict(r) for r in results]}, indent=2),
                                    encoding="utf-8")
+    if s["grader_errors"]:
+        print(f"Grader error on {len(s['grader_errors'])} task(s); the score above is not real.", file=sys.stderr)
+        return 2
     return 0
 
 
