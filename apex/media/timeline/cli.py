@@ -30,6 +30,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     vp.add_argument("items", nargs="+", help="videos/pictures in order (or one .apexcut), then the instruction")
     vp.add_argument("--out", help="output folder (default: apex-out beside the first file)")
     vp.add_argument("--model", default=None)
+    vp.add_argument("--preset", default="", help="a named look or delivery format (apex presets video)")
     vp.add_argument("--no-pictures", action="store_true", help="skip the frame strips and timeline picture")
     vp.add_argument("--format", default="all", choices=("all", *exports.FORMATS), help="export: which file")
     vp.add_argument("--app", choices=video_apps.APPS, help="script: which editor")
@@ -83,6 +84,13 @@ def cmd_video(args: argparse.Namespace) -> None:
     from apex.media.timeline import engine
     ui = _ui()
     files, words = split_items(args.items)
+    if getattr(args, "preset", ""):
+        from apex.media import presets
+        try:
+            words = f"{presets.get(args.preset, 'video').name} preset {words}".strip()
+        except ValueError as e:
+            _fail(str(e))
+            return
     if not files:
         _fail("name a video, a picture or an .apexcut first")
     try:

@@ -71,6 +71,7 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     me.add_argument("--app", choices=("photoshop", "aftereffects"), help="do it in Photoshop or After Effects")
     me.add_argument("--recipe", help="replay a saved app recipe by name")
     me.add_argument("--save-recipe", metavar="NAME", help="keep the app script that worked as a reusable skill")
+    me.add_argument("--preset", default="", help="a named look or format (apex presets photo|video)")
     me.add_argument("--model", default=None)
     me.set_defaults(func=cmd_media_edit)
 
@@ -268,10 +269,13 @@ def cmd_media_edit(args: argparse.Namespace) -> None:
     try:
         if args.app or args.recipe:
             return _app_edit(args, instruction)
-        if not instruction:
-            _fail('say what to change: apex edit photo.jpg "crop to 16:9, brighter"')
-        from apex.media import photo, video
+        from apex.media import photo, presets, video
         is_video = Path(args.target).suffix.lower() in video.VIDEO_EXT
+        if getattr(args, "preset", ""):
+            pre = presets.get(args.preset, "video" if is_video else "photo")
+            instruction = f"{pre.name} preset {instruction}".strip()
+        if not instruction:
+            _fail('say what to change: apex edit photo.jpg "crop to 16:9, brighter" (or --preset NAME)')
         mod = video if is_video else photo
         out = mod.edit(args.target, instruction, out=args.out, model=args.model, dry_run=args.dry_run)
     except SystemExit:

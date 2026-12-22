@@ -79,6 +79,29 @@ names that don't exist yet (`shop-edit.webp`, `shop-edit-2.webp`). Each run is n
 journal first, so `apex undo --all` takes the results away. Secrets files and system, app and
 browser-profile folders are refused, as everywhere in APEX.
 
+## Named presets
+
+Say a preset's name instead of the steps, alone or with more steps after it: `apex media-edit photo.jpg --preset cinematic`,
+`apex oss audio talk.wav --preset podcast`, or just "podcast preset then fade out 3s". `apex oss presets [kind]` lists
+them with what each does.
+
+| Kind | Presets |
+|---|---|
+| photo | web-small, instagram-square, instagram-portrait, story, thumbnail, punchy, soft, product-shot, print-300, cinematic, golden-hour, film-fade, moody, bw-classic, bleach-bypass, portrait-retouch, high-key |
+| video | youtube-1080, youtube-4k, reel, instagram-feed, square, vlog, podcast-video, cinematic-grade, teal-orange, vintage, moody, bw, highlight-reel |
+| raw | natural, landscape, portrait, night, bw-film, vintage, archive-tiff, web-2048 |
+| audio | podcast, voiceover, audiobook, music-streaming, broadcast, interview-cleanup, phone-call |
+| vector | web-svg, print-pdf, png-2x, icon-set, favicon, social-card, eps-print |
+| layout | a4-report, letter-report, newsletter, magazine, a5-booklet, poster-a3, slides-a4 |
+
+What each app now does from plain words:
+
+- **Inkscape:** export to SVG, PDF, PNG, EPS; set size or DPI; text to paths; one object by its id ("only the object logo"); a whole icon set in one go.
+- **RawTherapee / darktable:** exposure, contrast, saturation, white balance, sharpening, noise reduction, lens correction, dehaze, local contrast, vignette; JPEG, PNG or 16-bit TIFF.
+- **Audacity / ffmpeg:** trim, fades, denoise, rumble cut, low-pass, bass and treble, de-ess, compress, limit to a peak, loudness in LUFS, mono, sample rate.
+- **Scribus:** paper (A3, A4, A5, Letter), columns, font size, landscape, from the layout presets.
+- **Video (Kdenlive, Shotcut, Blender, or the built-in timeline):** every timeline step, plus the video presets for YouTube, reels, podcasts and looks.
+
 ## Photoshop and After Effects
 
 ```

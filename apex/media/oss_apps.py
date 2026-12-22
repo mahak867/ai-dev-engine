@@ -201,6 +201,26 @@ def run(prepared: dict[str, Any], confirmed: bool, timeout: int = 1800) -> str:
 
 # ── Illustrator -> Inkscape ──────────────────────────────────────────────────
 VECTOR_IN = {".svg", ".svgz", ".pdf", ".ai", ".eps", ".emf", ".wmf"}
+def _with_preset(kind: str, instruction: str, given: Any, parse: Any) -> tuple[Any, list[str]]:
+    """(the settings to use, notes): given ones, else a named preset plus any words after it, else the words."""
+    import copy
+
+    from apex.media import presets
+    if given is not None:
+        return copy.deepcopy(given), []
+    pre, rest = presets.split(kind, instruction)
+    if pre is None:
+        return parse(instruction), []
+    data = copy.deepcopy(pre.data)
+    extra = parse(rest) if rest else ([] if isinstance(data, list) else {})
+    if isinstance(data, list):
+        data += [st for st in extra if st["op"] not in {d["op"] for d in data}]
+    else:
+        extra.pop("format", None) if "format" not in rest.lower() else None
+        data.update(extra)
+    return data, [f"preset {pre.name}: {pre.what}" + (f", plus: {rest}" if rest else "")]
+
+
 VECTOR_OUT = ("png", "pdf", "svg", "eps", "ps", "emf", "wmf")
 
 
@@ -223,6 +243,12 @@ def vector_plan(instruction: str) -> dict[str, Any]:
         plan["plain"] = True
     if m := re.search(r"(white|black|transparent) background", s):
         plan["background"] = m.group(1)
+    if m := re.search(r"(?:only|just) (?:the )?(?:object|layer|group|id)\s+[\"']?([\w:.-]+)", s):
+        plan["export_id"] = m.group(1)
+    if m := re.search(r"(?:icons?|sizes?|favicons?)\b[^0-9]{0,20}((?:\d{2,4}\s*(?:px)?\s*(?:,|and|\s)\s*)+\d{2,4})", s):
+        sizes = sorted({int(n) for n in re.findall(r"\d{2,4}", m.group(1))})
+        if len(sizes) > 1:
+            plan["sizes"] = sizes
     return plan
 
 
@@ -240,6 +266,8 @@ def inkscape_argv(exe: str, src: Path, out: Path, plan: dict[str, Any]) -> list[
         argv.append("--export-text-to-path")
     if plan.get("plain"):
         argv.append("--export-plain-svg")
+    if plan.get("export_id"):
+        argv += [f"--export-id={plan['export_id']}", "--export-id-only"]
     bg = plan.get("background")
     if bg in ("white", "black"):
         argv += [f"--export-background={bg}", "--export-background-opacity=1"]
@@ -248,7 +276,8 @@ def inkscape_argv(exe: str, src: Path, out: Path, plan: dict[str, Any]) -> list[
     return argv
 
 
-def prepare_vector(src: str | Path, instruction: str, out_dir: str | Path) -> dict[str, Any]:
+def prepare_vector(src: str | Path, instruction: str, out_dir: str | Path,
+                   plan: dict[str, Any] | None = None) -> dict[str, Any]:
     """Inkscape commands for one vector file or a folder of them."""
     p = Path(src).resolve()
     files = sorted(f for f in p.iterdir() if f.suffix.lower() in VECTOR_IN) if p.is_dir() else [p]
@@ -258,20 +287,23 @@ def prepare_vector(src: str | Path, instruction: str, out_dir: str | Path) -> di
         raise ValueError(f"no vector files ({', '.join(sorted(VECTOR_IN))}) in {p}")
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    plan = vector_plan(instruction)
+    plan, preset_note = _with_preset("vector", instruction, plan, vector_plan)
     out = out.resolve()
     exe = find("inkscape")
     cmds, outs = [], []
     for f in files:
-        dest = _unique(out, f.stem, "." + plan["format"])
-        outs.append(dest)
-        cmds.append(inkscape_argv(exe, f, dest, plan))
+        for size in plan.get("sizes") or [None]:
+            one = {**plan, "width": size, "height": None} if size else plan
+            dest = _unique(out, f.stem + (f"-{size}" if size else ""), "." + plan["format"])
+            outs.append(dest)
+            cmds.append(inkscape_argv(exe, f, dest, one))
     notes = []
     if any(f.suffix.lower() == ".ai" for f in files):
         notes.append("Inkscape opens .ai files saved with PDF compatibility (Illustrator's default); "
                      "older .ai files need Illustrator")
     if any(f.suffix.lower() in (".eps", ".ps") for f in files) or plan["format"] in ("eps", "ps"):
         notes.append("EPS/PS needs Ghostscript installed beside Inkscape")
+    notes += preset_note
     script = out / "apex-inkscape.json"
     text = json.dumps({"plan": plan, "commands": cmds}, indent=2)
     script.write_text(text, encoding="utf-8")
@@ -403,8 +435,13 @@ def layout_text(md: str) -> tuple[str, str, list[tuple[int, int]]]:
 
 def prepare_layout(text_file: str | Path, out_dir: str | Path, images: list[str] | None = None,
                    title: str = "", paper: str = "a4", columns: int = 1, font_size: float = 11,
-                   landscape: bool = False, name: str = "") -> dict[str, Any]:
+                   landscape: bool = False, name: str = "", preset: str = "") -> dict[str, Any]:
     """A Scribus script that lays out the text (and pictures) and exports a PDF plus the .sla."""
+    if preset:
+        from apex.media import presets
+        kw = presets.get(preset, "layout").data
+        paper, columns, font_size = kw.get("paper", paper), kw.get("columns", columns), kw.get("font_size", font_size)
+        landscape = kw.get("landscape", landscape)
     src = Path(text_file).resolve()
     md = src.read_text(encoding="utf-8", errors="replace")
     head, body, spans = layout_text(md)
@@ -482,6 +519,15 @@ def develop_plan(instruction: str) -> dict[str, Any]:
         p["sharpen"] = 250 if "more" in s else 180
     if re.search(r"denoise|noise|grain", s):
         p["denoise"] = 40 if re.search(r"high iso|very noisy|lots of noise", s) else 25
+    if re.search(r"lens (?:correction|profile|fix)|(?:fix|correct) (?:the )?(?:lens|distortion|vignetting|"
+                 r"chromatic aberration)|chromatic aberration", s):
+        p["lens"] = True
+    if re.search(r"dehaze|remove (?:the )?haze|haz[ey]", s):
+        p["dehaze"] = 40 if re.search(r"strong|a lot|heavy", s) else 25
+    if re.search(r"clarity|local contrast|structure|texture", s):
+        p["local_contrast"] = 40 if "more" in s else 25
+    if re.search(r"(?:add|with) (?:an? )?vignette|darken (?:the )?(?:corners|edges)", s):
+        p["vignette"] = 30
     if m := re.search(r"(\d{3,5})\s*(?:px|pixels?)\s*(?:wide|long edge)|resize to (\d{3,5})", s):
         p["width"] = int(m.group(1) or m.group(2))
     p["format"] = "tif" if re.search(r"\btiff?\b|16.?bit", s) else ("png" if re.search(r"\bpng\b", s) else "jpg")
@@ -516,6 +562,16 @@ def pp3(plan: dict[str, Any]) -> str:
     if "denoise" in plan:
         sec["Directional Pyramid Denoising"] = {"Enabled": "true", "Luma": plan["denoise"],
                                                 "Chroma": plan["denoise"]}
+    if plan.get("lens"):
+        sec["LensProfile"] = {"LcMode": "lfauto", "UseDistortion": "true", "UseVignette": "true", "UseCA": "true"}
+    if plan.get("dehaze"):
+        sec["Dehaze"] = {"Enabled": "true", "Strength": plan["dehaze"]}
+    if plan.get("local_contrast"):
+        sec["Local Contrast"] = {"Enabled": "true", "Radius": 80, "Amount": round(plan["local_contrast"] / 100, 2),
+                                 "Darkness": 1, "Lightness": 1}
+    if plan.get("vignette"):
+        sec["PCVignette"] = {"Enabled": "true", "Strength": round(plan["vignette"] / 10, 1), "Feather": 50,
+                             "Roundness": 50}
     if plan.get("width"):
         sec["Resize"] = {"Enabled": "true", "AppliesTo": "Cropped area", "Method": "Lanczos",
                          "DataSpecified": 1, "Width": plan["width"], "Height": plan["width"], "AllowUpscaling": "false"}
@@ -537,18 +593,19 @@ def _raw_files(src: Path) -> list[Path]:
 
 
 def prepare_raw(src: str | Path, instruction: str, out_dir: str | Path, app: str = "rawtherapee",
-                style: str = "", quality: int = 92) -> dict[str, Any]:
+                style: str = "", quality: int = 92, plan: dict[str, Any] | None = None) -> dict[str, Any]:
     """Develop raws (or photos) the way Lightroom would, with RawTherapee or darktable."""
     if app not in ("rawtherapee", "darktable"):
         raise ValueError("app is rawtherapee or darktable")
     files = _raw_files(Path(src).resolve())
     out = Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    plan = develop_plan(instruction)
+    plan, preset_note = _with_preset("raw", instruction, plan, develop_plan)
+    plan.setdefault("format", "jpg")
     ext = "." + plan["format"]
     outs = [_unique(out, f.stem, ext) for f in files]
     exe = find(app)
-    notes: list[str] = []
+    notes: list[str] = list(preset_note)
     if app == "rawtherapee":
         prof = _unique(out, "apex-develop", ".pp3")
         text = pp3(plan)
@@ -611,14 +668,35 @@ def audio_plan(instruction: str) -> list[dict[str, Any]]:
     """Audio steps from plain words, in the order a sound editor would do them."""
     s = instruction.lower()
     steps: list[dict[str, Any]] = []
+    limit = None
+    if m := re.search(r"limit(?:er|ing)?(?: (?:the )?peaks?)?(?: (?:to|at))?\s*(-\d+(?:\.\d+)?)\s*db", s):
+        limit = float(m.group(1))
+        s = s[:m.start()] + s[m.end():]
+    elif re.search(r"\blimiter\b|limit (?:the )?peaks", s):
+        limit = -1.0
+    peak = None
+    if m := re.search(r"(-\d+(?:\.\d+)?)\s*db(?:tp)? (?:true )?peak|peaks? (?:at|of|to) (-\d+(?:\.\d+)?)\s*db", s):
+        peak = float(m.group(1) or m.group(2))
+        s = s[:m.start()] + s[m.end():]
     if m := re.search(rf"(?:trim|cut|keep)\s+(?:from\s+)?{_TS}\s*(?:s|sec|seconds)?\s*(?:to|-|until)\s*{_TS}", s):
         steps.append({"op": "trim", "start": _secs(m.group(1)), "end": _secs(m.group(2))})
     if re.search(r"rumble|hum|low.?cut|high.?pass", s):
         steps.append({"op": "highpass", "hz": 80})
+    if m := re.search(r"low.?pass(?: at)?\s*(\d+(?:\.\d+)?)?\s*(k?hz)?|cut (?:the )?highs", s):
+        hz = float(m.group(1)) * (1000 if (m.group(2) or "") == "khz" else 1) if m.group(1) else 12000
+        steps.append({"op": "lowpass", "hz": int(hz)})
     if re.search(r"denoise|noise|hiss|background sound|clean (?:it )?up", s):
         steps.append({"op": "denoise", "strength": 20 if re.search(r"strong|a lot|heavy", s) else 12})
     if re.search(r"(?:remove|cut|shorten|trim) (?:the )?(?:long )?(?:silences?|pauses?|gaps?)", s):
         steps.append({"op": "silence", "db": -45, "min": 0.6})
+    bass = 3 if re.search(r"more bass|bass boost|warmer voice|warm (?:up )?(?:the )?voice|fuller", s) else (
+        -3 if re.search(r"less bass|thinner|reduce (?:the )?(?:bass|boom)|boomy", s) else 0)
+    treble = 3 if re.search(r"more treble|brighter voice|crisper|more presence|more clarity", s) else (
+        -3 if re.search(r"less treble|less harsh|darker voice|reduce (?:the )?(?:treble|harshness)", s) else 0)
+    if bass or treble:
+        steps.append({"op": "eq", "bass": bass, "treble": treble})
+    if re.search(r"de-?ess|sibilan|harsh s(?:'s|es)?\b", s):
+        steps.append({"op": "deess"})
     if re.search(r"compress|even(?:ly)? (?:out )?(?:the )?(?:volume|levels)|level out", s):
         steps.append({"op": "compress"})
     if m := re.search(r"([+-]?\d+(?:\.\d+)?)\s*db\b(?! peak)", s):
@@ -635,7 +713,13 @@ def audio_plan(instruction: str) -> list[dict[str, Any]]:
     elif re.search(r"podcast|normali[sz]e|broadcast|loudness", s):
         lufs = -16.0
     if lufs is not None:
-        steps.append({"op": "loudness", "lufs": lufs})
+        steps.append({"op": "loudness", "lufs": lufs, **({"peak": peak} if peak is not None else {})})
+    if limit is not None:
+        steps.append({"op": "limiter", "db": limit})
+    if re.search(r"\bmono\b", s):
+        steps.append({"op": "mono"})
+    if m := re.search(r"(\d{2}(?:\.\d)?)\s*khz", s):
+        steps.append({"op": "rate", "hz": int(float(m.group(1)) * 1000)})
     if m := re.search(rf"fade[ -]?in(?: (?:of|over))?\s*{_TS}?", s):
         steps.append({"op": "fade_in", "seconds": _secs(m.group(1)) if m.group(1) else 2.0})
     if m := re.search(rf"fade[ -]?out(?: (?:of|over))?\s*{_TS}?", s):
@@ -664,6 +748,17 @@ def ffmpeg_audio_filters(steps: list[dict[str, Any]], duration: float) -> tuple[
             length = max(0.0, st["end"] - st["start"])
         elif op == "highpass":
             chain.append(f"highpass=f={st['hz']}")
+        elif op == "lowpass":
+            chain.append(f"lowpass=f={st['hz']}")
+        elif op == "eq":
+            if st.get("bass"):
+                chain.append(f"bass=g={st['bass']:g}:f=110")
+            if st.get("treble"):
+                chain.append(f"treble=g={st['treble']:g}:f=4000")
+        elif op == "deess":
+            chain.append("deesser=i=0.4")
+        elif op == "limiter":
+            chain.append(f"alimiter=limit={10 ** (st['db'] / 20):.4f}:level=disabled")
         elif op == "denoise":
             chain.append(f"afftdn=nr={st['strength']}:nf=-25")
         elif op == "silence":
@@ -675,7 +770,7 @@ def ffmpeg_audio_filters(steps: list[dict[str, Any]], duration: float) -> tuple[
         elif op == "gain":
             chain.append(f"volume={st['db']:g}dB")
         elif op == "loudness":
-            chain.append(f"loudnorm=I={st['lufs']:g}:TP=-1.5:LRA=11")
+            chain.append(f"loudnorm=I={st['lufs']:g}:TP={st.get('peak', -1.5):g}:LRA=11")
         elif op == "fade_in":
             chain.append(f"afade=t=in:st=0:d={st['seconds']:g}")
         elif op == "fade_out":
@@ -687,11 +782,23 @@ def ffmpeg_audio_filters(steps: list[dict[str, Any]], duration: float) -> tuple[
     return pre, chain
 
 
-def audio_ffmpeg(src: str | Path, instruction: str, out_dir: str | Path, dry_run: bool = False) -> dict[str, Any]:
+def ffmpeg_audio_output(steps: list[dict[str, Any]]) -> list[str]:
+    """Output options the steps ask for: channels and sample rate."""
+    args: list[str] = []
+    for st in steps:
+        if st["op"] == "mono":
+            args += ["-ac", "1"]
+        elif st["op"] == "rate":
+            args += ["-ar", str(st["hz"])]
+    return args
+
+
+def audio_ffmpeg(src: str | Path, instruction: str, out_dir: str | Path, dry_run: bool = False,
+                 steps: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Audition-style clean-up with ffmpeg, straight away (only ever writes a new file)."""
     from apex.media import video
     p = Path(src)
-    steps = audio_plan(instruction)
+    steps, preset_note = _with_preset("audio", instruction, steps, audio_plan)
     fmt = audio_format(instruction, p)
     if not steps and fmt == p.suffix.lower().lstrip("."):
         raise ValueError("I couldn't find an audio step in that; try e.g. 'denoise, normalize for podcast, "
@@ -706,8 +813,10 @@ def audio_ffmpeg(src: str | Path, instruction: str, out_dir: str | Path, dry_run
         except video.VideoError:
             duration = 0.0
     pre, chain = ffmpeg_audio_filters(steps, duration)
-    args = [*pre, "-i", str(p), "-vn"] + (["-af", ",".join(chain)] if chain else []) + [str(dest)]
-    res = {"backend": "ffmpeg", "steps": steps, "format": fmt, "command": ["ffmpeg", *args], "file": str(dest)}
+    args = [*pre, "-i", str(p), "-vn"] + (["-af", ",".join(chain)] if chain else []) + \
+        ffmpeg_audio_output(steps) + [str(dest)]
+    res = {"backend": "ffmpeg", "steps": steps, "format": fmt, "command": ["ffmpeg", *args], "file": str(dest),
+           "notes": preset_note}
     if dry_run:
         return {**res, "file": None, "dry_run": True}
     video.run_ffmpeg(args)
@@ -737,6 +846,20 @@ def audacity_commands(src: Path, steps: list[dict[str, Any]], dest: Path) -> tup
                      "SelectAll:", "Align_StartToZero:"]
         elif op == "highpass":
             cmds += ["SelectAll:", f"High-passFilter: frequency={st['hz']} rolloff=\"dB12\""]
+        elif op == "lowpass":
+            cmds += ["SelectAll:", f"Low-passFilter: frequency={st['hz']} rolloff=\"dB12\""]
+        elif op == "eq":
+            cmds += ["SelectAll:", f"BassAndTreble: Bass={st.get('bass', 0):g} Treble={st.get('treble', 0):g} "
+                                   "Gain=0 Link=0"]
+        elif op == "deess":
+            notes.append("Audacity has no built-in de-esser, so de-essing was left out (ffmpeg does it)")
+        elif op == "limiter":
+            cmds += ["SelectAll:", f"Limiter: type=\"SoftLimit\" gain-L=0 gain-R=0 thresh={st['db']:g} "
+                                   "hold=10 makeup=\"No\""]
+        elif op == "mono":
+            cmds += ["SelectAll:", "StereoToMono:"]
+        elif op == "rate":
+            cmds += [f"SetProject: Rate={st['hz']}"]
         elif op == "denoise":
             notes.append("Audacity's Noise Reduction needs a noise sample picked by ear, so it was left out "
                          "(run the same words without --app audacity to denoise with ffmpeg)")
@@ -753,7 +876,8 @@ def audacity_commands(src: Path, steps: list[dict[str, Any]], dest: Path) -> tup
             cmds += [f"Select: Start=0 End={st['seconds']:g} RelativeTo=ProjectStart", "FadeIn:"]
         elif op == "fade_out":
             cmds += [f"Select: Start=-{st['seconds']:g} End=0 RelativeTo=ProjectEnd", "FadeOut:"]
-    cmds += ["SelectAll:", f"Export2: Filename={_q(dest)} NumChannels=2", "SelectAll:", "RemoveTracks:"]
+    channels = 1 if any(st["op"] == "mono" for st in steps) else 2
+    cmds += ["SelectAll:", f"Export2: Filename={_q(dest)} NumChannels={channels}", "SelectAll:", "RemoveTracks:"]
     return cmds, notes
 
 
@@ -762,14 +886,16 @@ def audacity_ready() -> bool:
     return os.path.exists(to) and os.path.exists(frm)
 
 
-def prepare_audacity(src: str | Path, instruction: str, out_dir: str | Path) -> dict[str, Any]:
+def prepare_audacity(src: str | Path, instruction: str, out_dir: str | Path,
+                     steps: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     p = Path(src).resolve()
-    steps = audio_plan(instruction)
+    steps, preset_note = _with_preset("audio", instruction, steps, audio_plan)
     fmt = audio_format(instruction, p)
     out = Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
     dest = _unique(out, p.stem + "-audacity", "." + fmt)
     cmds, notes = audacity_commands(p.resolve(), steps, dest.resolve())
+    notes = preset_note + notes
     if not audacity_ready():
         notes.append("Audacity isn't listening: open Audacity, turn on Edit > Preferences > Modules > "
                      "mod-script-pipe, restart it, then run again")

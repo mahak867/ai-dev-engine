@@ -325,6 +325,9 @@ def edit(target: str, instruction: str = "", out: str | None = None, ops: list[d
     if src.is_dir():
         raise VideoError("give one video file (batch video edits: run once per file)")
     if ops is None:
+        from apex.media import presets
+        if presets.split("video", instruction or "")[0] is not None:
+            return _timeline_edit(src, instruction, out, model, dry_run)
         if parse_rules(instruction or "") is None:
             from apex.media.timeline import ops as timeline_ops
             if timeline_ops.parse_rules(instruction or ""):

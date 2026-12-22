@@ -57,10 +57,22 @@ def edit(inputs: str | list[str], instruction: str = "", out: str | None = None,
     """
     from apex.specialists.common import note_new_files, unique_path
     doc, doc_path = _open(inputs)
+    preset_how = ""
+    if op_list is None and instruction.strip():
+        from apex.media import presets
+        pre, rest = presets.split("video", instruction)
+        if pre is not None:
+            op_list = list(pre.data)
+            if rest:
+                more = ops.parse_rules(rest)
+                if more is None:
+                    raise ops.TimelineError(f"after the {pre.name} preset, I couldn't read: {rest!r}")
+                op_list += more
+            preset_how = f"preset {pre.name}"
     if op_list is None and instruction.strip():
         new_ops, how = plan_ops(doc, instruction, model)
     elif op_list:
-        new_ops, how = planmod.validate(op_list, ops.SPEC), "given"
+        new_ops, how = planmod.validate(op_list, ops.SPEC), preset_how or "given"
     else:
         new_ops, how = [], "replay"
     notes = ops.apply_ops(doc, new_ops, transcriber=transcriber) if new_ops else []
