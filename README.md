@@ -1,31 +1,88 @@
-# APEX Society — a 9-agent AI software team
+# APEX Society: a 9-agent AI team that builds, fixes and runs things on your laptop
 
 [![CI](https://github.com/mahak867/ai-dev-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/mahak867/ai-dev-engine/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.10–3.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-One sentence in, a working project out. Nine agents plan, write, review, **run** and repair the code. The Reviewer can reject the Coder's work and force revisions, and the Executor runs the result in a network-isolated Docker sandbox and sends real test failures back to be fixed.
+**Nine cooperating agents (Planner, Architect, Coder, Reviewer, Executor, SelfHealer, Debugger, DocWriter, Memory) that plan, write, review, run and repair code, then use the same team to drive your laptop, open-source creative apps and online services, online on free cloud models or fully offline from a USB stick.**
 
-The full run-and-repair loop is off by default. `APEX_SANDBOX=docker` runs it in a network-isolated container. On a laptop without Docker (the USB stick on Windows), `APEX_SANDBOX=local` runs the same install, compile, import and test steps on that machine, in a throwaway folder, with no API keys in the environment and a hard timeout; it has no container walls, so turn it on only for projects you would run yourself. With neither, the Executor still parses every Python and JS file and sends any that fail back to the SelfHealer with the parser's error, keeping a patch only if it parses. `apex doctor` shows which mode is ready.
+![APEX in a terminal: help, photo presets, the computer self-check and a dry-run build](docs/assets/demo.gif)
 
-![APEX Society office: nine pixel-art agents working in an isometric office](docs/demo.gif)
+## What it does
+
+- **Builds projects that it has actually run.** One sentence in, a working project out. The Reviewer can reject the Coder's work and force revisions; the Executor installs, imports and tests the result in a network-isolated Docker sandbox (or a throwaway local folder) and sends real failures back to the SelfHealer.
+- **Works on your own code.** Offline index and search, questions answered with `path:line`, multi-file jobs shown as a diff before anything is written, `fix-tests`, `undo` for every run, and a terminal mode (`apex code`) with slash commands.
+- **Uses your computer while you watch.** Browser and desktop control through UI Automation or screenshots, file jobs with undo, and a 55-check self-test (`apex computer check`). Anything that sends, pays, deletes or signs in asks first.
+- **Edits photos, video, audio, vectors and layouts from plain words** by driving free open-source apps (GIMP, Krita, Kdenlive, Shotcut, Blender, Inkscape, Scribus, RawTherapee, darktable, Audacity, ffmpeg), with 59 named presets.
+- **Connects to your services** (Gmail, Drive, Calendar, GitHub, Notion, Slack and more) through each one's own MCP server and sign-in, plus any MCP server you add.
+- **Lives with you day to day:** push-to-talk voice, teach-by-demo routines, a phone remote over your own Wi-Fi, a morning brief, automations, an encrypted key vault, checked updates with rollback and crash reports.
+- **Runs anywhere.** Groq, Qwen, OpenRouter, Hugging Face, Ollama or any OpenAI-compatible API online; llama.cpp models sized to the laptop's RAM from a USB stick offline. Each agent gets the kind of model its job needs.
+- **Plugs into your editor.** A VS Code extension, an OpenAI-compatible `/v1` API for Continue, Cursor or Aider, and an MCP server.
+- **Measured and tested.** A benchmark scored by standard tools (not an LLM judge), a nightly eval on hidden tests and SWE-bench Lite, about 1,800 offline tests and a 75% coverage floor in CI.
+
+## Quick start
 
 ```bash
 pip install "apex-ai-dev-engine[server] @ git+https://github.com/mahak867/ai-dev-engine"
-export GROQ_API_KEY=gsk_...          # free tier is enough
+export GROQ_API_KEY=gsk_...          # free tier is enough; or: apex keys set GROQ_API_KEY
 apex generate "todo API with auth and tests" --name todo
+apex doctor                          # which providers, sandbox mode and extras are ready
 ```
 
-## Why use it
+No terminal and no install on Windows: run APEX from a USB stick, see [From a USB stick](#from-a-usb-stick-on-any-laptop) and **[SETUP.md](SETUP.md)**.
 
-- **It checks its own work by running it.** Most code generators stop at "the model said it's done". Here the generated project is installed, imported and tested in a locked-down container, and failures go back to the agents with the real error output.
-- **Safe to point at untrusted output.** Model-chosen file paths can't escape the project folder, generated code never runs on your machine outside the sandbox, and the server is locked down by default. There are tests for each of these.
-- **You can see what it costs.** Every run reports tokens, seconds and cost per agent, so you know which agent is expensive.
-- **Any model.** Groq, Qwen, OpenRouter, Ollama, or any OpenAI-compatible endpoint (OpenAI, LM Studio, vLLM, LiteLLM) with one environment variable.
-- **A plug-in AI for your editor.** A VS Code extension runs the agents from the editor (see below), and `apex serve` speaks the OpenAI API at `/v1`, so Continue, Cursor, Aider or any OpenAI client can use APEX. The model `apex/code` routes to the best model you can reach right now: cloud when online, Ollama when it's installed, the bundled model when you're offline.
-- **Four ways in.** A Python function, a CLI, an MCP server for Claude Desktop and Cursor, and a live dashboard.
-- **Measurable.** A built-in benchmark compares the team against a single agent on 30 tasks using standard tools, not an LLM judge.
-- **Small and readable.** About 3,000 lines of typed Python, one method per pipeline stage, 80% test coverage, no framework.
+## Architecture
+
+```mermaid
+flowchart TB
+    you(["You: CLI · desk bar · dashboard · VS Code · phone · voice"]) --> route["Router: ask · build · repo job · computer · browser · research · read · solve · media"]
+    route --> team
+
+    subgraph team["The nine agents"]
+        direction LR
+        planner["Planner"] ~~~ architect["Architect"] ~~~ coder["Coder"] ~~~ reviewer["Reviewer"] ~~~ healer["SelfHealer"]
+        debugger["Debugger"] ~~~ executor["Executor"] ~~~ docwriter["DocWriter"] ~~~ memory["Memory"]
+    end
+
+    team -- "each agent asks for a kind of model:<br/>reasoning · coding · fast · vision" --> models{{"Model router"}}
+    models --> online["Online<br/>Groq · Qwen · OpenRouter · Hugging Face<br/>any OpenAI-compatible API"]
+    models --> ollama["Ollama<br/>on this laptop"]
+    models --> stick["Offline: llama.cpp on the USB stick<br/>Gemma 4 / Qwen3.5, picked by RAM"]
+
+    team --> tools
+    subgraph tools["Tools and skills the agents call"]
+        direction TB
+        sandbox["Sandbox<br/>Docker or local"] ~~~ computer["Laptop control<br/>browser · desktop · files · self-check"] ~~~ creative["Creative specialists<br/>open-source apps + presets"]
+        mcp["MCP connector hub<br/>Gmail · Drive · GitHub · Notion · Slack…"] ~~~ voice["Voice<br/>Whisper / whisper.cpp"] ~~~ phone["Phone remote<br/>+ morning brief"]
+        skills["Agent Skills · repo map<br/>index · memory"] ~~~ teach["Teach by demo<br/>routines saved as SKILL.md"] ~~~ vault["Key vault · updater<br/>crash log"]
+    end
+    tools --> gate[["Confirm gate: sends, payments, deletes and sign-ins ask you first"]]
+```
+
+## How it works
+
+1. **Route.** What you type (in the desk bar, the dashboard, `apex code`, the phone or by voice) is sorted into a mode: a question, a build, a repo job, computer or browser use, research, reading files, solving a coding question, or a media edit.
+2. **Size the team.** `apex/team.py` sizes the job from its words, for free: a small script is written by the Coder alone (the Executor still checks it), a CLI or API adds the Planner, one Reviewer round and the DocWriter, a full-stack app gets everyone.
+3. **Pick a model per agent.** Planner, Architect and Reviewer ask for the strongest reasoning model; Coder, SelfHealer and Debugger for the best coding model; DocWriter and Memory for a fast one; pictures go to a vision model. The router (`apex/ai/router.py`) tries cloud models with a key while online, then Ollama, then the stick's local models, so Wi-Fi dropping mid-task changes the model, not the workflow.
+4. **Plan, write, review, run, repair.** The Planner and Architect work in parallel, the Coder writes, the Reviewer rejects or accepts (up to 3 rounds), the SelfHealer and Debugger fix what's left, the Executor runs it, and real failures go back for repair. The DocWriter writes alongside from the plan; Memory feeds lessons from past runs and your rules into every prompt.
+5. **Use tools through the same team.** For computer use the Planner plans, the Executor takes one step at a time, the SelfHealer suggests another way when a step fails and the Reviewer checks the result. MCP tools are called by the Executor. Taught routines replay through the Executor's desktop driver, and the media specialists plan their edits with the same model router. Every risky step passes the same confirm gate.
+
+## Headline numbers
+
+Only measured results, with the run they came from. Small samples; read the notes.
+
+| What | Result | Model | Date | Source |
+|---|---|---|---|---|
+| Benchmark: syntax errors per project, single agent vs team | 3.0 → **0.0** | Groq `gpt-oss-20b` | 13 Dec 2026 | [Benchmark run](https://github.com/mahak867/ai-dev-engine/actions/runs/49133598142), 5 tasks |
+| Benchmark: lint findings per project (Ruff E9, F, B, S) | 31.6 → **7.6** | Groq `gpt-oss-20b` | 13 Dec 2026 | same run |
+| Benchmark: projects passing every sandbox check | 0% → 20% | Groq `gpt-oss-20b` | 13 Dec 2026 | same run |
+| Nightly personal eval (10 tasks, hidden tests) | 0 / 10 | Groq `qwen3.8-27b` | 22 Dec 2026 | [Nightly eval](https://github.com/mahak867/ai-dev-engine/actions/runs/50957078190), every night since 15 Dec: 0 / 10 |
+| Nightly SWE-bench Lite (3 issues a night) | 0 / 3 resolved | Groq `qwen3.8-27b` | 22 Dec 2026 | same run, every night since 15 Dec: 0 / 3 |
+| Offline speed on a CI runner (4 threads, no GPU) | 11.8 tok/s (Qwen3.5 2B), 11.6 tok/s (Gemma 4 E2B) | stick models, Q4_K_M | latest run | [Portable (USB) workflow](.github/workflows/portable.yml) |
+| Offline vs online task success (personal eval) | pending: run `python -m apex.evals.personal --model local/auto` with the stick running, and the same with `--model auto` online | | | |
+| Speed on a 32 GB laptop | pending: run `"Start APEX (Windows).bat" --speed --offline` on the laptop | | | |
+
+The team cuts syntax errors and lint findings sharply but costs about 11× the tokens of one agent; details in [Benchmark](#benchmark). The nightly evals are honest about where APEX is today: on the free `qwen3.8-27b` tier, with frequent rate limits, no hidden-test task has passed yet. Every nightly score is kept on the [`eval-history`](https://github.com/mahak867/ai-dev-engine/tree/eval-history) branch.
 
 ## Use it
 
@@ -47,13 +104,16 @@ More in [`examples/`](examples/): progress callbacks, local models, using one ag
 ### CLI
 
 ```bash
-apex generate "blog API" --name blog     # run the team
+apex generate "blog API" --name blog     # run the team (--dry-run: no AI calls; --team small|medium|large|full)
 apex serve                               # live office dashboard on http://localhost:8000 (🎙 speak the task)
+apex desk                                # the command bar under the dock, no browser
 apex mcp                                 # MCP server (stdio)
 apex eval --sandbox                      # benchmark: single agent vs the team
 apex doctor                              # check providers, Docker and extras
 apex models                              # list built-in models
 ```
+
+**Run-and-repair modes.** The full loop is off by default. `APEX_SANDBOX=docker` runs it in a network-isolated container. On a laptop without Docker (the USB stick on Windows), `APEX_SANDBOX=local` runs the same install, compile, import and test steps on that machine, in a throwaway folder, with no API keys in the environment and a hard timeout; it has no container walls, so turn it on only for projects you would run yourself. With neither, the Executor still parses every Python and JS file and sends any that fail back to the SelfHealer with the parser's error, keeping a patch only if it parses. `apex doctor` shows which mode is ready. Every run reports tokens, seconds and cost per agent.
 
 ### On your own code (read-only, works offline)
 
@@ -69,11 +129,6 @@ apex ask "how does checkout talk to the payment API?"   # answer cites path:line
 apex explain src/cart.py         # Architect explains one file
 apex look --screenshot "why does this build fail?"   # reads your screen (or --image error.png)
 apex transcribe standup.wav       # speech to text: Groq Whisper online, whisper.cpp offline
-apex voice listen                 # hold Ctrl+Alt+Space, talk, hear the answer; --wake adds "hey apex"
-apex phone on                     # control APEX from your phone over your own Wi-Fi (pair once)
-apex brief --at 08:00             # a morning brief as a desktop notification
-apex keys set GROQ_API_KEY        # keys kept encrypted on this laptop, never in a file you share
-apex update --check               # is there a newer APEX? (apply it only on your yes)
 apex review                      # secret scan + Reviewer on your uncommitted changes
 apex commit-msg                  # DocWriter writes the message for what you staged
 ```
@@ -98,7 +153,7 @@ apex job "add rate limiting to the login route" --repo . --apply   # write it, r
 
 APEX ranks your files against the instruction offline, the Planner picks which to change and which few to create, the Coder writes them, and the Reviewer reads the diff (a critical finding goes back to the Coder once). Only planned files are accepted, at most 8, and new files can't land outside the repo or in skipped places like `node_modules` or `.env`. With `--apply` your tests run; a failure gets one SelfHealer round, and if they still fail your files go back byte for byte and new files are removed. Editors get it as the `propose_repo_change` MCP tool, which only ever returns the diff.
 
-It works the way Claude Code does, with the nine agents behind it. Run `apex code` (or plain `apex`) in a project folder and talk to it: a question gets an answer that points at `path:line`, a change comes back as a diff to approve, reject or edit. Slash commands cover the rest (`/plan`, `/go`, `/undo`, `/diff`, `/review`, `/test`, `/commit`, `/push`, `/pr`, `/log`, `/mode`), and `/skill save review-api Check each route for missing validation` turns a prompt you reuse into its own `/review-api` command. Skills in `.apex/skills/` are shared through git; personal ones live on the stick. When the conversation gets long, the Memory agent folds the older turns into a summary, so a long session fits even a small offline model's context. The same steps from the shell:
+It works like a terminal coding agent, with the nine agents behind it. Run `apex code` (or plain `apex`) in a project folder and talk to it: a question gets an answer that points at `path:line`, a change comes back as a diff to approve, reject or edit. Slash commands cover the rest (`/plan`, `/go`, `/undo`, `/diff`, `/review`, `/test`, `/commit`, `/push`, `/pr`, `/log`, `/mode`), and `/skill save review-api Check each route for missing validation` turns a prompt you reuse into its own `/review-api` command. Skills in `.apex/skills/` are shared through git; personal ones live on the stick. When the conversation gets long, the Memory agent folds the older turns into a summary, so a long session fits even a small offline model's context. The same steps from the shell:
 
 ```bash
 apex job "move auth to middleware" --plan   # Planner and Architect only: the plan and its risks, nothing changes
@@ -113,6 +168,10 @@ apex git commit src/app.py                  # commit with a message from the Doc
 ```
 
 At the `ask` level (the default) a job shows the diff and asks: yes, no, or edit the files in your editor first. At `edits` it writes and runs your tests without asking. At `auto` a change whose tests pass is also committed to a new `apex/...` branch under your own git name; pushing always asks. Before any run writes, APEX copies the files it will touch into `.apex/checkpoints/`, so `apex undo` puts the repo back exactly, removing files the run created. That covers every way APEX writes: jobs, edits, debug fixes, `fix-tests --apply` and saved `write-tests`, and each checkpoint is also noted in one journal so `apex undo --all` works from any folder. `apex backup` zips APEX's memory, automations, computer-use settings, skills and MCP servers into `backups/` beside the memory (on the stick when it runs from one) and keeps the newest 14; keys, `.env` files and models are never included. With `apex backup --nightly on` the dashboard or `apex when run` makes one a day, and catches up on a night the laptop was off. `apex backup --restore` saves what's there first, so a restore can be undone too. `.apex/` ignores itself in git, and APEX never reads it as source. An `APEX.md` that holds something that looks like a secret is left out, and no commit goes through if the staged diff adds one.
+
+Apart from these, APEX reads and never writes here. It always skips system and app folders (`C:\Windows`, `Program Files`, `AppData`, `/usr`, `~/Library`), secrets (`.env`, keys, `.ssh`, `.aws`, password stores, browser profiles), git-ignored files, dependencies such as `node_modules`, and binaries. Secrets in a diff are masked before it goes to any model. The folder list and the index live in `APEX_WORKSPACE_DIR`, which the USB launcher points at the stick, so nothing about your files stays on a borrowed laptop. The same commands are on the HTTP API (`/api/workspace/...`) and as MCP tools, but the folder list can only be changed from the terminal, so no web page can widen what APEX reads.
+
+### Research, MCP tools, connectors and background jobs
 
 Beyond your files, the agents can research, use MCP tools and work in the background:
 
@@ -142,13 +201,13 @@ apex connectors notion --off     # disconnect and forget the sign-in
 
 Tools named as reads (search, get, list) run without asking; sending, changing or deleting asks first, and payment services always ask. What a connector returns goes to the model that answers you. APEX never sees your password. On Windows the sign-in is encrypted for your account on that laptop, so a lost stick gives nothing away; elsewhere it stays in your home folder. Offline, connectors are left out.
 
-In research mode the Planner writes the searches, the Executor reads the pages (text only, nothing on this machine or a private network), the DocWriter answers with numbered sources, and the Reviewer sends back any claim without one. Search uses DuckDuckGo with no key, or Brave with `BRAVE_API_KEY`. MCP servers are listed in `mcp.json` on the stick, in Claude Desktop's format; a repo can't add one. A server gets only its own `env`, never your provider keys, and every tool call asks first unless the tool is on that server's `trust` list. The catalogue holds six of the official reference servers (filesystem, fetch, git, memory, sequential-thinking, time), started with `npx` (Node.js) or `uvx` (uv) as their READMEs say; `apex tools add` tells you if the one it needs is missing. Their read-only tools run without asking; writing a file, a commit or a memory, and fetching a page, ask first. Once servers are set up, a chat, `@agent` or `@team` message in the desk panel can use them too: when the message's words fit a tool, the Executor calls what it needs (asking on the panel before anything that writes) and the answer is written from the results. A message that fits no tool starts no server and costs no extra model call. Offline, only servers on this machine that don't reach the internet are used. Type `/tools` in the panel to see your servers, their tools and the catalogue. A background job at the `ask` level stops at the diff, so nothing is written while you're away. The same commands work inside `apex code` as `/research`, `/tools` and `/bg`.
+In research mode the Planner writes the searches, the Executor reads the pages (text only, nothing on this machine or a private network), the DocWriter answers with numbered sources, and the Reviewer sends back any claim without one. Search uses DuckDuckGo with no key, or Brave with `BRAVE_API_KEY`. MCP servers are listed in `mcp.json` on the stick, in the standard `mcpServers` format, so an existing desktop client's config works as is; a repo can't add one. A server gets only its own `env`, never your provider keys, and every tool call asks first unless the tool is on that server's `trust` list. The catalogue holds six of the official reference servers (filesystem, fetch, git, memory, sequential-thinking, time), started with `npx` (Node.js) or `uvx` (uv) as their READMEs say; `apex tools add` tells you if the one it needs is missing. Their read-only tools run without asking; writing a file, a commit or a memory, and fetching a page, ask first. Once servers are set up, a chat, `@agent` or `@team` message in the desk panel can use them too: when the message's words fit a tool, the Executor calls what it needs (asking on the panel before anything that writes) and the answer is written from the results. A message that fits no tool starts no server and costs no extra model call. Offline, only servers on this machine that don't reach the internet are used. Type `/tools` in the panel to see your servers, their tools and the catalogue. A background job at the `ask` level stops at the diff, so nothing is written while you're away. The same commands work inside `apex code` as `/research`, `/tools` and `/bg`.
 
-#### Agent Skills and the repository map
+### Agent Skills and the repository map
 
-APEX reads skills in the open `SKILL.md` format that Claude Code and other coding agents use: a folder with a `SKILL.md` whose front matter has a `name` and a `description`, followed by instructions. Skills are disclosed in steps, as the format intends: APEX first reads only each skill's name and description, and the Planner sees that list. A skill's instructions go into the agents' prompts only when it is picked: the task's words match its description, the task names it, or the Planner writes `$skill-name` in its plan. A text file in the skill's folder (`reference.md`, `forms.md`) is read only when the picked skill's instructions name it. Skills are read from APEX's own built-ins (`python-testing`, `debugging-checklist`, `readme-writing`, `git-commit-messages`), `~/.apex/skills`, `~/.claude/skills`, and a repo's `.claude/skills` and `.apex/skills`; a later folder wins on a name clash. A skill that looks like it holds a secret is skipped. An optional `metadata: agents: Coder, Reviewer` picks the agents (default: Planner and Coder).
+APEX reads skills in the open `SKILL.md` Agent Skills format that many coding agents share: a folder with a `SKILL.md` whose front matter has a `name` and a `description`, followed by instructions. Skills are disclosed in steps, as the format intends: APEX first reads only each skill's name and description, and the Planner sees that list. A skill's instructions go into the agents' prompts only when it is picked: the task's words match its description, the task names it, or the Planner writes `$skill-name` in its plan. A text file in the skill's folder (`reference.md`, `forms.md`) is read only when the picked skill's instructions name it. Skills are read from APEX's own built-ins (`python-testing`, `debugging-checklist`, `readme-writing`, `git-commit-messages`), `~/.apex/skills`, `~/.claude/skills`, and a repo's `.claude/skills` and `.apex/skills`; a later folder wins on a name clash. A skill that looks like it holds a secret is skipped. An optional `metadata: agents: Coder, Reviewer` picks the agents (default: Planner and Coder).
 
-`apex skills add` takes a GitHub folder link (or a folder on this laptop), fetches it without git, and shows you its `SKILL.md`, its files and its licence before asking whether to install it into `~/.apex/skills`. Anthropic's document skills (docx, pdf, pptx, xlsx in `anthropics/skills`) are refused: they are source-available, not open source. Agents never run a skill's scripts; `apex skills run` does, on a throwaway copy, in the Docker sandbox when `APEX_SANDBOX=docker` (no network) or on this laptop with no keys in its environment, and only after you've seen the script and said yes (Full access skips that yes).
+`apex skills add` takes a GitHub folder link (or a folder on this laptop), fetches it without git, and shows you its `SKILL.md`, its files and its licence before asking whether to install it into `~/.apex/skills`. The docx, pdf, pptx and xlsx skills in the `anthropics/skills` repo are refused: they are source-available, not open source. Agents never run a skill's scripts; `apex skills run` does, on a throwaway copy, in the Docker sandbox when `APEX_SANDBOX=docker` (no network) or on this laptop with no keys in its environment, and only after you've seen the script and said yes (Full access skips that yes).
 
 When a job works on an existing repo, the Planner and Architect also get a repository map: each source file's classes and functions with their arguments, ranked by how much the rest of the code uses them, cut to about 800 tokens (`APEX_REPO_MAP_TOKENS`, 0 turns it off).
 
@@ -162,9 +221,9 @@ apex skills match "add tests for the CSV parser"   # which skills a task would u
 apex map . --task "speed up the nightly job"  # the repository map the Planner sees
 ```
 
-The agents can also use a browser or the whole computer while you watch:
+### Computer use: a browser or the whole desktop
 
-In the dashboard, type the task and press **Computer** next to Run: the agents do it on this laptop, their steps scroll in a panel, and every question (a new app, a delete, a send) waits there for your Yes or No. **Stop**, or pushing the mouse into a screen corner, ends it. From a terminal:
+The agents can also use a browser or the whole computer while you watch. In the dashboard, type the task and press **Computer** next to Run: the agents do it on this laptop, their steps scroll in a panel, and every question (a new app, a delete, a send) waits there for your Yes or No. **Stop**, or pushing the mouse into a screen corner, ends it. From a terminal:
 
 ```bash
 pip install "apex-ai-dev-engine[computer] @ git+https://github.com/mahak867/ai-dev-engine"   # the stick already has it
@@ -183,6 +242,8 @@ The Planner writes the plan, the Executor takes one step at a time, the SelfHeal
 
 During `apex computer` the nine office characters come along on a see-through layer above your windows, drawn with exactly the same pixel art as the dashboard (a test checks every pixel against it). They rest on a small dock at the top of the screen, and only the agents a step actually uses hop down: the Planner to say the plan, Memory to recall where things live, the Executor to walk beside the real cursor. When APEX drags a file the Executor picks it up and carries it to the new folder, and a file you said yes to deleting is carried to a bin and dropped in. Each active agent wears a name tag with a status dot and a short speech bubble saying what it's doing, and walks back to the dock when it's done. The layer never catches a click, and it hides for the instant a screenshot is taken so the vision model only sees your screen. `--no-agents` leaves them out, `APEX_REDUCED_MOTION=1` makes them move without walking, and `APEX_NO_OVERLAY=1` turns the layer off for good.
 
+### Automations
+
 Automations run a task through the agents when something happens:
 
 ```bash
@@ -197,6 +258,8 @@ apex when list                   # also: log, test ID, pause ID, resume ID, remo
 
 Nobody is there to say yes while an automation runs, so it never acts on one: a step that would send, pay, delete, sign in, or use a site or app that isn't already on your lists is skipped and listed in `apex when log` and the notification, and a code job stops at a diff for `apex bg apply`, whatever the project's level. A rule can only watch folders you allowed, the files already there never set it off, and a folder full of new files starts five runs at a time, not fifty.
 
+### Dependency check
+
 Before you ship, check the packages a project pins:
 
 ```bash
@@ -205,6 +268,8 @@ apex deps . --json               # exits 1 when something is found, for CI
 ```
 
 `deps` sends only package names and exact versions to [OSV](https://osv.dev), never code, and says which version fixes each advisory. Answers are saved next to APEX's memory (on the stick), so a project checked once can be checked again without Wi-Fi. Ranges such as `flask>=2` are listed as not pinned rather than guessed. The same check runs inside `apex generate` after the Executor: a pinned package with an advisory shows up on the dashboard and becomes a lesson in memory, so the next project avoids it. `APEX_DEPS_AUDIT=0` turns that off.
+
+### It learns how you work
 
 APEX also learns how you work, and keeps it on the stick:
 
@@ -219,13 +284,67 @@ apex persona Reviewer strict               # or one agent at a time, or your own
 
 Rules are what you told APEX; habits are what it noticed, and they're passed on only when most of your files agree, labelled as observed. The stacks of the projects you generate are counted too. Everything goes into each agent's system prompt, so new code matches yours. A personality changes only the tone: it is added after your rules and never loosens a safety ask. Only the terminal can add a rule: the HTTP API (`GET /api/workspace/profile`) and the MCP resource `apex://profile` read it, so a web page or a file can't plant an instruction. `APEX_PROFILE=0` leaves it out, and the benchmark always does, so both arms see the same prompts.
 
-Apart from these, APEX reads and never writes here. It always skips system and app folders (`C:\Windows`, `Program Files`, `AppData`, `/usr`, `~/Library`), secrets (`.env`, keys, `.ssh`, `.aws`, password stores, browser profiles), git-ignored files, dependencies such as `node_modules`, and binaries. Secrets in a diff are masked before it goes to any model. The folder list and the index live in `APEX_WORKSPACE_DIR`, which the USB launcher points at the stick, so nothing about your files stays on a borrowed laptop. The same commands are on the HTTP API (`/api/workspace/...`) and as MCP tools, but the folder list can only be changed from the terminal, so no web page can widen what APEX reads.
+### Creative apps: open-source editors and named presets
+
+The media specialists turn plain words into a checked list of edit operations (a rule parser first, the model only for what it can't read, nothing off the menu ever runs) and carry them out with free, open-source apps in place of Adobe's: GIMP or Krita for Photoshop, Kdenlive or Shotcut for Premiere, Blender for After Effects, Inkscape for Illustrator, Scribus for InDesign, RawTherapee or darktable for Lightroom, Audacity and ffmpeg for Audition. Originals are never overwritten, and `apex undo --all` takes a run's results away.
+
+```bash
+apex oss                                 # which open-source app stands in for each Adobe app, and what's installed
+apex presets photo                       # named presets: photo, video, raw, audio, vector, layout
+apex edit shop.jpg "crop to 1:1, brighter by 15%, add 'SALE' at the bottom, save as webp"
+apex edit talk.mp4 "keep the first 30 seconds, make a gif"
+apex photo render shot.jpg "cut out the subject, put it on a soft gradient, warm it up, export PSD"
+apex photo script shot.jpg "cut out the subject, warm it up" --app gimp
+apex video render talk.mp4 shot2.mp4 "cut the silences, add a dissolve between shots" --preset youtube-1080
+apex make captions --file talk.mp4 --format vtt --burn
+apex specialists                         # every specialist (image, speech, translate, motion...) and what it needs
+```
+
+A preset is a fixed list of the same operations, so it needs no model call and behaves the same offline: say its name ("make it cinematic", "podcast preset, fade out 3s") or pass `--preset`.
+
+![Nine photo presets applied to one test image: original, cinematic, golden-hour, film-fade, moody, bw-classic, bleach-bypass, high-key, punchy](docs/assets/photo-presets.png)
+
+Details: [docs/photo-editing.md](docs/photo-editing.md), [docs/video-editing.md](docs/video-editing.md), [docs/specialists.md](docs/specialists.md).
+
+### Self-check, live co-pilot, voice, teach by demo, phone and the morning brief
+
+```bash
+apex computer check                      # try every computer-use ability here: PASS, FAIL or SKIP with the reason
+apex computer check --list               # what each check does
+apex live                                # live co-pilot: talk or type while APEX works any app
+apex tutor "how do I add a page number in Word?"   # circles and callouts on screen, you do the clicks
+apex voice listen                        # push-to-talk on a global hotkey (default ctrl+alt+space), optional --wake word
+apex teach record rename-invoices        # do a task once while APEX watches (Esc twice to finish)
+apex teach run rename-invoices --set month=March   # run it again with new inputs
+apex phone on                            # phone remote over your own Wi-Fi: pairing code and QR code
+apex brief --at 08:00                    # a morning brief every day (--now for one now, --off to stop)
+```
+
+- **`apex computer check`** opens only things APEX makes itself (a small test window, local test pages, a scratch folder), does one thing to each, reads the result back and cleans up.
+- **Voice**: Groq's Whisper online, a whisper.cpp server offline (audio never leaves the laptop).
+- **Teach by demo** notes the control under each click through Windows UI Automation, never records typing in a password box or anything in a window you excluded, and saves the routine as an Agent Skill (`SKILL.md` plus `steps.json`) that replays through the Executor's desktop driver.
+- **Phone remote** is off until you run `apex phone on`, listens on one private Wi-Fi address only, and every request needs a paired device token. From the phone you can send a task, watch jobs, answer Yes or No when a job asks, and stop it.
+- **Morning brief**: today's automations, jobs that finished or failed, what waits for your yes, and today's calendar and unread mail from connectors already signed in (read-only tools only).
+
+More: [docs/live-computer.md](docs/live-computer.md), [docs/chat.md](docs/chat.md), [docs/skills.md](docs/skills.md).
+
+### Keys, updates and crash reports
+
+```bash
+apex keys set GROQ_API_KEY               # asks for the value; it never goes on the command line
+apex keys list                           # names only, never values (apex keys delete NAME)
+apex update --check                      # is a newer APEX out? changes nothing
+apex update                              # the same, then asks before installing (apex update --rollback)
+apex crashes                             # crash reports APEX kept, secrets blanked (--open N)
+```
+
+Keys are encrypted for your Windows account (DPAPI) on Windows, kept in the OS keyring elsewhere, or in an owner-only encrypted file as a fallback. An update on the stick checks every downloaded file against GitHub's own list of the commit's files before it replaces anything, and keeps a rollback copy.
 
 ### The APEX extension for VS Code
 
 [`editors/vscode`](editors/vscode) puts the agents in the editor, not just a chat model: ask about the selection, explain a file, review your uncommitted changes, fill the commit message, change the whole project with Planner, Coder and Reviewer (each file shown as a diff, applied only when you choose), or build a new project with all nine agents while each agent's step and model stream into a progress bar. It talks to `apex serve` or the USB stick, so it works offline too. CI tests it and builds the `.vsix` on every change.
 
-New endpoints behind it: `POST /api/workspace/job` (propose only: the diff plus each file's new text, never written by the server), `POST /api/runs` (start the nine-agent pipeline; follow `GET /api/sessions/{id}`) and `GET /api/sessions/{id}/file?path=` (one generated file).
+Endpoints behind it: `POST /api/workspace/job` (propose only: the diff plus each file's new text, never written by the server), `POST /api/runs` (start the nine-agent pipeline; follow `GET /api/sessions/{id}`) and `GET /api/sessions/{id}/file?path=` (one generated file).
 
 ### In your editor (Continue, Cursor, Aider, any OpenAI client)
 
@@ -245,9 +364,9 @@ Ask for one of these models and APEX picks what to run, per request:
 | `apex/vision` | a model that reads pictures: Qwen 3.7 Plus or Groq's Qwen 3.8 online, an Ollama vision model (Gemma, Qwen-VL, LLaVA) or the stick's own model offline. Any routed model switches here when a message carries an image |
 | `apex/ask` | the reasoning model, given excerpts from your indexed folders first, so the editor's chat can answer about any of your projects |
 
-The order is: cloud models whose key is set (when the internet answers), then models in a running [Ollama](https://ollama.com), then the bundled llama.cpp model from the USB stick. When Wi-Fi drops mid-day the same editor setting keeps working, just on a local model. Every concrete model works too: `GET /v1/models` lists them, including each installed `ollama/<tag>` (any tag, not only the ones APEX knows about). On localhost no key is needed; bound beyond it, `APEX_API_TOKEN` is the bearer key.
+They follow the router's order (cloud with a key, then a running [Ollama](https://ollama.com), then the stick's llama.cpp model), so when Wi-Fi drops the same editor setting keeps working on a local model. Every concrete model works too: `GET /v1/models` lists them, including each installed `ollama/<tag>` (any tag, not only the ones APEX knows about). On localhost no key is needed; bound beyond it, `APEX_API_TOKEN` is the bearer key.
 
-### MCP (Claude Desktop, Claude Code, Cursor)
+### MCP server (for any MCP client: desktop chat apps, Cursor, coding agents)
 
 `pip install "apex-ai-dev-engine[mcp] @ git+https://github.com/mahak867/ai-dev-engine"`, then:
 
@@ -269,6 +388,8 @@ Tools: `generate_project` (the full pipeline, writes to `~/apex-projects`) plus 
 ```bash
 apex serve                    # or: GROQ_API_KEY=gsk_... docker compose up
 ```
+
+![APEX Society office: nine pixel-art agents working in an isometric office](docs/demo.gif)
 
 A live isometric office: each agent is a tiny worker who walks over to hand off work, talks in speech bubbles, and lights up the server racks when the sandbox runs. Click a worker to inspect their activity and token usage; click the floor to send them somewhere. After a run, a timeline shows who worked when (rejections outlined in red) with a scrubber to step through every event, and each agent's share of tokens is drawn as a bar. Tick **demo replay** to watch a run with no API key.
 
@@ -396,7 +517,7 @@ Every pull request builds the stick for Linux, macOS and Windows and starts it o
 | Ollama (local, found automatically) | `OLLAMA_HOST` (optional) | `ollama/<any installed tag>` |
 | **Any OpenAI-compatible API** | `OPENAI_BASE_URL`, `OPENAI_API_KEY` | `openai/<model id>` |
 
-Each agent asks for the kind of model its job needs ([`apex/ai/roles.py`](apex/ai/roles.py)): Planner, Architect and Reviewer get the strongest reasoning model, Coder, SelfHealer and Debugger the best coding model, DocWriter and Memory a fast small one. `APEX_MODEL_CODER=...` (or any agent's name) overrides one. For each kind the router ([`apex/ai/router.py`](apex/ai/router.py)) tries cloud models that have a key while the internet is reachable, then Ollama's installed models (coding families first for code), then the local model (`APEX_OFFLINE=1` skips the cloud). `apex doctor` shows what it would pick right now; `APEX_OLLAMA_MODEL` puts one Ollama model first. Pin one for every agent with `APEX_MODEL=groq/gpt-oss-120b` or `apex.generate(..., model=...)`.
+Which agent gets which kind of model, and the order the router tries them in, is in [How it works](#how-it-works) ([`apex/ai/roles.py`](apex/ai/roles.py), [`apex/ai/router.py`](apex/ai/router.py)); among Ollama's models, coding families come first for code. `APEX_MODEL_CODER=...` (or any agent's name) overrides one agent, and `APEX_OFFLINE=1` skips the cloud. `apex doctor` shows what it would pick right now; `APEX_OLLAMA_MODEL` puts one Ollama model first. Pin one for every agent with `APEX_MODEL=groq/gpt-oss-120b` or `apex.generate(..., model=...)`.
 
 ## The 9 agents
 
@@ -412,16 +533,17 @@ Each agent asks for the kind of model its job needs ([`apex/ai/roles.py`](apex/a
 | 8 | **DocWriter** | LLM | README; needs only the plan, so it writes **in parallel** with the Coder |
 | 9 | **Memory** | tool | Learns from past runs and from you (`apex remember`, `apex profile --learn`) and passes it to every agent |
 
-```
-            Memory ─────────────┐ (lessons from past runs, your rules and habits)
-                                ▼
- request ─► Planner ∥ Architect ─► Coder ⇄ Reviewer ─► SelfHealer ─► Debugger
-                    │              (reject / revise,                      │
-                    │               up to 3 rounds)  ∥ dependency check   ▼
-                    │    ┌──────────────── Executor (Docker sandbox) ◄────┘
-                    │    │ fail: real error output ─► SelfHealer ─► re-run (≤2)
-                    │    ▼ pass
-                    └─► DocWriter (started with the Coder) ─► project/ + per-agent token & cost report
+```mermaid
+flowchart LR
+    req(["request"]) --> planner["Planner"] & architect["Architect"]
+    memory["Memory<br/>past lessons, your rules and habits"] -.-> planner & architect & coder
+    planner & architect --> coder["Coder"]
+    coder <-->|"reject / revise<br/>up to 3 rounds"| reviewer["Reviewer"]
+    reviewer --> healer["SelfHealer"] --> debugger["Debugger"] --> executor["Executor<br/>syntax check + sandbox"]
+    executor -->|"fail: real error output<br/>(up to 2 rounds)"| healer
+    executor -->|pass| out(["project/ + per-agent token and cost report"])
+    planner --> docwriter["DocWriter<br/>starts with the Coder"] --> out
+    reviewer -.->|"OSV dependency check, in parallel"| out
 ```
 
 `∥` marks agents that work at the same time: the Planner and Architect, the DocWriter beside everything from the Coder on (it needs only the plan), and the OSV dependency check beside the SelfHealer, Debugger and Executor. If a fix changes a manifest, the final version is checked again.
@@ -481,6 +603,8 @@ A nightly workflow keeps APEX honest on work that looks like yours, not only on 
 
 - **Personal eval:** 10 small repos with real-work-style tasks (bug fixes, a refactor, a feature, a security fix, from a health scan's bounds check to a legal-aid matcher), each graded by hidden tests APEX never sees.
 - **SWE-bench Lite:** 20 fixed real GitHub issues from Django, Flask, requests, pytest, SymPy and Astropy, a few each night in turn, graded by the official SWE-bench harness.
+
+So far (15 to 22 Dec 2026, Groq's free `qwen3.8-27b`, often rate-limited): 0 of 10 personal tasks and 0 of 3 SWE-bench issues every night. These are the real starting numbers, kept so improvements show.
 
 Every score is appended to the `eval-history` branch, and the run summary shows the change since the last night and which tasks flipped.
 
@@ -565,11 +689,13 @@ apex/
   api.py                 public API: generate(), GenerationResult
   cli.py                 the `apex` command
   orchestrator.py        the pipeline, one method per stage
+  team.py                sizes each job and picks the agents it needs
   agents/                the 7 LLM agents, one module each (base.py re-exports them)
   execution/sandbox.py   Executor's Docker sandbox
   memory/store.py        Memory agent's store (redacted, pruned)
   ai/provider.py         providers, per-run keys, fallback
   ai/router.py           apex/code etc.: best reachable model (cloud, Ollama, bundled)
+  ai/roles.py            which kind of model each agent asks for
   openai_api.py          OpenAI-compatible /v1 API for editors and tools
   workspace/             your own code: folder allowlist, skip rules, offline index, ask/explain/review, repo map
   skills/                Agent Skills (SKILL.md): loader, matcher, installer, script runner, built-in skills
@@ -578,17 +704,18 @@ apex/
   syntax_check.py        static syntax validation
   server.py · web/       FastAPI + WebSocket backend and the live office dashboard
   desk/                  the bar under the dock: routes what you type, runs it, shows the pane
+  computer/              browser and desktop control, safety gate, self-check, on-screen agents
+  media/ · specialists/  plain-words editing, open-source app drivers, presets, specialist registry
+  tools/                 MCP client and catalogue, connectors, automations, background jobs, research, brief
+  teach/                 teach by demonstration: record, convert, save as a skill, replay
+  phone.py · voice.py    phone remote over your Wi-Fi; speech to text online and offline
+  vault.py · updater.py · crashlog.py   encrypted keys, checked updates with rollback, crash reports
   mcp_sdk.py             MCP server (official SDK; stdio and Streamable HTTP)
-  evals/                 30-task benchmark, independent scoring, bootstrap statistics
+  evals/                 30-task benchmark, personal eval, SWE-bench Lite, task matrix, bootstrap statistics
 portable/                USB build script, launchers, the stdlib launcher (launch.py) and model line-up (usb_models.py)
 examples/                runnable usage examples
 tests/                   unit, pipeline, security-boundary, sandbox (real Docker), MCP and demo tests
 ```
-
-## What's next
-
-Planned, not built yet. Each keeps the same nine agents rather than adding a tenth.
-
 
 ## Built on the shoulders of
 
@@ -599,7 +726,7 @@ APEX reuses open formats, libraries and ideas rather than reinventing them. No t
 | [Agent Skills format](https://github.com/agentskills/agentskills) (from Anthropic) | Apache-2.0 (spec code), CC-BY-4.0 (spec docs) | The `SKILL.md` folders in `apex/skills/`: read in steps (name and description, then instructions, then files they name), added with `apex skills add`. APEX's four built-in skills are its own text. |
 | [Example skills](https://github.com/anthropics/skills) (Anthropic) | Apache-2.0 for most; the docx/pdf/pptx/xlsx skills are source-available | Not copied. `apex skills add` can fetch an open-licensed one for you after showing its licence; it refuses the four source-available ones. |
 | [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) (`mcp>=1.13,<2`, optional) | MIT | APEX's own MCP server (`apex-mcp`) and its client for your servers (`apex tools`, and tools in chat, `@agent` and `@team` turns). |
-| [Model Context Protocol](https://modelcontextprotocol.io) config shape (`mcpServers`, as in Claude Desktop) | MIT (specification) | The layout of `~/.apex/mcp.json`, so a config from Claude Desktop works as is. |
+| [Model Context Protocol](https://modelcontextprotocol.io) config shape (`mcpServers`, as used by desktop MCP clients) | MIT (specification) | The layout of `~/.apex/mcp.json`, so an existing desktop client's config works as is. |
 | [tkinterdnd2](https://github.com/Eliav2/tkinterdnd2) (`tkinterdnd2>=0.4,<1`, optional `computer` extra, on the stick) | MIT | Files dropped on an agent in the dock. Without it, click the agent and choose **Give a file**. |
 | [MCP reference servers](https://github.com/modelcontextprotocol/servers): filesystem, fetch, git, memory, sequential-thinking, time | MIT | Listed in `apex tools catalogue` (data only); `apex tools add <name>` writes the entry, and `npx`/`uvx` download and start the server the way its README says. |
 | [MarkItDown](https://github.com/microsoft/markitdown) (`markitdown[docx,pptx,xlsx]>=0.1.2,<0.2`, optional `files` extra) | MIT | Reads Word, PowerPoint, Excel and web pages into Markdown with headings and tables kept (`apex read`, files handed to agents). Without it APEX's own reader is used. |
