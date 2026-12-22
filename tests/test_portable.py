@@ -199,6 +199,13 @@ class TestLauncher:
     def test_apex_command_loads_the_model_only_when_it_needs_one(self, words, needs):
         assert launch.needs_model(words) is needs
 
+    def test_offline_flag_reaches_a_command_that_reuses_an_open_window(self):
+        # The stick check runs "--offline --apex read ..." while a window's model is up:
+        # APEX_OFFLINE must be set before that shortcut, so keys.env's cloud key is never tried.
+        src = Path(launch.__file__).read_text(encoding="utf-8")
+        attach = src.index('wait_http(f"http://127.0.0.1:{LOCAL_PORT}/health", 2)')
+        assert src.index('env["APEX_OFFLINE"] = "1"') < attach
+
     def test_free_port_returns_a_bindable_port(self):
         port = launch.free_port(8678)
         assert 1 <= port <= 65535

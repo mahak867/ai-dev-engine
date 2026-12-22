@@ -614,6 +614,10 @@ def main(argv: list[str] | None = None) -> int:
         # Lets the panel tell when the stick is pulled out, and Start with Windows point at the stick.
         "APEX_PORTABLE_ROOT": str(ROOT),
     })
+    if args.offline:
+        # --offline means no cloud on every path, including a command that reuses the model
+        # an open APEX window already loaded (below), so a key in keys.env is never called.
+        env["APEX_OFFLINE"] = "1"
     if args.run_tests:
         env["APEX_SANDBOX"] = "local"
         say("Generated projects will be run and tested on this laptop (temp folder, no keys, time limits).")
