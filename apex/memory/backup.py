@@ -191,7 +191,8 @@ def _mcp_keep_secrets(data: bytes, target: Path) -> bytes:
         return data
     olds = (old.get("mcpServers") or {}) if isinstance(old, dict) else {}
     for name, srv in ((new.get("mcpServers") or {}) if isinstance(new, dict) else {}).items():
-        before = olds.get(name) if isinstance(olds.get(name), dict) else {}
+        got = olds.get(name)
+        before: dict = got if isinstance(got, dict) else {}
         for block in ("env", "headers"):
             if isinstance(srv, dict) and isinstance(srv.get(block), dict) and isinstance(before.get(block), dict):
                 srv[block] = {k: (v or before[block].get(k, "")) for k, v in srv[block].items()}
