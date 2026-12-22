@@ -358,3 +358,54 @@ def test_cli_make_reports_setup_when_nothing_is_ready(monkeypatch, capsys):
     with pytest.raises(SystemExit) as e:
         cli.main()
     assert e.value.code == 2 and "Set up one of these" in capsys.readouterr().out
+
+
+def test_extendscript_regex_slash_is_escaped_for_es3():
+    from apex.media import apps
+    # The real laptop failure: Photoshop's "Error 8: Syntax error" on a / inside [ ].
+    assert apps.escape_regex_slashes(r"var p = f.split(/[/\\]/);") == r"var p = f.split(/[\/\\]/);"
+    assert apps.escape_regex_slashes(r"return /^[a-z/]+$/i.test(s);") == r"return /^[a-z\/]+$/i.test(s);"
+    untouched = "var x = a / b / c; var s = '[/]'; // [/] in a comment\nvar r = /[\\/]/;"
+    assert apps.escape_regex_slashes(untouched) == untouched
+    assert apps.es3_problems("var a = 1; // let x = 2\nvar s = 'JSON.parse';") == []
+    assert apps.es3_problems("let x = 1; arr.forEach(function(){}); s.trim();") == \
+        ["let/const", "array method missing in ES3", "String.trim"]
+
+
+def test_write_script_rewrites_non_es3_once(fake_llm, tmp_path):
+    from apex.media import apps
+    answers, seen = fake_llm
+    answers.append("```javascript\nconst d = app.open(new File(APEX_INPUT));\n```")
+    answers.append("```javascript\nvar d = app.open(new File(APEX_INPUT));\n```")
+    jsx = apps.write_script("photoshop", "open it", str(tmp_path / "p.jpg"))
+    assert jsx.startswith("var d") and len(seen) == 2
+    assert "Not ES3: let/const" in seen[1][-1]["content"]
+
+
+def test_app_edit_retries_once_with_the_apps_error(fake_llm, monkeypatch, tmp_path):
+    import argparse
+
+    from apex.media import apps
+    from apex.specialists import cli_commands
+    src = tmp_path / "p.jpg"
+    src.write_bytes(b"\xff\xd8\xff")
+    answers, seen = fake_llm
+    answers.append("```javascript\nvar d = app.open(new File(APEX_INPUT)); 'ok';\n```")
+    answers.append("```javascript\nvar doc = app.open(new File(APEX_INPUT)); 'saved';\n```")
+    monkeypatch.setattr(apps, "detect", lambda app: apps.AppInfo(app, True, "x"))
+    runs = []
+
+    def fake_run(app, script, out_dir, confirmed):
+        runs.append(script)
+        if len(runs) == 1:
+            raise Exception("General Photoshop error occurred. Error 8: Syntax error. Line: 3")
+        return "saved"
+    monkeypatch.setattr(apps, "run", fake_run)
+    asked = []
+    monkeypatch.setattr(cli_commands, "_yes", lambda q: asked.append(q) or True)
+    args = argparse.Namespace(target=str(src), recipe=None, app="photoshop", model=None, out=str(tmp_path / "o"),
+                              dry_run=False, save_recipe=None)
+    cli_commands._app_edit(args, "make it black and white")
+    assert len(runs) == 2 and "var doc" in runs[1]
+    assert asked == ["Run this in photoshop?", "Run the fixed script in photoshop?"]   # a yes for each script
+    assert "Error 8" in seen[-1][-1]["content"]                                          # the app's error went back

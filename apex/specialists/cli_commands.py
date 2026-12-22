@@ -219,7 +219,30 @@ def _app_edit(args: argparse.Namespace, instruction: str) -> None:
         return
     if not _yes(f"Run this in {app}?"):
         _fail("Not run.", 1)
-    status = apps.run(app, script, str(folder), confirmed=True)
+    try:
+        status, err = apps.run(app, script, str(folder), confirmed=True), ""
+    except (PermissionError, RuntimeError) as e:
+        if "not installed" in str(e) or "pywin32" in str(e):
+            raise
+        status, err = "", str(e)
+    except Exception as e:  # noqa: BLE001 - the app's own error (COM), fed back below
+        status, err = "", str(e)
+    if not err and apps.failed(status):
+        err = status
+    if err:
+        # One retry: the app's own error goes back to the model, and you see the fixed script first.
+        print(f"  {ui.red(app + ' said:')} {err[:400]}")
+        jsx = apps.fix_script(app, instruction or args.recipe or "", jsx, err, model=args.model)
+        script = apps.wrap(jsx, str(src), str(folder))
+        print(f"\n  {ui.bold('fixed script')} {ui.dim('(nothing has run yet)')}\n")
+        print("\n".join("    " + ln for ln in script.splitlines()))
+        for r in apps.risks(jsx):
+            print(f"  {ui.red('careful:')} this script {r}")
+        if not _yes(f"Run the fixed script in {app}?"):
+            _fail("Not run.", 1)
+        status = apps.run(app, script, str(folder), confirmed=True)
+        if apps.failed(status):
+            _fail(f"{app} still refused it: {status[:400]}")
     print(f"  {ui.green('done')} {status}  {ui.dim('results in ' + str(folder))}")
     if args.save_recipe:
         print(f"  {ui.green('saved recipe')} {apps.save_recipe(app, args.save_recipe, instruction or args.recipe, jsx)}")

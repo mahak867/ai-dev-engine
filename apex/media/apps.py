@@ -36,6 +36,11 @@ _PITFALLS = {
         "APEX_OUTPUT_DIR + '/name.ext'), options, true) (asCopy=true) using JPEGSaveOptions/PNGSaveOptions; "
         "never call doc.save() on the original; close with doc.close(SaveOptions.DONOTSAVECHANGES); "
         "wrap everything in try/catch and return a short status string as the last expression."),
+    "_es3": (
+        " ExtendScript is ES3: no let/const, arrow functions, template strings, classes, JSON, "
+        "Array.prototype.forEach/map/filter/indexOf or String.prototype.trim. Use var, function and plain for "
+        "loops. In a regex literal escape every / as \\/, also inside [ ]; for file paths prefer "
+        "string.split('/') over regexes."),
     "aftereffects": (
         "After Effects ExtendScript rules: wrap changes in app.beginUndoGroup('APEX')/app.endUndoGroup(); "
         "import with app.project.importFile(new ImportOptions(new File(APEX_INPUT))); create comps with "
@@ -112,6 +117,7 @@ def write_script(app: str, instruction: str, input_path: str, model: str | None 
     if app not in APPS:
         raise ValueError(f"app is one of {', '.join(APPS)}")
     system = ("You write Adobe ExtendScript (ES3 JavaScript) that runs unattended. " + _PITFALLS[app]
+              + _PITFALLS["_es3"]
               + " The variables APEX_INPUT and APEX_OUTPUT_DIR already exist; don't redefine them. "
               "Answer with the script in one ```javascript block.")
     raw = llm_text(system, f"Input file: {Path(input_path).name}\nDo this: {instruction}", model=model, max_tokens=3000)
@@ -119,7 +125,128 @@ def write_script(app: str, instruction: str, input_path: str, model: str | None 
     jsx = re.sub(r"^\s*var\s+APEX_(INPUT|OUTPUT_DIR)\s*=.*$", "", jsx, flags=re.M).strip()
     if not jsx:
         raise ValueError("the model wrote no script")
+    jsx = escape_regex_slashes(jsx)
+    problems = es3_problems(jsx)
+    if problems:  # one cheap rewrite before you ever see it, instead of a failed run in the app
+        jsx = fix_script(app, instruction, jsx, "Not ES3: " + "; ".join(problems), model=model)
     return jsx
+
+
+def fix_script(app: str, instruction: str, jsx: str, error: str, model: str | None = None) -> str:
+    """The script rewritten after the app (or the ES3 check) refused it with ``error``."""
+    system = ("You fix Adobe ExtendScript (ES3 JavaScript) that failed. " + _PITFALLS[app] + _PITFALLS["_es3"]
+              + " The variables APEX_INPUT and APEX_OUTPUT_DIR already exist; don't redefine them. "
+              "Change only what the error needs. Answer with the whole script in one ```javascript block.")
+    user = f"Task: {instruction}\nError: {error[:800]}\n\n```javascript\n{jsx}\n```"
+    raw = llm_text(system, user, model=model, max_tokens=3000)
+    fixed = code_block(raw, ("javascript", "js", "jsx", "extendscript"))
+    fixed = re.sub(r"^\s*var\s+APEX_(INPUT|OUTPUT_DIR)\s*=.*$", "", fixed, flags=re.M).strip()
+    return escape_regex_slashes(fixed) if fixed else jsx
+
+
+_ES3 = [
+    (r"(?<![\w$.])(?:let|const)\s+[A-Za-z_$]", "let/const"),
+    (r"=>", "arrow function"),
+    (r"`", "template string"),
+    (r"(?<![\w$.])class\s+[A-Za-z_$]", "class"),
+    (r"(?<![\w$])JSON\s*\.", "JSON (not built in)"),
+    (r"\.(?:forEach|map|filter|reduce|some|every)\s*\(", "array method missing in ES3"),
+    (r"\.trim\s*\(\s*\)", "String.trim"),
+]
+
+
+def es3_problems(jsx: str) -> list[str]:
+    """Things ExtendScript's ES3 engine refuses (comments and strings are skipped)."""
+    code = _code_only(jsx)
+    return [why for pat, why in _ES3 if re.search(pat, code)]
+
+
+def _code_only(jsx: str) -> str:
+    """``jsx`` with strings and comments blanked out, so a word inside them isn't flagged."""
+    out, i, n = [], 0, len(jsx)
+    while i < n:
+        c = jsx[i]
+        if jsx.startswith("//", i):
+            j = jsx.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if jsx.startswith("/*", i):
+            j = jsx.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            continue
+        if c in "'\"":
+            j = i + 1
+            while j < n and jsx[j] != c and jsx[j] != "\n":
+                j += 2 if jsx[j] == "\\" else 1
+            out.append(c + c)
+            i = j + 1
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+_REGEX_BEFORE = set("(,=:[!&|?{};+-*%<>~^")
+
+
+def escape_regex_slashes(jsx: str) -> str:
+    """Escape a bare ``/`` inside a regex character class (``/[/\\]/`` -> ``/[\\/\\]/``).
+
+    Modern JavaScript accepts it; ExtendScript stops with "Error 8: Syntax error"."""
+    out: list[str] = []
+    i, n = 0, len(jsx)
+    prev = ""  # last significant character outside strings, comments and regexes
+    while i < n:
+        c = jsx[i]
+        if jsx.startswith("//", i) or jsx.startswith("/*", i):
+            end = jsx.find("\n", i) if jsx[i + 1] == "/" else jsx.find("*/", i + 2)
+            end = n if end < 0 else (end if jsx[i + 1] == "/" else end + 2)
+            out.append(jsx[i:end])
+            i = end
+            continue
+        if c in "'\"":
+            j = i + 1
+            while j < n and jsx[j] != c and jsx[j] != "\n":
+                j += 2 if jsx[j] == "\\" else 1
+            out.append(jsx[i:j + 1])
+            i, prev = j + 1, c
+            continue
+        word = re.match(r"[A-Za-z_$][\w$]*", jsx[i:])
+        if word:
+            out.append(word.group())
+            i += len(word.group())
+            prev = "(" if word.group() in ("return", "typeof", "case", "in", "of", "new", "delete", "void") else "a"
+            continue
+        if c == "/" and (prev == "" or prev in _REGEX_BEFORE):
+            j, in_class, buf = i + 1, False, ["/"]
+            while j < n and jsx[j] != "\n":
+                ch = jsx[j]
+                if ch == "\\" and j + 1 < n:
+                    buf.append(jsx[j:j + 2])
+                    j += 2
+                    continue
+                if ch == "[":
+                    in_class = True
+                elif ch == "]":
+                    in_class = False
+                elif ch == "/":
+                    if in_class:
+                        buf.append("\\/")
+                        j += 1
+                        continue
+                    break
+                buf.append(ch)
+                j += 1
+            if j < n and jsx[j] == "/":
+                out.append("".join(buf) + "/")
+                i, prev = j + 1, "a"
+                continue
+            # not a regex after all (e.g. division at a line end): keep it as it was
+        out.append(c)
+        if not c.isspace():
+            prev = c
+        i += 1
+    return "".join(out)
 
 
 def run_photoshop(script: str) -> str:
@@ -146,6 +273,11 @@ def run_aftereffects(script: str, exe: str, out_dir: str, timeout: int = 600) ->
     if status.exists():
         return status.read_text(encoding="utf-8", errors="replace")[:2000]
     return (r.stdout or r.stderr or f"After Effects exited with {r.returncode}").strip()[:2000]
+
+
+def failed(status: str) -> bool:
+    """True when the script's own status line reports an error (it caught one and returned it)."""
+    return bool(re.match(r"\s*(?:error|failed|exception)\b", status or "", re.I))
 
 
 def run(app: str, script: str, out_dir: str, confirmed: bool) -> str:
