@@ -1,5 +1,5 @@
 """The timeline as a script for the owner's editors: After Effects, Premiere Pro, DaVinci Resolve,
-Blender's Video Sequencer and melt (Shotcut/Kdenlive's engine).
+Blender's Video Sequencer, melt (Shotcut/Kdenlive's engine), and Kdenlive or Shotcut themselves.
 
 Every script is written from the timeline itself (no model call, so the same edit always gives the
 same script), shown to you, and run only after your yes:
@@ -18,6 +18,9 @@ same script), shown to you, and run only after your yes:
 * Blender VSE: a headless ``blender -b -P`` script, tolerant of 4.x (``sequences``) and 5.x
   (``strips``, ``length`` on effect strips), with CROSS/WIPE transitions and TEXT strips.
 * melt: renders the MLT XML export as is.
+* Kdenlive / Shotcut (the open-source Premiere): the same MLT XML, rendered by the melt each of
+  them ships with, so nothing else has to be installed; Shotcut opens the file as a project and
+  Kdenlive adds it to the project bin as one clip.
 """
 from __future__ import annotations
 
@@ -35,9 +38,10 @@ from apex.media.timeline import exports
 from apex.media.timeline.model import Timeline
 from apex.media.timeline.render import caption_lines
 
-APPS = ("aftereffects", "premiere", "resolve", "blender", "melt")
+APPS = ("aftereffects", "premiere", "resolve", "blender", "melt", "kdenlive", "shotcut")
 NAMES = {"aftereffects": "After Effects", "premiere": "Premiere Pro", "resolve": "DaVinci Resolve",
-         "blender": "Blender", "melt": "melt (Shotcut/Kdenlive)"}
+         "blender": "Blender", "melt": "melt (Shotcut/Kdenlive)", "kdenlive": "Kdenlive", "shotcut": "Shotcut"}
+MLT_APPS = ("melt", "kdenlive", "shotcut")
 
 
 def _glob_last(patterns: list[str]) -> str:
@@ -72,9 +76,14 @@ def detect(app: str) -> dict[str, Any]:
             [r"C:\Program Files\Blender Foundation\Blender*\blender.exe"] if win else
             ["/Applications/Blender.app/Contents/MacOS/Blender"])
         how = "blender -b -P script.py (headless)"
+    elif app in ("kdenlive", "shotcut"):
+        from apex.media import oss_apps
+        exe = oss_apps.melt_for(app)
+        how = f"{NAMES[app]}'s own melt renders the MLT XML; open it in {NAMES[app]} to keep editing"
     else:
         exe = os.getenv("APEX_MELT") or shutil.which("melt") or _glob_last(
-            [r"C:\Program Files\Shotcut\melt.exe"] if win else ["/Applications/Shotcut.app/Contents/MacOS/melt"])
+            [r"C:\Program Files\Shotcut\melt.exe", r"C:\Program Files\kdenlive\bin\melt.exe"] if win
+            else ["/Applications/Shotcut.app/Contents/MacOS/melt"])
         how = "melt edit.mlt -consumer avformat:out.mp4"
     return {"app": app, "found": bool(exe and Path(exe).exists()), "exe": exe, "how": how}
 
@@ -126,6 +135,7 @@ def _edit_data(tl: Timeline, media: dict[str, dict[str, Any]]) -> dict[str, Any]
 # ── After Effects ────────────────────────────────────────────────────────────
 _AE = r"""// APEX timeline -> After Effects. ExtendScript (ES3): var only, no JSON, no arrow functions.
 var APEX_OUTPUT_DIR = %(out)s;
+var APEX_STEM = %(stem)s;
 var EDIT = %(edit)s;
 function apexDb(v) { return v <= 0.0001 ? -48 : 20 * Math.log(v) / Math.LN10; }
 function apexStatus(msg) {
@@ -250,10 +260,10 @@ function apexRun() {
         lv.setValueAtTime(EDIT.duration, [-48, -48]);
     }
     var rq = proj.renderQueue.items.add(comp);
-    try { rq.outputModule(1).file = new File(APEX_OUTPUT_DIR + "/apex-edit-ae.mov"); } catch (e2) {}
-    proj.save(new File(APEX_OUTPUT_DIR + "/apex-edit.aep"));
+    try { rq.outputModule(1).file = new File(APEX_OUTPUT_DIR + "/" + APEX_STEM + "-ae.mov"); } catch (e2) {}
+    proj.save(new File(APEX_OUTPUT_DIR + "/" + APEX_STEM + ".aep"));
     app.endUndoGroup();
-    return "ok: built comp APEX Edit (" + EDIT.clips.length + " clips) and saved apex-edit.aep";
+    return "ok: built comp APEX Edit (" + EDIT.clips.length + " clips) and saved " + APEX_STEM + ".aep";
 }
 var apexResult;
 try { apexResult = apexStatus(apexRun()); } catch (err) { apexResult = apexStatus("error: " + err.toString() + " (line " + err.line + ")"); }
@@ -261,8 +271,8 @@ apexResult;
 """
 
 
-def aftereffects_jsx(tl: Timeline, media: dict[str, dict[str, Any]], out_dir: str) -> str:
-    jsx = _AE % {"out": _js(_p(out_dir)), "edit": _js(_edit_data(tl, media))}
+def aftereffects_jsx(tl: Timeline, media: dict[str, dict[str, Any]], out_dir: str, stem: str = "apex-edit") -> str:
+    jsx = _AE % {"out": _js(_p(out_dir)), "stem": _js(stem), "edit": _js(_edit_data(tl, media))}
     return apps.escape_regex_slashes(jsx)
 
 
@@ -567,6 +577,26 @@ def melt_command(melt: str, mlt: str, output: str) -> list[str]:
 
 
 # ── one entry point ──────────────────────────────────────────────────────────
+# Every file each app's run writes, by name pattern, so a new script never lands on an old one.
+_WRITES = {
+    "aftereffects": ("{}.jsx", "{}.aep", "{}-ae.mov"),
+    "premiere": ("{}.xml", "{}-premiere.jsx"),
+    "resolve": ("{}.fcpxml", "{}-resolve.py"),
+    "blender": ("{}-blender.py", "{}-blender.mp4", "{}.blend"),
+    "melt": ("{}.mlt", "{}-melt.mp4"),
+}
+
+
+def _free_stem(out: Path, app: str, name: str) -> str:
+    """``name``, or ``name-2``... whichever none of the app's files already uses (nothing is overwritten)."""
+    n = 1
+    while True:
+        stem = name if n == 1 else f"{name}-{n}"
+        if not any((out / pat.format(stem)).exists() for pat in _WRITES.get(app, ())):
+            return stem
+        n += 1
+
+
 def script(tl: Timeline, media: dict[str, dict[str, Any]], app: str, out_dir: str | Path,
            name: str = "apex-edit") -> dict[str, Any]:
     """Write the app's script (and the interchange file it uses) into ``out_dir``.
@@ -576,18 +606,21 @@ def script(tl: Timeline, media: dict[str, dict[str, Any]], app: str, out_dir: st
     """
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    name = _free_stem(out, app, name)
+    from apex.specialists.common import note_new_files
+    note_new_files(out, [out / pat.format(name) for pat in _WRITES.get(app, ())], f"{app} script for a video edit")
     info = detect(app)
     notes: list[str] = []
     env: dict[str, str] = {}
     run_argv: list[str] | None
     problems: list[str] = []
     if app == "aftereffects":
-        text = aftereffects_jsx(tl, media, str(out))
+        text = aftereffects_jsx(tl, media, str(out), name)
         problems = apps.es3_problems(text)
         path = out / f"{name}.jsx"
         run_argv = [info["exe"] or "AfterFX.exe", "-r", str(path)]
-        aer = aerender_command(_aerender_exe(info["exe"]), str(out / "apex-edit.aep"), str(out / f"{name}-ae.mov"))
-        how = ("After Effects builds the comp and saves apex-edit.aep; render it with:\n  " + " ".join(aer))
+        aer = aerender_command(_aerender_exe(info["exe"]), str(out / f"{name}.aep"), str(out / f"{name}-ae.mov"))
+        how = (f"After Effects builds the comp and saves {name}.aep; render it with:\n  " + " ".join(aer))
         notes.append("the grade is approximated with AE effects (Photo Filter, Black & White, Brightness & "
                      "Contrast); a LUT has to be picked in Apply Color LUT by hand")
         notes.append("captions come in as one text layer per line (the word highlight is in the APEX render)")
@@ -623,8 +656,15 @@ def script(tl: Timeline, media: dict[str, dict[str, Any]], app: str, out_dir: st
         mlt = exports.export(tl, media, "mlt", out / f"{name}.mlt")
         text = mlt.read_text(encoding="utf-8")
         path = mlt
-        run_argv = melt_command(info["exe"], str(mlt), str(out / f"{name}-melt.mp4"))
-        how = f"melt renders {mlt.name}; Shotcut opens it and Kdenlive imports it"
+        suffix = "melt" if app == "melt" else app
+        run_argv = melt_command(info["exe"], str(mlt), str(out / f"{name}-{suffix}.mp4"))
+        if app == "kdenlive":
+            how = (f"Kdenlive's melt renders {mlt.name}; to keep editing, add {mlt.name} to a Kdenlive project "
+                   "(Project > Add Clip) and drop it on the timeline")
+        elif app == "shotcut":
+            how = f"Shotcut's melt renders {mlt.name}; open {mlt.name} in Shotcut (File > Open) to keep editing"
+        else:
+            how = f"melt renders {mlt.name}; Shotcut opens it and Kdenlive imports it"
         notes.append("music ducking isn't in the MLT file (melt mixes the bed at its set volume)")
     if path.suffix != ".mlt":
         path.write_text(text, encoding="utf-8")

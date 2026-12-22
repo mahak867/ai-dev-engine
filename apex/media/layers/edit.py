@@ -20,6 +20,7 @@ from apex.media import plan as planmod
 from apex.media.layers import ops as opsmod
 from apex.media.layers import preview, psd
 from apex.media.layers.document import Document
+from apex.media.photo import flatten_alpha
 from apex.specialists.common import check_input, note_new_files, output_dir, unique_path
 
 SAVE_FORMATS = {"png": "PNG", "jpg": "JPEG", "webp": "WEBP", "tiff": "TIFF"}
@@ -86,7 +87,7 @@ def run(target: str | Path, instruction: str = "", out: str | None = None, ops: 
 
     after = doc.flatten()
     before = _before(src)
-    img = after if fmt in ("png", "webp", "tiff") else after.convert("RGB")
+    img = after if fmt in ("png", "webp", "tiff") else flatten_alpha(after)
     img.save(result, SAVE_FORMATS[fmt], **({"quality": 92} if fmt in ("jpg", "webp") else {}))
     preview.before_after(before, after).save(compare)
     preview.layer_stack(doc).save(stack_png)
@@ -110,6 +111,7 @@ def _before(src: Path):
     if src.is_dir():
         d = Document.load(src)
         return d.flatten()
+    from apex.media.photo import normalize
     with Image.open(src) as im:
         im.load()
-        return im.convert("RGBA")
+        return normalize(im).convert("RGBA")

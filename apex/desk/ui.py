@@ -153,24 +153,30 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         # the bar: its contents sit on a rounded glass slab drawn on a canvas, sized to them
         self.bar_cv = tk.Canvas(root, bg=bg, highlightthickness=0, width=BAR_W, height=BAR_H)
         self.bar = bar = tk.Frame(self.bar_cv, bg=PANEL)
-        self.bar_cv.create_window(INSET + 4 + SP, INSET - 2 + SP, window=bar, anchor="nw")
+        self.bar_item = self.bar_cv.create_window(INSET + 4 + SP, INSET - 2 + SP, window=bar, anchor="nw")
         self._draggable(self.bar_cv)
         self._draggable(bar)
+        # The right-hand buttons are packed first and the entry last, so when the mode chip grows
+        # ("Auto · Computer") the entry gives up the room; packed left to right, the chip used to push
+        # Dock, ▾ and × off the end of the bar, out of reach. Same order on screen as before.
+        self._button(bar, "×", self.quit, fg=MUTED, bg=PANEL).pack(side="right", padx=(0, 8))
+        self.fold_b = self._button(bar, "▾", self._toggle, fg=MUTED, bg=PANEL)
+        self.fold_b.pack(side="right", padx=(2, 2))
+        self._gloss(bar, "Dock", self._to_dock).pack(side="right", padx=(8, 2))
+        self.dot = tk.Label(bar, text="●", bg=PANEL, fg=MUTED, font=self.small)
+        self.dot.pack(side="right", padx=(4, 0))
         self.chip = Pill(self, bar, "", lambda: self._cycle(1), fg=ACCENT, font=self.small)
         self.chip.pack(side="left", padx=(8, 4), pady=8)
         self.entry = tk.Entry(bar, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat", font=self.ui,
                               highlightthickness=0, borderwidth=0, width=52)
         self.entry.pack(side="left", fill="x", expand=True, padx=6, ipady=6)
-        self.dot = tk.Label(bar, text="●", bg=PANEL, fg=MUTED, font=self.small)
-        self.dot.pack(side="left", padx=(4, 0))
-        self._gloss(bar, "Dock", self._to_dock).pack(side="left", padx=(8, 2))
-        self.fold_b = self._button(bar, "▾", self._toggle, fg=MUTED, bg=PANEL)
-        self.fold_b.pack(side="left", padx=(2, 2))
-        self._button(bar, "×", self.quit, fg=MUTED, bg=PANEL).pack(side="left", padx=(0, 8))
         e = self.entry
         e.bind("<Return>", lambda ev: self._enter())
         e.bind("<Tab>", lambda ev: self._cycle(1))
         e.bind("<Shift-Tab>", lambda ev: self._cycle(-1))
+        with contextlib.suppress(tk.TclError):        # X11 sends Shift+Tab as ISO_Left_Tab: it moved focus away
+            e.bind("<ISO_Left_Tab>", lambda ev: self._cycle(-1))
+        e.bind("<Shift-Return>", lambda ev: "break")  # one-line bar: Shift+Enter neither sends nor breaks the line
         root.bind("<Escape>", lambda ev: self._smaller())     # anywhere in APEX: one size down
         e.bind("<KeyRelease>", lambda ev: self._update_chip())
         e.bind("<FocusIn>", lambda ev: self._focus(True))
@@ -298,6 +304,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.dots: dict[tuple[str, str], Any] = {}
         self.answer: md.Stream | None = None
         self.job_out: md.Stream | None = None
+        self.chat_stopped = self.chat_failed = self.team_stopped = False
         self.n_msg = 0
         self.t0 = 0.0
         self.empty_on = False
@@ -339,7 +346,10 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
     def _parts(self) -> dict[str, tuple[int, int]]:
         """The size each part asks for, gaps included: what the window is sized to."""
         self.root.update_idletasks()
-        bw = self.bar.winfo_reqwidth() + 2 * (INSET + 4 + SP)
+        if not getattr(self, "_bar_w", 0):          # the bar keeps the width it first had ("Auto")
+            self._bar_w = self.bar.winfo_reqwidth()
+            self.bar_cv.itemconfigure(self.bar_item, width=self._bar_w)
+        bw = self._bar_w + 2 * (INSET + 4 + SP)
         bh = max(BAR_H, self.bar.winfo_reqheight() + 2 * (INSET - 2)) + 2 * SP
         if getattr(self, "_bar_size", None) != (bw, bh):
             self._bar_size = (bw, bh)
@@ -681,13 +691,20 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
                 self._say_apex("Starting again with that added" +
                                (f" for the {' and the '.join(who.agents)}." if who.agents and not who.team else "."),
                                "muted")
+                task, mode = ac.steer(self.job_task, text), self.job_mode
+                self.job.restarting = True        # its end is not news: the new run takes over
                 self.job.stop()
                 task, mode = ac.steer(self.job_task, text), self.job_mode
                 self.root.after(400, lambda: self._start(route.plan(task, mode)))
-            self.entry.delete(0, "end")
+            self._cleared()
             return
         self._run_text(text)
+        self._cleared()
+
+    def _cleared(self) -> None:
+        """The bar after Enter: empty, and its chip back to what an empty bar does (it kept the last guess)."""
         self.entry.delete(0, "end")
+        self._update_chip()
 
     def _run_text(self, text: str) -> None:
         p = route.plan(text, self.chosen)
@@ -722,6 +739,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
     def _start(self, p: route.Plan, agent: str = "") -> None:
         """Run a job; ``agent`` is who it was handed to (the Planner starts everything else)."""
         self.job_mode, self.job_task, self.folder, self.last_agent = p.mode, p.argv[1] if len(p.argv) > 1 else "", None, agent
+        self._empty_off()
         self.now.configure(text=p.title[:120])
         self._activity(agent or "Planner", f"started: {p.title[:90]}")
         if p.mode == "build" and prefs.role(self.prefs, self.net_state) == "desktop":
@@ -764,14 +782,18 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
                     self.answer.feed(piece.text)
                 self.busy_word = "Answering"
             elif piece.kind == "error":
-                self._end_stream(self.answer)
-                self._note(piece.text, "bad")
+                self._chat_error(piece.text)
             else:
                 self._end_stream(self.answer)
                 self.answer = None
                 self.answering = False
                 self._busy_status("")
-                self.now.configure(text="Ready")
+                if self.chat_stopped:
+                    self._note("Stopped.")
+                    self.now.configure(text="Stopped")
+                elif not getattr(self, "chat_failed", False):
+                    self.now.configure(text="Ready")
+                self.chat_stopped = self.chat_failed = False
                 self._set_buttons()
         self._poll_team()
         self._poll_tools()
@@ -792,12 +814,33 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
                 self._job_end(job, ev.code)
         self.root.after(60, self._poll)
 
+    def _chat_error(self, text: str) -> None:
+        """The model didn't answer: the error goes where the answer would have been (under APEX's name),
+        not after an empty author line; "What APEX is doing" says so instead of "Ready"."""
+        a = self.answer
+        if a is not None and not a.closed and not a.raw.strip():
+            with self._writing() as o:           # plain text: an error isn't Markdown (GROQ_API_KEY stays whole)
+                o.insert(a.end, text.strip() + "\n", ("md_p", "note_bad"))
+            a.raw, a.closed, a.dirty = text.strip(), True, False
+        else:
+            self._end_stream(a)
+            self._note(text, "bad")
+        self.chat_failed = True
+        self.now.configure(text="Couldn't answer")
+
     def _job_line(self, line: str) -> None:
         text = line.strip()
         if not text:
             return
         if self.job_mode == "tool":          # shown whole when it ends, in columns (jobs.tool_output)
             return
+        if text.startswith("Traceback (most recent call last)"):
+            self.in_traceback = True         # frames are noise; the error line after them is kept
+            return
+        if getattr(self, "in_traceback", False):
+            if jobs.traceback_line(line):
+                return
+            self.in_traceback = False
         agent, rest = jobs.agent_of(text)
         if agent:
             self.last_agent = agent if agent in AGENT_COL else self.last_agent
@@ -809,11 +852,21 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             self._activity("", text)
 
     def _job_end(self, job: jobs.Job, code: int) -> None:
+        self.in_traceback = False
+        if job.restarting:       # a note started it again: the new run says what happens
+            self._activity("", "stopped, starting again with your note")
+            return
         self.root.deiconify()
         self._end_stream(self.job_out)
         self.job_out = None
         result = jobs.result_lines(job.lines)
-        if self.job_mode == "tool":
+        stopped = job.stopped and code != 0           # you pressed Stop: not a failure, nothing in red
+        crash = "" if code == 0 or stopped else jobs.failure(job.lines)
+        if stopped:
+            self._note("Stopped.")
+        elif crash:
+            self._say_apex(crash, "bad")
+        elif self.job_mode == "tool":
             self._say_apex(jobs.tool_output(job.lines) or ("Done." if code == 0 else f"Stopped (exit code {code})."),
                            "code" if code == 0 else "bad")
         elif self.job_mode not in CHAT_MODES or not job.lines:
@@ -822,10 +875,11 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.folder = jobs.output_folder(job.lines) if self.job_mode == "build" else None
         if any("apex computer undo" in line for line in job.lines):
             self.undo_job = "last"
-        self.now.configure(text="Done" if code == 0 else "Stopped")
-        self._activity("", "finished" if code == 0 else f"stopped (exit code {code})")
+        word = "Done" if code == 0 else "Stopped" if stopped else "Failed"
+        self.now.configure(text=word)
+        self._activity("", "finished" if code == 0 else "stopped" if stopped else f"failed (exit code {code})")
         self._busy_status("")
-        self.status.configure(text="Done" if code == 0 else "Stopped", fg=INK3 if code == 0 else NEG)
+        self.status.configure(text=word, fg=NEG if word == "Failed" else INK3)
         self._clear_question()
         self._set_buttons()
 
@@ -898,8 +952,10 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
     def _stop(self) -> None:
         if self.chat.busy:
             self.chat.stop()
+            self.chat_stopped = True
         if self.team.busy:
             self.team.stop()
+            self.team_stopped = True
         if self.job is not None and self.job.running:
             self.job.stop()
             self._activity("", "stopping…")
@@ -943,6 +999,8 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             t.delete("1.0", "end")
             t.configure(state="disabled")
         self.now.configure(text="Nothing yet")
+        if not self._busy_now():
+            self.status.configure(text="")      # "Copied as Markdown" belonged to the old chat
         self.new_b.place_forget()
         self._empty_state()
 
@@ -1094,7 +1152,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             tag = f"suggest{i}"
             o.insert("end", label + "\n", ("suggest", tag))
             o.insert("end", "\n", ("gap",))
-            o.tag_configure(tag, lmargin1=12, lmargin2=12, rmargin=160, background=CARD)
+            o.tag_configure(tag, lmargin1=12, lmargin2=12, rmargin=12, background=CARD)
             with contextlib.suppress(self.tk.TclError):
                 o.tag_configure(tag, lmargincolor=CARD)
             o.tag_bind(tag, "<Button-1>", lambda ev, w=label, a=act: self._suggest(w, a))
@@ -1171,7 +1229,10 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             else:
                 self.talking.clear()
                 self._busy_status("")
-                self.now.configure(text="Ready")
+                self.now.configure(text="Stopped" if self.team_stopped else "Ready")
+                if self.team_stopped:
+                    self._note("Stopped.")
+                self.team_stopped = False
                 self._set_buttons()
 
     def _section(self, mark: str, agent: str, summary: bool) -> None:
@@ -1285,6 +1346,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         what = h.title.removeprefix(f"{h.agent}: ")         # the activity line names the agent already
         ask = ac.Ask(h.agent, h.prompt or what, run=h.run)
         self.team.start([ask], user=f"(I handed {name} to the {h.agent})" if h.prompt else "", env=self._env())
+        self.now.configure(text=f"{h.agent}: {what[:100]}")       # it kept saying the last job's "Stopped"
         self._busy_status("Working")
         self._set_buttons()
 
