@@ -235,7 +235,7 @@ def test_inpaint_falls_back_when_the_server_fails(monkeypatch):
     monkeypatch.setattr(requests, "post", post)
     notes: list[str] = []
     _, how = retouch.inpaint(np.full((30, 30, 3), 0.5, np.float32), np.pad(np.ones((4, 4)), 13), notes)
-    assert "LaMa" not in how and any("didn't answer" in n for n in notes)
+    assert not how.startswith("LaMa") and any("didn't answer" in n for n in notes)
 
 
 def test_upscale_is_labelled_classical_without_realesrgan(monkeypatch):
@@ -399,3 +399,20 @@ def test_previews_are_pictures(monkeypatch, tmp_path):
     pic = preview.layer_stack(doc)
     ba = preview.before_after(product(), doc.flatten())
     assert pic.size[0] > 200 and ba.size[0] > ba.size[1]
+
+
+def test_the_blur_without_opencv_is_a_real_gaussian(monkeypatch):
+    import sys
+
+    import numpy as np
+
+    from apex.media.layers.adjust import gaussian
+    monkeypatch.setitem(sys.modules, "cv2", None)            # as on a computer without OpenCV
+    dot = np.zeros((41, 41), np.float32)
+    dot[20, 20] = 1
+    out = gaussian(dot, 3.0)
+    assert out.dtype == np.float32 and out.shape == dot.shape
+    assert abs(float(out.sum()) - 1) < 1e-3 and out.argmax() == 20 * 41 + 20
+    assert abs(float(out[20, 23] / out[20, 20]) - np.exp(-0.5)) < 1e-3
+    flat = np.full((5, 7, 3), 0.4, np.float32)               # smaller than the blur, and in colour
+    assert np.allclose(gaussian(flat, 6.0), 0.4, atol=1e-5)

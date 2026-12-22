@@ -335,11 +335,19 @@ def gaussian(img: np.ndarray, sigma: float) -> np.ndarray:
         import cv2
         return cv2.GaussianBlur(img, (0, 0), sigmaX=float(sigma), sigmaY=float(sigma), borderType=cv2.BORDER_REFLECT)
     except ImportError:
-        from PIL import Image, ImageFilter
-        chans = img[..., None] if img.ndim == 2 else img
-        out = np.stack([np.asarray(Image.fromarray(chans[..., k].astype(np.float32), "F")
-                                   .filter(ImageFilter.GaussianBlur(sigma))) for k in range(chans.shape[-1])], -1)
-        return out[..., 0] if img.ndim == 2 else out.astype(np.float32)
+        # Pillow can't blur floating-point pictures, so do it here: one pass down, one across.
+        reach = max(1, int(np.ceil(3 * sigma)))
+        taps = np.exp(-0.5 * (np.arange(-reach, reach + 1, dtype=np.float32) / sigma) ** 2)
+        taps /= taps.sum()
+        out = img.astype(np.float32)
+        for axis in (0, 1):
+            n = out.shape[axis]
+            pad = [(reach, reach) if a == axis else (0, 0) for a in range(out.ndim)]
+            wide = np.pad(out, pad, mode="symmetric")
+            out = np.zeros_like(out)
+            for k, w in enumerate(taps):
+                out += w * (wide[k:k + n] if axis == 0 else wide[:, k:k + n])
+        return out
 
 
 def clarity(rgb: np.ndarray, amount: float = 40) -> np.ndarray:

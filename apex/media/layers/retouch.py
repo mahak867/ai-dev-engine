@@ -47,7 +47,7 @@ def inpaint(rgb: np.ndarray, mask: np.ndarray, notes: list[str], radius: int = 0
                 got = got.resize((w, h), Image.Resampling.LANCZOS)
             return np.asarray(got, np.float32) / 255, "LaMa via IOPaint"
         except Exception as e:  # noqa: BLE001 - the server is optional; fall back and say so
-            notes.append(f"IOPaint at {url} didn't answer ({type(e).__name__}); used OpenCV inpaint instead")
+            notes.append(f"IOPaint at {url} didn't answer ({type(e).__name__}); used APEX's own fill instead")
     ys, xs = np.nonzero(mask > 0.5)
     if not len(ys):
         return rgb, "nothing to fill"
