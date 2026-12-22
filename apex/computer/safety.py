@@ -143,11 +143,13 @@ def matches(kind: str, name: str) -> bool:
 def risky(action: dict, label: str = "", url: str = "") -> str | None:
     """Why this step needs your yes, or None. ``label`` is the button or field's visible text."""
     kind = action.get("action", "")
-    if kind in ("type", "key") and SECRET_FIELD.search(f"{label} {action.get('field', '')}"):
+    if kind in ("type", "key", "set") and SECRET_FIELD.search(f"{label} {action.get('field', '')}"):
         raise Blocked("that box asks for a password or code; you type those yourself")
     if kind == "key" and str(action.get("key", "")).lower() in RISKY_KEYS:
         return f"press {action.get('key')}"
-    if kind in ("click", "double_click", "submit") or (kind in ("type", "key") and action.get("submit")):
+    if kind == "window" and action.get("do") == "close":
+        return "close the window in front"
+    if kind in ("click", "double_click", "submit", "set") or (kind in ("type", "key") and action.get("submit")):
         hit = RISKY.search(label) or RISKY.search(str(action.get("why", "")))
         if hit:
             return f"{hit.group(0).lower()} ({label.strip()[:60] or 'this control'})"

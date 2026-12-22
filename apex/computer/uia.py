@@ -5,8 +5,8 @@ Qt (with accessibility) and Chrome/Edge/Electron, with exact rectangles. APEX re
 only falls back to pixels when a window has nothing to read (a canvas, a game, a timeline).
 
 * **One cross-process call per look.** ``uiautomation``'s raw ``IUIAutomation`` is asked for the
-  whole subtree with a ``CacheRequest`` (``FindAllBuildCache``), about 20-100 ms, instead of a
-  walk that asks each element separately (200-1500 ms). If that call isn't available the old
+  whole subtree with a ``CacheRequest`` (``FindAllBuildCache``), about 200 ms for File Explorer,
+  instead of a walk that asks each element separately (about 500 ms). If that call isn't available the old
   ``WalkControl`` walk is used, so nothing gets worse.
 * **Snapshots are cached** for a short time and dropped after every action, so two looks in a
   row cost one.
@@ -25,6 +25,7 @@ marked and never typed into; windows showing secrets are never read (``safety.se
 """
 from __future__ import annotations
 
+import importlib
 import sys
 import time
 from collections.abc import Callable
@@ -43,7 +44,17 @@ SNAPSHOT_TTL = 0.6
 P_NAME, P_TYPE, P_RECT, P_AUTOID = 30005, 30003, 30001, 30011
 P_OFFSCREEN, P_PASSWORD, P_ENABLED = 30022, 30019, 30010
 P_INVOKE, P_VALUE, P_TOGGLE, P_SELECT, P_EXPAND = 30031, 30043, 30041, 30036, 30028
-PATTERN_PROPS = {"invoke": P_INVOKE, "value": P_VALUE, "toggle": P_TOGGLE, "select": P_SELECT, "expand": P_EXPAND}
+P_RANGE, P_SCROLL, P_WINDOW, P_CONTAINER = 30033, 30034, 30044, 30108
+PATTERN_PROPS = {"invoke": P_INVOKE, "value": P_VALUE, "toggle": P_TOGGLE, "select": P_SELECT, "expand": P_EXPAND,
+                 "range": P_RANGE, "scroll": P_SCROLL}
+P_READONLY, P_VALUE_NOW, P_RANGE_NOW, P_RANGE_READONLY, P_MIN, P_MAX = 30046, 30045, 30047, 30048, 30049, 30050
+P_EXPANDED, P_SELECTED, P_TOGGLED, P_DEFAULT = 30070, 30079, 30086, 30100
+STATE_PROPS = (P_READONLY, P_VALUE_NOW, P_RANGE_NOW, P_RANGE_READONLY, P_MIN, P_MAX, P_EXPANDED, P_SELECTED,
+               P_TOGGLED, P_DEFAULT)
+# A control of any kind is worth a number when it can be worked, so custom-drawn ones count too.
+WORKABLE = {"invoke", "toggle", "select", "expand", "range", "default"}
+# Menus, drop-down lists and flyouts are windows of their own, beside the one they belong to.
+POPUP_CLASSES = {"#32768", "ComboLBox", "Xaml_WindowedPopupClass", "DropDown", "Net UI Tool Window"}
 
 
 @dataclass
@@ -57,6 +68,7 @@ class Element:
     enabled: bool = True
     patterns: list[str] = field(default_factory=list)
     handle: Any = None                               # the backend's own object, for pattern actions
+    state: str = ""                                  # checked, expanded, 40 of 0-100...
 
     @property
     def x(self) -> int:
@@ -74,17 +86,20 @@ class Element:
             d["patterns"] = list(self.patterns)
         if self.auto_id:
             d["id"] = self.auto_id
+        if self.state:
+            d["state"] = self.state
         return d
 
 
 def number(raw: list[dict[str, Any]], limit: int = MAX_CONTROLS) -> list[Element]:
-    """Backend rows -> numbered ``Element``s: visible, a real size, a kind worth naming."""
+    """Backend rows -> numbered ``Element``s: visible, a real size, and either a kind worth naming or
+    something you can do with it. When there are too many, plain text gives way to controls."""
     out: list[Element] = []
     for r in raw:
-        if len(out) >= limit:
-            break
         kind = str(r.get("kind", "")).replace("Control", "")
-        if kind not in KINDS or r.get("offscreen"):
+        pats = set(r.get("patterns", []))
+        if r.get("offscreen") or (kind not in KINDS and not WORKABLE & pats
+                                  and not ("scroll" in pats and r.get("name"))):
             continue
         if kind == "Text" and not r.get("name"):
             continue
@@ -93,8 +108,42 @@ def number(raw: list[dict[str, Any]], limit: int = MAX_CONTROLS) -> list[Element
             continue
         out.append(Element(len(out) + 1, kind, str(r.get("name") or "")[:80], (left, top, right, bottom),
                            str(r.get("auto_id") or ""), bool(r.get("password")), bool(r.get("enabled", True)),
-                           [p for p in r.get("patterns", []) if p in PATTERN_PROPS], r.get("handle")))
+                           [p for p in r.get("patterns", []) if p in PATTERN_PROPS or p == "default"],
+                           r.get("handle"), str(r.get("state") or "")))
+    if len(out) > limit:
+        controls = [e for e in out if e.kind != "Text"][:limit]
+        keep = {id(e) for e in controls + [e for e in out if e.kind == "Text"][: limit - len(controls)]}
+        out = [e for e in out if id(e) in keep]
+        for i, e in enumerate(out, 1):
+            e.ref = i
     return out
+
+
+def state_of(get: Callable[[int], Any], patterns: list[str], kind: str = "") -> str:
+    """What a control is set to, from its cached properties: checked, expanded, 40 of 0-100, a list's pick.
+    What's typed in a text box is left out."""
+    said = []
+    if "toggle" in patterns:
+        said.append({0: "off", 1: "on"}.get(get(P_TOGGLED), "partly on"))
+    if "select" in patterns and get(P_SELECTED):
+        said.append("selected")
+    if "expand" in patterns and get(P_EXPANDED) in (0, 1):
+        said.append("open" if get(P_EXPANDED) else "closed")
+    if "range" in patterns:
+        said.append(f"{get(P_RANGE_NOW):g} of {get(P_MIN):g}-{get(P_MAX):g}")
+    elif kind in ("ComboBox", "Slider", "Spinner") and "value" in patterns and get(P_VALUE_NOW):
+        said.append(str(get(P_VALUE_NOW))[:60])
+    return ", ".join(said)
+
+
+def _load(name: str) -> Any:
+    """Import ``name``, looking again once. comtypes makes a folder the first time it loads and imports
+    it straight away; a USB stick keeps times to two seconds, so Python can miss that the folder is new."""
+    try:
+        return importlib.import_module(name)
+    except ImportError:
+        importlib.invalidate_caches()
+        return importlib.import_module(name)
 
 
 # ── backends ──────────────────────────────────────────────────────────────────
@@ -102,9 +151,8 @@ class UIAutomationBackend:  # pragma: no cover - Windows only; exercised through
     """``uiautomation`` with one cached FindAll; falls back to its WalkControl."""
 
     def __init__(self) -> None:
-        import uiautomation as auto  # type: ignore[import-not-found]
-        self.auto = auto
-        self._cache_ok = True
+        self.auto: Any = _load("uiautomation")
+        self._misses = 0            # one-call reads that failed in a row
 
     def _top(self) -> Any:
         win = self.auto.GetForegroundControl()
@@ -114,29 +162,72 @@ class UIAutomationBackend:  # pragma: no cover - Windows only; exercised through
         top = self._top()
         if top is None:
             return []
-        if self._cache_ok:
+        if self._misses < 3:        # a window closing mid-read fails once; an old library fails every time
             try:
-                return self._cached(top)
+                rows: list[dict[str, Any]] = []
+                for popup in self._popups(top):              # an open menu is what you'd click next
+                    rows += self._cached(popup)
+                rows += self._cached(top)
+                self._misses = 0
+                return rows
             except Exception:  # noqa: BLE001 - an older uiautomation or COM error: walk instead
-                self._cache_ok = False
+                self._misses += 1
         return self._walk(top)
 
+    def _popups(self, top: Any) -> list[Any]:
+        """The front program's open menus, drop-down lists and flyouts."""
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.WinDLL("user32")  # type: ignore[attr-defined]
+        front, mine, found = top.NativeWindowHandle, wintypes.DWORD(), []
+        user32.GetWindowThreadProcessId(wintypes.HWND(front), ctypes.byref(mine))
+
+        def look(hwnd: int, _: int) -> bool:
+            pid, name = wintypes.DWORD(), ctypes.create_unicode_buffer(64)
+            user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+            if hwnd != front and pid.value == mine.value and user32.IsWindowVisible(wintypes.HWND(hwnd)):
+                user32.GetClassNameW(wintypes.HWND(hwnd), name, 64)
+                if name.value in POPUP_CLASSES:
+                    found.append(hwnd)
+            return True
+
+        proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(look)  # type: ignore[attr-defined]
+        user32.EnumWindows(proc, 0)
+        return [c for c in (self.auto.ControlFromHandle(h) for h in found) if c]
+
     def _cached(self, top: Any) -> list[dict[str, Any]]:
-        ia = self.auto._AutomationClient.instance().IUIAutomation
+        # The client class lives in the package's inner module; the package itself doesn't export it.
+        inner = getattr(self.auto, "uiautomation", self.auto)
+        ia = inner._AutomationClient.instance().IUIAutomation
         req = ia.CreateCacheRequest()
-        for pid in (P_NAME, P_TYPE, P_RECT, P_AUTOID, P_OFFSCREEN, P_PASSWORD, P_ENABLED, *PATTERN_PROPS.values()):
+        req.TreeFilter = ia.RawViewCondition       # the same view WalkControl reads
+        for pid in (P_NAME, P_TYPE, P_RECT, P_AUTOID, P_OFFSCREEN, P_PASSWORD, P_ENABLED, *PATTERN_PROPS.values(),
+                    *STATE_PROPS):
             req.AddProperty(pid)
-        found = top.Element.FindAllBuildCache(4, ia.CreateTrueCondition(), req)   # TreeScope_Descendants
+        # Only what's on screen: a browser window can hold 10,000 controls, nearly all scrolled away,
+        # and the first few hundred of those would crowd out the ones you can see.
+        shown = ia.CreatePropertyCondition(P_OFFSCREEN, False)
+        found = top.Element.FindAllBuildCache(4, shown, req)   # TreeScope_Descendants
         rows = []
         for i in range(found.Length):
             el = found.GetElement(i)
             rc = el.CachedBoundingRectangle
-            ctl = self.auto.Control.CreateControlFromElement(el)
-            rows.append({"kind": ctl.ControlTypeName if ctl else "", "name": el.CachedName,
-                         "rect": (rc.left, rc.top, rc.right, rc.bottom), "auto_id": el.CachedAutomationId,
+            # Everything here is read from the one cached answer; asking a control anything live is
+            # another call into the window, and hundreds of those take seconds.
+            kind = self.auto.ControlTypeNames.get(el.CachedControlType, "")
+            get = el.GetCachedPropertyValue
+            pats = [n for n, pid in PATTERN_PROPS.items() if get(pid)]
+            if "value" in pats and get(P_READONLY):
+                pats.remove("value")
+            if "range" in pats and get(P_RANGE_READONLY):
+                pats.remove("range")                 # a progress bar
+            if not WORKABLE & set(pats) and str(get(P_DEFAULT) or "").lower() in ("click", "press", "open", "jump"):
+                pats.append("default")
+            rows.append({"kind": kind, "name": el.CachedName or "",
+                         "rect": (rc.left, rc.top, rc.right, rc.bottom), "auto_id": el.CachedAutomationId or "",
                          "offscreen": bool(el.CachedIsOffscreen), "password": bool(el.CachedIsPassword),
-                         "enabled": bool(el.CachedIsEnabled), "handle": ctl,
-                         "patterns": [n for n, pid in PATTERN_PROPS.items() if el.GetCachedPropertyValue(pid)]})
+                         "enabled": bool(el.CachedIsEnabled), "handle": el,
+                         "patterns": pats, "state": state_of(get, pats, kind.replace("Control", ""))})
             if len(rows) >= MAX_CONTROLS * 4:
                 break
         return rows
@@ -162,6 +253,8 @@ class UIAutomationBackend:  # pragma: no cover - Windows only; exercised through
 
     def act(self, el: Element, pattern: str, value: str = "") -> None:
         c = el.handle
+        if not hasattr(c, "GetInvokePattern"):      # a raw element from the cached look
+            c = self.auto.Control.CreateControlFromElement(c)
         if pattern == "invoke":
             c.GetInvokePattern().Invoke()
         elif pattern == "value":
@@ -171,9 +264,95 @@ class UIAutomationBackend:  # pragma: no cover - Windows only; exercised through
         elif pattern == "select":
             c.GetSelectionItemPattern().Select()
         elif pattern == "expand":
-            c.GetExpandCollapsePattern().Expand()
+            c.GetExpandCollapsePattern().Collapse() if value == "close" else c.GetExpandCollapsePattern().Expand()
+        elif pattern == "range":
+            r, want = c.GetRangeValuePattern(), float(value)
+            low, high = r.Minimum, r.Maximum
+            if low < high and not low <= want <= high:
+                raise ValueError(f"{value} is outside {low:g}-{high:g}")
+            r.SetValue(want)
+        elif pattern == "scroll":
+            amount = self.auto.ScrollAmount
+            c.GetScrollPattern().Scroll(amount.NoAmount, amount.LargeDecrement if value == "up" else amount.LargeIncrement)
+        elif pattern == "default":
+            c.GetLegacyIAccessiblePattern().DoDefaultAction()
         else:
             raise ValueError(pattern)
+
+    def reach(self, name: str) -> bool:
+        """Scroll something in the front window into view by its name, even in a list that hasn't
+        made it yet. True when it was found."""
+        top = self._top()
+        if top is None:
+            return False
+        inner = getattr(self.auto, "uiautomation", self.auto)
+        ia = inner._AutomationClient.instance().IUIAutomation
+        named = ia.CreatePropertyConditionEx(P_NAME, name, 1)             # 1: upper and lower case are the same
+        if top.Element.FindFirst(4, ia.CreateAndCondition(named, ia.CreatePropertyCondition(P_OFFSCREEN, False))):
+            return True                                                   # already on screen
+        raw = top.Element.FindFirst(4, named)
+        make = self.auto.Control.CreateControlFromElement
+        ids = self.auto.PatternId
+        if not raw:
+            boxes = top.Element.FindAll(4, ia.CreatePropertyCondition(P_CONTAINER, True))
+            for i in range(min(boxes.Length, 20)):
+                box = make(boxes.GetElement(i))
+                pattern = box.GetPattern(ids.ItemContainerPattern) if box else None
+                try:
+                    raw = pattern.pattern.FindItemByProperty(None, P_NAME, name) if pattern else None
+                except Exception:  # noqa: BLE001 - a list that can't search by name: try the next one
+                    raw = None
+                if raw:
+                    break
+        hit = make(raw) if raw else None
+        if hit is None:
+            return False
+        virtual = hit.GetPattern(ids.VirtualizedItemPattern)
+        if virtual:
+            virtual.Realize()
+        scroll = hit.GetPattern(ids.ScrollItemPattern)
+        if scroll:
+            scroll.ScrollIntoView()
+            return True
+        # An old-style list: its items can't scroll themselves, so page through the list they're in.
+        box = hit.GetParentControl()
+        pages = box.GetPattern(ids.ScrollPattern) if box else None
+        if not pages:
+            return False
+        pages.SetScrollPercent(-1, 0)                                     # -1: leave sideways alone
+        for _ in range(200):
+            if not hit.IsOffscreen:
+                return True
+            if pages.VerticalScrollPercent >= 100:
+                break
+            pages.Scroll(self.auto.ScrollAmount.NoAmount, self.auto.ScrollAmount.LargeIncrement)
+        return not hit.IsOffscreen
+
+    def window(self, do: str) -> None:
+        """minimize, maximize, restore or close the front window."""
+        top = self._top()
+        pattern = top.GetPattern(self.auto.PatternId.WindowPattern) if top else None
+        if not pattern:
+            raise LookupError("the front window can't be changed that way")
+        if do == "close":
+            pattern.Close()
+        else:
+            state = self.auto.WindowVisualState
+            pattern.SetWindowVisualState({"minimize": state.Minimized, "maximize": state.Maximized,
+                                          "restore": state.Normal}[do])
+
+    def switch(self, name: str) -> str:
+        """Bring an open window to the front by part of its title. Windows showing secrets are not found."""
+        from apex.computer.safety import secret_window
+        want = name.lower().strip()
+        windows: list[Any] = self.auto.GetRootControl().GetChildren()
+        for w in windows:
+            title = w.Name or ""
+            if want and want in title.lower() and not secret_window(title) and w.ControlTypeName in (
+                    "WindowControl", "PaneControl"):
+                w.SetActive()
+                return title
+        raise LookupError(f"no open window is called {name!r}")
 
 
 class PywinautoBackend:  # pragma: no cover - Windows only
@@ -206,6 +385,34 @@ class PywinautoBackend:  # pragma: no cover - Windows only
             el.handle.expand()
         else:
             raise ValueError(pattern)
+
+
+def admin_window() -> bool:
+    """Is the window in front running as administrator while APEX isn't? Windows then ignores APEX's
+    clicks and keys there. That is Windows protecting itself, and APEX doesn't try to get round it."""
+    if not sys.platform.startswith("win"):
+        return False
+    import ctypes
+    from ctypes import wintypes
+    if ctypes.WinDLL("shell32").IsUserAnAdmin():  # type: ignore[attr-defined]
+        return False
+    user32, k32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")  # type: ignore[attr-defined]
+    adv = ctypes.WinDLL("advapi32")  # type: ignore[attr-defined]
+    user32.GetForegroundWindow.restype = k32.OpenProcess.restype = wintypes.HANDLE
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(wintypes.HWND(user32.GetForegroundWindow()), ctypes.byref(pid))
+    proc = k32.OpenProcess(0x1000, False, pid)                            # may ask only for basic facts
+    if not proc:
+        return False
+    token, high, size = wintypes.HANDLE(), wintypes.DWORD(), wintypes.DWORD()
+    try:
+        if not adv.OpenProcessToken(wintypes.HANDLE(proc), 8, ctypes.byref(token)):
+            return True                                                   # Windows won't even say
+        adv.GetTokenInformation(token, 20, ctypes.byref(high), 4, ctypes.byref(size))
+        k32.CloseHandle(token)
+        return bool(high.value)
+    finally:
+        k32.CloseHandle(wintypes.HANDLE(proc))
 
 
 def default_backend() -> Any:
@@ -272,6 +479,16 @@ class Tree:
             raise LookupError(f"{el.name or el.kind} has no {pattern} action")
         try:
             self.backend.act(el, pattern, value)
+        finally:
+            self.invalidate()
+
+    def ask(self, what: str, *args: Any) -> Any:
+        """``reach``, ``window`` or ``switch``, where this system's reader has them."""
+        fn = getattr(self.backend, what, None)
+        if fn is None:
+            raise LookupError(f"{what} needs Windows and the uiautomation package")
+        try:
+            return fn(*args)
         finally:
             self.invalidate()
 

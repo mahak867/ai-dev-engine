@@ -59,6 +59,11 @@ STEP_SYSTEM = {
         "the cursor is)\n"
         '{"action": "drag", "from": 4, "to": "C7"}   (from and to are each a control number, a cell or '
         '[x, y]: use drag to move a file between folders)\n'
+        '{"action": "set", "ref": 5, "value": 40}   (a slider, a number box, or a drop-down list by its option)\n'
+        '{"action": "expand", "ref": 6} | {"action": "collapse", "ref": 6}   (lists, menus, tree branches)\n'
+        '{"action": "reach", "name": "Printers"}   (scrolls to something in this window you can\'t see yet)\n'
+        '{"action": "window", "do": "maximize"}   (or minimize, restore, close; or "switch" with the "name" of '
+        "an open window)\n"
         '{"action": "key", "key": "ctrl+l"} | {"action": "scroll", "dy": 600} | {"action": "wait", '
         '"seconds": 2}\n'
         '{"action": "ask", "question": "..."} | {"action": "done", "answer": "what you found or did"}\n'
@@ -211,7 +216,7 @@ def _app_ok(title: str, confirm: Confirm, seen: set[str]) -> bool:
 
 
 # Steps that should change what the page or screen shows; when one doesn't, the Executor is told.
-_EFFECTFUL = {"click", "double_click", "goto", "back", "select", "drag", "key"}
+_EFFECTFUL = {"click", "double_click", "goto", "back", "select", "drag", "key", "set", "expand", "collapse", "window"}
 
 
 def fingerprint(mode: str, snap: dict[str, Any]) -> str:
@@ -221,7 +226,7 @@ def fingerprint(mode: str, snap: dict[str, Any]) -> str:
         parts = [snap.get("url"), snap.get("title"), snap.get("text"), snap.get("scroll"),
                  [(e.get("name"), e.get("checked")) for e in snap.get("elements", [])]]
     else:
-        parts = [snap.get("window"), [(e.get("name"), e.get("x"), e.get("y")) for e in snap.get("elements", [])]]
+        parts = [snap.get("window"), [(e.get("name"), e.get("x"), e.get("y"), e.get("state")) for e in snap.get("elements", [])]]
     return hashlib.sha1(json.dumps(parts, default=str, sort_keys=True).encode()).hexdigest()
 
 
@@ -380,7 +385,8 @@ def run(task: str, driver: Any, *, mode: str = "browser", model: str = "auto", s
             surprise = kind in _EFFECTFUL and effect is not None and not effect.changed
             if surprise:
                 history.append(f"   (step {n} changed nothing on the screen; looking again)")
-            return step, "", not surprise and not (control is not None and control.dirty)
+            # another window may be in front now, and it needs your yes before anything happens in it
+            return step, "", kind != "window" and not surprise and not (control is not None and control.dirty)
         except safety.Blocked as e:
             history.append(f"{n}. {kind}: blocked, {e}")
             note("Executor", str(e))

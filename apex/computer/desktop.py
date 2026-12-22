@@ -238,6 +238,7 @@ class Desktop:
 
     def observe(self) -> dict[str, Any]:
         from apex import vision
+        from apex.computer import uia
         from apex.computer.safety import secret_window
         self._n += 1
         title = _window_title()
@@ -257,6 +258,8 @@ class Desktop:
         w, h = self.mouse.size()
         snap: dict[str, Any] = {"window": title, "size": [w, h], "elements": self._controls,
                                 "screenshot": str(shot)}
+        if self.tree is not None and self.tree.available and uia.admin_window():
+            snap["admin"] = True
         if len(self._controls) < 3:
             marks = self._marks(shot)
             if marks:
@@ -382,12 +385,15 @@ class Desktop:
             el = self._element(action) if kind == "click" else None
             pattern = ("toggle" if el is not None and "toggle" in el.patterns else
                        "select" if el is not None and "select" in el.patterns and "invoke" not in el.patterns else
-                       "invoke")
-            if self._pattern(el, pattern):
+                       next((p for p in ("invoke", "expand", "default") if el is not None and p in el.patterns),
+                            "invoke"))
+            opened = el is not None and "open" in el.state.split(", ")
+            if self._pattern(el, pattern, "close" if pattern == "expand" and opened else ""):
                 self._settle()
                 if DELETE.search(label):
                     self._tell("to_bin")
-                return f"{pattern}d {label or 'the control'}"
+                said = {"select": "selected", "expand": "closed" if opened else "opened", "default": "clicked"}
+                return f"{said.get(pattern, pattern + 'd')} {label or 'the control'}"
             self._glide(x, y, label)
             button, clicks = {"click": ("left", 1), "double_click": ("left", 2), "right_click": ("right", 1)}[kind]
             self.mouse.click(x, y, button=button, clicks=clicks, duration=0)
@@ -437,6 +443,16 @@ class Desktop:
             if "+".join(keys) in DELETE_KEYS:
                 self._tell("to_bin")
             return f"pressed {'+'.join(keys)}"
+        if kind in ("set", "expand", "collapse", "reach", "window"):
+            done = self._work(kind, action)
+            self._settle()
+            return done
+        if kind == "scroll" and (action.get("ref") is not None or action.get("name")):
+            el = self._live(action, "scroll")
+            if "scroll" in el.patterns:
+                self.tree.act(el, "scroll", "up" if int(action.get("dy", 600)) < 0 else "down")
+                return f"scrolled {el.name or 'it'}"
+            self._glide(el.x, el.y, el.name)         # no scroll action of its own: the wheel, over it
         if kind == "scroll":
             self.mouse.scroll(int(action.get("dy", 600)))
             return "scrolled"
@@ -449,16 +465,77 @@ class Desktop:
             return "waited"
         raise ValueError(f"the desktop can't {kind!r}")
 
+    def _live(self, action: dict[str, Any], *needs: str) -> Any:
+        """The control a step names, for the steps only UI Automation can take. A label often has the
+        same name as what it labels, so one that can do what's needed goes first."""
+        ref = action.get("ref")
+        if ref is None:
+            self._by_name(str(action.get("name", "")))               # reads the window again if it must
+            want = str(action.get("name", "")).lower().strip()
+            able = [e for e in self._elements.values() if e.name.lower() == want and set(needs) & set(e.patterns)]
+            if able:
+                ref = able[0].ref
+        if ref is None:
+            ref = self._by_name(str(action.get("name", "")))["ref"]
+        el = self._elements.get(int(ref))
+        if el is None:
+            raise LookupError(f"there is no control [{ref}] any more; look again")
+        if not el.enabled:
+            raise LookupError(f"{el.name or el.kind} is greyed out")
+        return el
+
+    def _work(self, kind: str, action: dict[str, Any]) -> str:
+        """Steps with no mouse equivalent: sliders, lists, things scrolled away, the window itself."""
+        if self.tree is None or not self.tree.available:
+            raise LookupError(f"{kind} needs Windows UI Automation; use the mouse or the keyboard")
+        if kind == "window":
+            do = str(action.get("do", ""))
+            if do == "switch":
+                self.tree.ask("switch", str(action.get("name", "")))
+                return "switched window"
+            if do not in ("minimize", "maximize", "restore", "close"):
+                raise ValueError("a window step does switch, minimize, maximize, restore or close")
+            self.tree.ask("window", do)
+            return f"{do}d the window"
+        if kind == "reach":
+            name = str(action.get("name", ""))
+            if not name or not self.tree.ask("reach", name):
+                raise LookupError(f"nothing called {name!r} is in this window, even scrolled away")
+            return f"scrolled to {name}"
+        el = self._live(action, *(("range", "value", "expand") if kind == "set" else ("expand",)))
+        if kind != "set":
+            self.tree.act(el, "expand", "close" if kind == "collapse" else "")
+            return f"{'closed' if kind == 'collapse' else 'opened'} {el.name or 'it'}"
+        value = str(action.get("value", ""))
+        if el.password:
+            from apex.computer.safety import Blocked
+            raise Blocked("that box is a password box; you type passwords yourself")
+        for pattern in ("range", "value"):
+            if pattern in el.patterns:
+                self.tree.act(el, pattern, value)
+                return f"set {el.name or 'it'} to {value}"
+        if "expand" in el.patterns:                  # a list you can only pick from
+            self.tree.act(el, "expand")
+            time.sleep(0.3)
+            pick = self._live({"name": value}, "select", "invoke", "default")
+            self.tree.act(pick, next((p for p in ("select", "invoke", "default") if p in pick.patterns), "select"))
+            return f"set {el.name or 'it'} to {pick.name}"
+        raise LookupError(f"{el.name or el.kind} can't be set; click it or type in it")
+
     def close(self) -> None:
         return None
 
 
 def describe(snap: dict[str, Any]) -> str:
     lines = [f"Active window: {snap.get('window') or 'unknown'}", f"Screen: {snap.get('size')}"]
+    if snap.get("admin"):
+        lines.append("This window runs as administrator, so Windows ignores APEX's clicks and keys in it. "
+                     "Ask the user to do this part.")
     if snap.get("elements"):
         lines.append("Controls in the active window:")
         for c in snap["elements"]:
-            lines.append(f"[{c['ref']}] {c['kind']} \"{c['name']}\"" + (" (password)" if c.get("password") else ""))
+            lines.append(f"[{c['ref']}] {c['kind']} \"{c['name']}\"" + (" (password)" if c.get("password") else "")
+                         + (f" ({c['state']})" if c.get("state") else ""))
     if snap.get("marks"):
         lines.append("The screenshot has numbered boxes (set-of-marks): controls first, then regions found on "
                      "the picture. Point at one with its number, like {\"action\": \"click\", \"ref\": 14}.")

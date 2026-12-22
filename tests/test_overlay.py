@@ -248,6 +248,7 @@ def test_desktop_hides_the_agents_for_screenshots(tmp_path, monkeypatch):
     monkeypatch.setattr(desktop, "_window_title", lambda: "Downloads")
     monkeypatch.setattr(desktop, "_controls", lambda: [])
     d = desktop.Desktop(slow=0, workdir=tmp_path, overlay=FakeOverlay(), mouse=winput.Mouse(Backend()))
+    d.tree = None
     snap = d.observe()
     assert log[:3] == ["hide", "shot", "show"] and snap["grid"]
     d.caption("Executor", "opening Downloads")
