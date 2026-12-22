@@ -11,6 +11,13 @@ Cursor, VS Code…):
     Coder ⇄ Reviewer → SelfHealer → Debugger → Executor → DocWriter, with
     Memory), written under APEX_MCP_OUTPUT_DIR with path containment
   * apex://agents         — resource describing the agents
+  * APEX's own abilities  — the built-in tools the agents use in chat
+    (apex/tools/builtin_tools.py): list_presets, describe_preset, apply_preset,
+    edit_media, list_saved_routines, show_saved_routine, run_saved_routine, morning_brief, list_connectors,
+    list_key_names, list_computer_checks, computer_check, transcribe_audio.
+    Read-only ones are marked readOnlyHint; the others ask the user through
+    MCP elicitation before they run (no answer, or a client without
+    elicitation, is a no).
 
 Transports:
   apex-mcp                      # stdio (what Claude Desktop launches)
@@ -34,6 +41,8 @@ from typing import Any
 
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import ToolAnnotations
+from pydantic import BaseModel, Field
 
 from apex.agent_tools import adapt_inputs
 
@@ -106,6 +115,103 @@ def call_agent(tool: str, inputs: dict) -> dict:
     return out
 
 
+# ── APEX's own abilities (apex/tools/builtin_tools.py) ────────────────────────
+class Approve(BaseModel):
+    """What the client's yes/no form asks for."""
+    approve: bool = Field(default=False, description="Yes, let APEX do this")
+
+
+async def ask_client(ctx: Context, question: str) -> bool:
+    """Ask the user through the client (MCP elicitation). No answer, a decline or a client that
+    can't ask is a no, so nothing that changes things runs unasked."""
+    try:
+        got = await ctx.elicit(question, schema=Approve)
+    except Exception:  # noqa: BLE001 - the client doesn't support elicitation: that's a no
+        return False
+    return getattr(got, "action", "") == "accept" and bool(getattr(getattr(got, "data", None), "approve", False))
+
+
+async def run_builtin(ctx: Context, name: str, args: dict) -> str:
+    """Call one built-in tool on a worker thread; its yes/no questions go back to the client."""
+    import anyio
+
+    from apex.tools import builtin_tools
+
+    def confirm(question: str) -> bool:
+        return anyio.from_thread.run(ask_client, ctx, question)
+
+    clean = {k: v for k, v in args.items() if v not in (None, "", [], {})}
+    return await anyio.to_thread.run_sync(lambda: builtin_tools.call(name, clean, confirm=confirm))
+
+
+def _hints(name: str) -> ToolAnnotations:
+    from apex.tools import builtin_tools
+    t = builtin_tools.get(name)
+    return ToolAnnotations(title=name.replace("_", " ").capitalize(), readOnlyHint=t.trusted,
+                           destructiveHint=False, openWorldHint=name in ("morning_brief", "transcribe_audio"))
+
+
+def _add_builtin_tools(mcp: FastMCP) -> None:
+    from apex.tools import builtin_tools
+
+    def doc(name: str) -> str:
+        return builtin_tools.get(name).description
+
+    @mcp.tool(description=doc("list_presets"), annotations=_hints("list_presets"))
+    async def list_presets(ctx: Context, kind: str = "") -> str:
+        return await run_builtin(ctx, "list_presets", {"kind": kind})
+
+    @mcp.tool(description=doc("describe_preset"), annotations=_hints("describe_preset"))
+    async def describe_preset(ctx: Context, name: str, kind: str = "") -> str:
+        return await run_builtin(ctx, "describe_preset", {"name": name, "kind": kind})
+
+    @mcp.tool(description=doc("apply_preset"), annotations=_hints("apply_preset"))
+    async def apply_preset(ctx: Context, file: str, name: str, kind: str = "", extra_words: str = "") -> str:
+        return await run_builtin(ctx, "apply_preset", {"file": file, "name": name, "kind": kind,
+                                                       "extra_words": extra_words})
+
+    @mcp.tool(description=doc("edit_media"), annotations=_hints("edit_media"))
+    async def edit_media(ctx: Context, file: str, instruction: str, kind: str = "", app: str = "") -> str:
+        return await run_builtin(ctx, "edit_media", {"file": file, "instruction": _clip(instruction, 4000),
+                                                     "kind": kind, "app": app})
+
+    @mcp.tool(description=doc("list_saved_routines"), annotations=_hints("list_saved_routines"))
+    async def list_saved_routines(ctx: Context) -> str:
+        return await run_builtin(ctx, "list_saved_routines", {})
+
+    @mcp.tool(description=doc("show_saved_routine"), annotations=_hints("show_saved_routine"))
+    async def show_saved_routine(ctx: Context, name: str) -> str:
+        return await run_builtin(ctx, "show_saved_routine", {"name": name})
+
+    @mcp.tool(description=doc("run_saved_routine"), annotations=_hints("run_saved_routine"))
+    async def run_saved_routine(ctx: Context, name: str, inputs: dict[str, str] | None = None) -> str:
+        return await run_builtin(ctx, "run_saved_routine", {"name": name, "inputs": inputs})
+
+    @mcp.tool(description=doc("morning_brief"), annotations=_hints("morning_brief"))
+    async def morning_brief(ctx: Context) -> str:
+        return await run_builtin(ctx, "morning_brief", {})
+
+    @mcp.tool(description=doc("list_connectors"), annotations=_hints("list_connectors"))
+    async def list_connectors(ctx: Context) -> str:
+        return await run_builtin(ctx, "list_connectors", {})
+
+    @mcp.tool(description=doc("list_key_names"), annotations=_hints("list_key_names"))
+    async def list_key_names(ctx: Context) -> str:
+        return await run_builtin(ctx, "list_key_names", {})
+
+    @mcp.tool(description=doc("list_computer_checks"), annotations=_hints("list_computer_checks"))
+    async def list_computer_checks(ctx: Context) -> str:
+        return await run_builtin(ctx, "list_computer_checks", {})
+
+    @mcp.tool(description=doc("computer_check"), annotations=_hints("computer_check"))
+    async def computer_check(ctx: Context, names: list[str] | None = None) -> str:
+        return await run_builtin(ctx, "computer_check", {"names": names})
+
+    @mcp.tool(description=doc("transcribe_audio"), annotations=_hints("transcribe_audio"))
+    async def transcribe_audio(ctx: Context, file: str, language: str = "") -> str:
+        return await run_builtin(ctx, "transcribe_audio", {"file": file, "language": language})
+
+
 # ── server ────────────────────────────────────────────────────────────────────
 def build_server(host: str = "127.0.0.1", port: int = 8002) -> FastMCP:
     allowed_hosts = [h.strip() for h in os.environ.get(
@@ -117,7 +223,10 @@ def build_server(host: str = "127.0.0.1", port: int = 8002) -> FastMCP:
         instructions=("APEX Society: a 9-agent software team. Use generate_project to build a whole "
                       "project end to end, or the single-agent tools (plan_project, generate_code, "
                       "review_code, …) to use one specialist. search_code, ask_repo, explain_file, "
-                      "review_diff and commit_message work on the user's own code, read-only."),
+                      "review_diff and commit_message work on the user's own code, read-only. "
+                      "APEX's own abilities (media presets and edits, taught routines, the morning brief, "
+                      "connectors, key names, the computer self-check, transcription) are tools too; the "
+                      "ones that change things ask the user first."),
         host=host, port=port,
         transport_security=TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
@@ -259,6 +368,8 @@ def build_server(host: str = "127.0.0.1", port: int = 8002) -> FastMCP:
         (applying is done from the terminal with apex job --apply)."""
         from apex.workspace import jobs
         return (await _ws(jobs.run_job, _clip(instruction, 2000), repo[:1000])).to_dict()
+
+    _add_builtin_tools(mcp)
 
     @mcp.resource("apex://profile")
     def user_profile() -> str:

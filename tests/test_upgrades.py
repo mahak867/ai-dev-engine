@@ -297,6 +297,7 @@ def _session_call(server, coro_fn):
 class TestMcpSdk:
     def test_lists_tools_and_resource(self):
         from apex import mcp_sdk as apex_mcp
+        from apex.tools import builtin_tools
         server = apex_mcp.build_server()
 
         async def f(c):
@@ -306,7 +307,7 @@ class TestMcpSdk:
         names, res = _session_call(server, f)
         assert set(names) == {"plan_project", "design_architecture", "generate_code", "review_code",
                               "heal_code", "debug_error", "write_documentation", "generate_project",
-                              "search_code", "ask_repo", "explain_file", "review_diff", "commit_message", "audit_dependencies", "propose_repo_change"}
+                              "search_code", "ask_repo", "explain_file", "review_diff", "commit_message", "audit_dependencies", "propose_repo_change"} | set(builtin_tools.TOOLS)
         roster = json.loads(res.contents[0].text)
         assert roster["count"] == 9
 
