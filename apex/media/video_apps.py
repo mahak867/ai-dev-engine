@@ -1,5 +1,5 @@
 """The timeline as a script for the owner's editors: After Effects, Premiere Pro, DaVinci Resolve,
-Blender's Video Sequencer and melt (Shotcut/Kdenlive's engine).
+Blender's Video Sequencer, melt (Shotcut/Kdenlive's engine), and Kdenlive or Shotcut themselves.
 
 Every script is written from the timeline itself (no model call, so the same edit always gives the
 same script), shown to you, and run only after your yes:
@@ -18,6 +18,9 @@ same script), shown to you, and run only after your yes:
 * Blender VSE: a headless ``blender -b -P`` script, tolerant of 4.x (``sequences``) and 5.x
   (``strips``, ``length`` on effect strips), with CROSS/WIPE transitions and TEXT strips.
 * melt: renders the MLT XML export as is.
+* Kdenlive / Shotcut (the open-source Premiere): the same MLT XML, rendered by the melt each of
+  them ships with, so nothing else has to be installed; Shotcut opens the file as a project and
+  Kdenlive adds it to the project bin as one clip.
 """
 from __future__ import annotations
 
@@ -35,9 +38,10 @@ from apex.media.timeline import exports
 from apex.media.timeline.model import Timeline
 from apex.media.timeline.render import caption_lines
 
-APPS = ("aftereffects", "premiere", "resolve", "blender", "melt")
+APPS = ("aftereffects", "premiere", "resolve", "blender", "melt", "kdenlive", "shotcut")
 NAMES = {"aftereffects": "After Effects", "premiere": "Premiere Pro", "resolve": "DaVinci Resolve",
-         "blender": "Blender", "melt": "melt (Shotcut/Kdenlive)"}
+         "blender": "Blender", "melt": "melt (Shotcut/Kdenlive)", "kdenlive": "Kdenlive", "shotcut": "Shotcut"}
+MLT_APPS = ("melt", "kdenlive", "shotcut")
 
 
 def _glob_last(patterns: list[str]) -> str:
@@ -72,9 +76,14 @@ def detect(app: str) -> dict[str, Any]:
             [r"C:\Program Files\Blender Foundation\Blender*\blender.exe"] if win else
             ["/Applications/Blender.app/Contents/MacOS/Blender"])
         how = "blender -b -P script.py (headless)"
+    elif app in ("kdenlive", "shotcut"):
+        from apex.media import oss_apps
+        exe = oss_apps.melt_for(app)
+        how = f"{NAMES[app]}'s own melt renders the MLT XML; open it in {NAMES[app]} to keep editing"
     else:
         exe = os.getenv("APEX_MELT") or shutil.which("melt") or _glob_last(
-            [r"C:\Program Files\Shotcut\melt.exe"] if win else ["/Applications/Shotcut.app/Contents/MacOS/melt"])
+            [r"C:\Program Files\Shotcut\melt.exe", r"C:\Program Files\kdenlive\bin\melt.exe"] if win
+            else ["/Applications/Shotcut.app/Contents/MacOS/melt"])
         how = "melt edit.mlt -consumer avformat:out.mp4"
     return {"app": app, "found": bool(exe and Path(exe).exists()), "exe": exe, "how": how}
 
@@ -623,8 +632,15 @@ def script(tl: Timeline, media: dict[str, dict[str, Any]], app: str, out_dir: st
         mlt = exports.export(tl, media, "mlt", out / f"{name}.mlt")
         text = mlt.read_text(encoding="utf-8")
         path = mlt
-        run_argv = melt_command(info["exe"], str(mlt), str(out / f"{name}-melt.mp4"))
-        how = f"melt renders {mlt.name}; Shotcut opens it and Kdenlive imports it"
+        suffix = "melt" if app == "melt" else app
+        run_argv = melt_command(info["exe"], str(mlt), str(out / f"{name}-{suffix}.mp4"))
+        if app == "kdenlive":
+            how = (f"Kdenlive's melt renders {mlt.name}; to keep editing, add {mlt.name} to a Kdenlive project "
+                   "(Project > Add Clip) and drop it on the timeline")
+        elif app == "shotcut":
+            how = f"Shotcut's melt renders {mlt.name}; open {mlt.name} in Shotcut (File > Open) to keep editing"
+        else:
+            how = f"melt renders {mlt.name}; Shotcut opens it and Kdenlive imports it"
         notes.append("music ducking isn't in the MLT file (melt mixes the bed at its set volume)")
     if path.suffix != ".mlt":
         path.write_text(text, encoding="utf-8")
