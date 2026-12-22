@@ -28,7 +28,7 @@ Output ONLY valid JSON."""
         prompt = f"{memory_ctx}\n\n---\n\n{base_prompt}" if memory_ctx else base_prompt
         msgs = self._messages(self.SYSTEM, prompt)
         try:
-            raw = self.llm.complete(msgs, max_tokens=2048)
+            raw = self._complete(msgs, max_tokens=2048)
             # strip markdown fences if present
             raw = re.sub(r"^```json\s*|\s*```$", "", raw.strip())
             plan = json.loads(raw)

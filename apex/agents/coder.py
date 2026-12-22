@@ -82,7 +82,7 @@ Make it fully functional — no mocks, no stubs.
             # Qwen 3.7 Max supports up to 1M context — use a much larger
             # token budget than before (was 8192, silently truncating
             # multi-file projects and dropping files after the cutoff).
-            raw = self.llm.complete(msgs, max_tokens=16384)
+            raw = self._complete(msgs, max_tokens=16384)
             files = self._parse_files(raw)
 
             # Detect likely truncation: response ends mid-code-block (odd
@@ -95,7 +95,7 @@ Make it fully functional — no mocks, no stubs.
                 retry_prompt = prompt + "\n\nIMPORTANT: Your previous attempt was cut off. " \
                     "Generate FEWER files (max 6) but ensure every one is COMPLETE."
                 retry_msgs = self._messages(self.SYSTEM, retry_prompt)
-                raw2 = self.llm.complete(retry_msgs, max_tokens=16384)
+                raw2 = self._complete(retry_msgs, max_tokens=16384)
                 files2 = self._parse_files(raw2)
                 log.info(f"Retry produced {len(files2)} files (vs {len(files)} originally)")
                 if len(files2) > len(files):
@@ -106,7 +106,7 @@ Make it fully functional — no mocks, no stubs.
                 # more in the exact layout, rather than hand the SelfHealer an empty project.
                 log.warning("Coder answer named no files (%d chars); asking again in the file layout", len(raw))
                 fmt_msgs = self._messages(self.SYSTEM, prompt + FORMAT_REMINDER)
-                raw3 = self.llm.complete(fmt_msgs, max_tokens=16384)
+                raw3 = self._complete(fmt_msgs, max_tokens=16384)
                 files3 = self._parse_files(raw3)
                 if files3:
                     raw, files = raw3, files3
@@ -163,7 +163,7 @@ Files as currently written:
 Fix every issue above and return the complete corrected files."""
         msgs = self._messages(self.REVISE_SYSTEM, prompt)
         try:
-            raw = self.llm.complete(msgs, max_tokens=16384)
+            raw = self._complete(msgs, max_tokens=16384)
             revised = self._parse_files(raw)
             return AgentResult(
                 agent=self.name, output=raw, files=revised, duration=time.time()-t0

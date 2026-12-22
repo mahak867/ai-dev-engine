@@ -51,6 +51,9 @@ class Agent:
         # Instructions from the Agent Skills a run's task matched (apex/skills), set per run by
         # the orchestrator and added to every system prompt this agent sends.
         self.skill_notes = ""
+        # Who says yes when a skill this agent activated wants to run a script (None: nobody, so
+        # it doesn't run; the user can run it with apex skills run).
+        self.skill_confirm = None
 
     # Attribute every LLM call made inside these methods to this agent, so the
     # usage tracker can report tokens / cost / latency per agent.
@@ -73,6 +76,25 @@ class Agent:
             system = f"{system}\n\n{notes}"
         return [{"role": "system", "content": with_profile(system)},
                 {"role": "user",   "content": user}]
+
+    def _complete(self, msgs: list[dict], **kw):
+        """``self.llm.complete``, plus answers to the skill requests in the reply.
+
+        When this agent was offered skills (``use_skill`` in its skill notes), a reply that asks for
+        one gets the skill's instructions, a file or a script's output (after a yes) and the model is
+        asked again (``apex/skills/activate.py``). Otherwise this is exactly ``self.llm.complete``."""
+        out = self.llm.complete(msgs, **kw)
+        if not isinstance(out, str) or "use_skill:" not in getattr(self, "skill_notes", ""):
+            return out
+        from apex import skills
+        from apex.skills import activate
+        if not activate.requests(out):
+            return out
+
+        def lookup(name: str):
+            return skills.OFFERED.get(name) or skills.discover().get(name)
+        return activate.resolve(msgs, out, lambda m: self.llm.complete(m, **kw), lookup,
+                                confirm=getattr(self, "skill_confirm", None))
 
     def _parse_files(self, text: str) -> dict[str, str]:
         """

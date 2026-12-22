@@ -126,7 +126,8 @@ def test_unrelated_tasks_match_nothing():
 
 def test_only_the_agents_a_skill_names_get_it():
     picked = skills.for_agents("write a README with setup instructions")
-    assert set(picked) == {"Planner", "DocWriter"}
+    assert {a for a, (names, _) in picked.items() if names} == {"Planner", "DocWriter"}
+    assert "## Skill:" not in picked["Reviewer"][1]          # only the list of names and descriptions
     names, block = picked["DocWriter"]
     assert names == ["readme-writing"] and "Writing a README people can use" in block
     assert skills.with_skills("SYS", "Reviewer", "write a README with setup instructions") == "SYS"
@@ -160,11 +161,12 @@ def test_orchestrator_gives_each_agent_its_skills(monkeypatch):
         orch = Orchestrator(model="fake/canned", on_event=lambda *a, **k: None, team="small", sandbox=False)
         orch._stage_skills("add pytest tests for a calculator")
         assert "## Skill: python-testing" in orch.coder.skill_notes
-        assert orch.docwriter.skill_notes == ""
+        assert "## Skill:" not in orch.docwriter.skill_notes
         msgs = orch.coder._messages(orch.coder.SYSTEM, "go")
         assert "## Skill: python-testing" in msgs[0]["content"]
         orch._stage_skills("make the button blue")
-        assert orch.coder.skill_notes == ""     # a new task clears the old skills
+        assert "## Skill:" not in orch.coder.skill_notes     # a new task clears the old skills
+        assert "use_skill: <name>" in orch.coder.skill_notes  # ... and keeps only the list
     finally:
         provider.set_fake_responder(None)
 
@@ -279,12 +281,14 @@ def test_add_from_github_shows_it_and_installs_only_after_yes(monkeypatch):
     staged = install.stage("https://github.com/someone/tools/tree/main/skills/pdf-tables", get=gh)
     shown = install.preview(staged)
     assert "Licence:  MIT (An open-source licence" in shown and "name: pdf-tables" in shown
-    assert "scripts/extract.py (never run unless you run one" in shown
+    assert "scripts/extract.py (each run needs your yes" in shown
     assert not (skills.personal_dir() / "pdf-tables").exists()           # nothing installed yet
     assert gh.urls[0] == "https://api.github.com/repos/someone/tools/contents/skills/pdf-tables?ref=main"
     where = install.install(staged)
     assert (where / "forms.md").read_text() == "form notes" and (where / "scripts" / "extract.py").is_file()
     assert skills.discover()["pdf-tables"].source == "personal"
+    assert json.loads((where / ".apex-skill.json").read_text())["licence"] == "MIT"
+    assert ".apex-skill.json" not in skills.discover()["pdf-tables"].files
     assert not staged.folder.exists()
 
 
@@ -307,14 +311,12 @@ def test_add_falls_back_to_the_repo_zip_when_the_api_refuses():
         staged.cleanup()
 
 
-@pytest.mark.parametrize("url", [
-    "https://github.com/anthropics/skills/tree/main/skills/docx",
-    "https://github.com/anthropics/skills/tree/main/skills/pptx",
-])
-def test_source_available_document_skills_are_refused(url):
+@pytest.mark.parametrize("name", ["docx", "pptx", "pdf", "xlsx"])
+def test_anthropic_document_skills_are_no_longer_refused(name):
+    """They were source-available; their LICENSE.txt files are Apache-2.0 now."""
     from apex.skills import install
-    with pytest.raises(ValueError, match="source-available"):
-        install.stage(url, get=lambda u: pytest.fail("nothing is fetched"))
+    src = install.parse_source(f"https://github.com/anthropics/skills/tree/main/skills/{name}")
+    assert install.refused(src) == ""
 
 
 @pytest.mark.parametrize("bad", ["https://gitlab.com/a/b", "https://github.com/a/b/tree/main/../../x",
@@ -385,7 +387,7 @@ def test_a_skill_the_planner_names_reaches_the_coder(monkeypatch):
     from apex.orchestrator import Orchestrator
     orch = Orchestrator(model="fake/canned", on_event=lambda *a, **k: None, team="small", sandbox=False)
     orch._stage_skills("rename x to count")
-    assert orch.coder.skill_notes == "" and "- python-testing:" in orch.planner.skill_notes
+    assert "## Skill:" not in orch.coder.skill_notes and "- python-testing:" in orch.planner.skill_notes
     run = SimpleNamespace(request="rename x to count", ctx={"plan": "1. rename\n2. add tests ($python-testing)"})
     orch._stage_planner_picks(run)
     assert "## Skill: python-testing" in orch.coder.skill_notes

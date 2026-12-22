@@ -112,3 +112,10 @@ def _provider(model: str, env: dict[str, str] | None) -> Any:
 
 def _with_notes(text: str, notes: str) -> str:
     return f"{text}\n\n{notes}" if notes else text
+
+
+def transcript(entries: list[tuple[str, str]]) -> str:
+    """The conversation as Markdown for Copy: each turn under its speaker's name, the answers' own
+    Markdown kept as written (not the rendered text)."""
+    parts = [f"**{who}**\n\n{text.strip()}" for who, text in entries if text and text.strip()]
+    return "\n\n".join(parts) + ("\n" if parts else "")

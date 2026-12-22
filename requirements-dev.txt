@@ -8,3 +8,4 @@ bandit>=1.7
 pytest-cov>=5.0
 mypy>=1.10
 pypdf>=4.0,<8
+pillow>=10.0        # apex/media photo edits (tests use real Pillow)
