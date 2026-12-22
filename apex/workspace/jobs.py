@@ -32,7 +32,7 @@ from apex.agents.coder import CoderAgent
 from apex.agents.healer import SelfHealerAgent
 from apex.ai import roles
 from apex.memory.profile import with_profile
-from apex.workspace import fixer, project, rules
+from apex.workspace import edits, fixer, loop, project, rules
 
 MAX_TREE = 400            # paths listed for the Planner
 MAX_EXCERPTS = 8          # top-ranked files shown to the Planner (head only)
@@ -52,10 +52,12 @@ PLAN_SYSTEM = (
     f"At most {MAX_JOB_FILES} files in total. Prefer the smallest change that does the job well."
 )
 CODE_SYSTEM = (
-    "You change an existing repository. For every file you change or create, output its COMPLETE new "
-    "content in a fenced code block whose first line is `# file: <path>`. Only touch the files you were "
-    "given or told to create. Match the existing style, keep unrelated code as it is, and never invent "
-    "secrets or hard-code credentials."
+    "You change an existing repository. For a file that already exists, write only what changes, as "
+    "SEARCH/REPLACE blocks: the path on its own line, then `<<<<<<< SEARCH`, the exact current lines "
+    "(enough to match one place), `=======`, the new lines, `>>>>>>> REPLACE`. Several blocks may name "
+    "the same file. For a NEW file, output its complete content in a fenced code block whose first line "
+    "is `# file: <path>`. Only touch the files you were given or told to create. Match the existing "
+    "style, keep unrelated code as it is, and never invent secrets or hard-code credentials."
 )
 ARCHITECT_SYSTEM = (
     "You are the Architect. Read this plan for a change to an existing repository before any code "
@@ -192,6 +194,27 @@ def _patch(files: dict[str, str], originals: dict[str, str], allowed_new: set[st
         if (k in originals and v != originals[k]) or k in allowed_new:
             out[k] = v
     return out
+
+
+def _coder_patch(raw: str, originals: dict[str, str], create: list[str], parser, model: str,
+                 root: Path, instruction: str, base: dict[str, str] | None = None) -> dict[str, str]:
+    """The Coder's answer as ``{path: new text}``: SEARCH/REPLACE blocks for existing files, whole
+    files for new ones (and, from older prompts or small models, whole existing files too).
+
+    ``base`` is what the files hold now (after an earlier round); blocks apply to it. A block that
+    doesn't apply goes back to the Coder once with the exact reason and the nearest lines."""
+    current = {**originals, **(base or {})}
+    patch, errors = edits.patch_from_reply(raw, current, set(create), parser)
+    if errors:
+        shown = {**current, **patch}
+        retry = (f"Instruction: {instruction}\n\nSome of your SEARCH/REPLACE blocks could not be applied:\n"
+                 + "\n".join(f"- {e}" for e in errors)
+                 + "\n\nWrite new blocks for just those changes, copying the SEARCH lines exactly from "
+                   "these files:\n" + "\n\n".join(f"```\n# file: {k}\n{v}\n```" for k, v in shown.items()))
+        raw2, _ = _ask("Coder", CODE_SYSTEM, retry, model, 8000, root, instruction)
+        more, _ = edits.patch_from_reply(raw2, shown, set(create) - set(patch), parser)
+        patch = {**patch, **more}
+    return patch
 
 
 def _diff(originals: dict[str, str], patch: dict[str, str]) -> str:
@@ -334,9 +357,11 @@ def _run_job(instruction: str, repo: str | os.PathLike, *, apply: bool, model: s
     brief = (f"Instruction: {instruction}\n\nPlan: {summary}\nSteps:\n" + "\n".join(f"- {s}" for s in steps)
              + (f"\n\nCreate these new files: {', '.join(create)}" if create else "")
              + f"\n\nCurrent files:\n{code}")
+    if apply and loop.enabled() == "primary":
+        return _loop_job(instruction, root, the_plan, originals, held, models, test_command, model, commit)
     raw, code_model = _ask("Coder", CODE_SYSTEM, brief, model, 12_000, root, instruction)
     parser = CoderAgent.__new__(CoderAgent)
-    patch = _patch(parser._parse_files(raw), originals, set(create))
+    patch = _patch(_coder_patch(raw, originals, create, parser, model, root, instruction), originals, set(create))
     models["Coder"] = code_model
     if not patch:
         return JobResult("no_change", instruction, summary, steps, held=held, models=models,
@@ -356,7 +381,8 @@ def _run_job(instruction: str, repo: str | os.PathLike, *, apply: bool, model: s
                        f"Instruction: {instruction}\n\nThe Reviewer found problems that must be fixed:\n"
                        + "\n".join(f"- {c}" for c in critical) + f"\n\nFiles:\n{fix_code}", model, 12_000, root,
                        instruction)
-        more = _patch(parser._parse_files(raw2), originals, set(create))
+        more = _patch(_coder_patch(raw2, originals, create, parser, model, root, instruction, base=patch),
+                      originals, set(create))
         if more:
             patch = {**patch, **more}
             diff = _diff(originals, patch)
@@ -438,6 +464,15 @@ def _apply(result: JobResult, root: Path, originals: dict[str, str], patch: dict
             run = fixer._run(cmd, root)
             log = security.redact(run.stdout or run.error)
             models["SelfHealer"] = healer.llm.last_model or roles.model_for("SelfHealer", model)
+    rescue = None
+    if run.returncode != 0 and not run.timed_out and loop.enabled() != "0":
+        # The one-shot fixes didn't do it: the agent loop reads, edits and re-runs until they pass.
+        rescue = rescue_with_loop(instruction, root, cmd, log, model, result.summary)
+        if rescue is not None and rescue.files:
+            originals, raw_before, patch, created = _merge_rescue(root, rescue, originals, raw_before, patch, created)
+            run = fixer._run(cmd, root)
+            log = security.redact(run.stdout or run.error)
+            models["Coder (agent loop)"] = rescue.model or roles.model_for("Coder", model)
     result.files, result.diff = sorted(patch), _diff(originals, patch)
     result.test_output = fixer._tail(log, 3000)
     if run.returncode == 0 and not run.timed_out:
@@ -456,10 +491,98 @@ def _apply(result: JobResult, root: Path, originals: dict[str, str], patch: dict
         except OSError:
             pass
     project.drop_checkpoint(root, result.checkpoint)
+    if rescue is not None:
+        for cid in rescue.checkpoints:
+            project.drop_checkpoint(root, cid)
     result.checkpoint = ""
     result.status, result.tests = "reverted", "failed"
     result.note = ("Your tests failed with this change, so your files were put back as they were"
                    + (" and the new files removed." if created else "."))
+    return result
+
+
+RESCUE_STEPS = 12
+
+
+def rescue_with_loop(instruction: str, root: Path, cmd: list[str], log: str, model: str,
+                     summary: str = "") -> loop.LoopResult | None:
+    """Hand a change whose tests still fail to the agent loop (``APEX_LOOP``, on unless 0).
+
+    The loop runs at the ``edits`` level here: it may change files (each step checkpointed) and run
+    the test command, but any other command would need a yes, and nobody is asked, so it isn't run.
+    """
+    try:
+        steps = int(os.getenv("APEX_LOOP_RESCUE_STEPS", str(RESCUE_STEPS)))
+    except ValueError:
+        steps = RESCUE_STEPS
+    context = ((f"The change was planned as: {summary}\n" if summary else "")
+               + "It is already written to the files, but the tests fail. The end of the test output:\n"
+               + fixer._tail(log, 4000))
+    try:
+        return loop.run_loop(f"Make the tests pass again after this change, keeping the change: {instruction}",
+                             root, model=model, level="edits", test_command=cmd, stop_on_pass=True,
+                             max_steps=steps, context=context)
+    except Exception:                       # the loop is a second chance; it must never break a job
+        return None
+
+
+def _merge_rescue(root: Path, rescue: loop.LoopResult, originals: dict[str, str], raw_before: dict[str, bytes],
+                  patch: dict[str, str], created: list[str]):
+    """Fold the files the loop changed into the job's own record, so the diff, the undo and a
+    revert cover them too."""
+    originals, raw_before, patch, created = dict(originals), dict(raw_before), dict(patch), list(created)
+    for rel in rescue.files:
+        target = security.safe_join(root, rel)
+        before = rescue.before.get(rel)
+        if rel not in originals and rel not in patch:
+            if before is None:
+                created.append(rel)
+            else:
+                originals[rel] = before.decode("utf-8", errors="replace")
+                raw_before[rel] = before
+        if target.is_file():
+            patch[rel] = target.read_text(encoding="utf-8", errors="replace")
+    return originals, raw_before, patch, sorted(set(created))
+
+
+def _loop_job(instruction: str, root: Path, the_plan: dict, originals: dict[str, str], held: list[str],
+              models: dict[str, str], test_command, model: str, commit: bool) -> JobResult:
+    """``APEX_LOOP=primary``: the agent loop does the Coder's work, starting from the Planner's plan."""
+    summary, steps = the_plan["summary"], the_plan["steps"]
+    cmd = security.to_argv(test_command) if test_command else fixer.detect_test_command(root)
+    context = (f"Plan: {summary}\nSteps:\n" + "\n".join(f"- {x}" for x in steps)
+               + f"\nFiles the Planner picked: {', '.join(the_plan['edit']) or 'none'}"
+               + (f"\nNew files it expects: {', '.join(the_plan['create'])}" if the_plan["create"] else "")
+               + (f"\nLeave these alone (they hold secrets): {', '.join(held)}" if held else ""))
+    level = loop.permission(root)
+    out = loop.run_loop(instruction, root, model=model, level="edits" if level == "ask" else level,
+                        test_command=cmd, context=context)
+    models["Coder (agent loop)"] = out.model or roles.model_for("Coder", model)
+    result = JobResult("no_change", instruction, summary, steps, sorted(out.files), sorted(out.created), out.diff,
+                       held=held, models=models, tests=out.tests or ("none" if not cmd else ""),
+                       test_output=out.test_output, note=out.note)
+    if not out.files:
+        result.note = out.summary or "The agent loop made no change."
+        return result
+    if cmd and out.tests != "passed":
+        run = fixer._run(cmd, root)
+        result.test_output = fixer._tail(security.redact(run.stdout or run.error), 3000)
+        result.tests = "passed" if run.returncode == 0 and not run.timed_out else "failed"
+    if result.tests == "failed":
+        loop.revert(root, out)
+        result.status = "reverted"
+        result.note = "Your tests failed with the agent's change, so your files were put back as they were."
+        return result
+    result.status = "applied"
+    result.checkpoint = out.checkpoints[0] if out.checkpoints else ""
+    result.contents = {rel: security.safe_join(root, rel).read_text(encoding="utf-8", errors="replace")
+                       for rel in out.files if security.safe_join(root, rel).is_file()}
+    result.note = (out.summary + " " if out.summary else "") + "Written by the agent loop" + \
+        (", and your tests pass." if result.tests == "passed" else ".") + " `apex undo` puts back each step."
+    from apex.memory import longterm
+    longterm.note_fix(root, instruction, summary or instruction, result.diff, result.files, "job")
+    if commit:
+        _commit(result, root, instruction, model)
     return result
 
 
