@@ -425,6 +425,26 @@ def say(msg: str) -> None:
     print(f"  {msg}", flush=True)
 
 
+def start_fast(builds: list[tuple[Path, bool]], key: str, near_port: int, models_dir: Path, data: Path,
+               threads: tuple[int, int], env: dict[str, str], cache_on_laptop: bool) -> subprocess.Popen | None:
+    """Start the stick's fast model (docs and notes) and point APEX at it. None if it didn't start."""
+    finfo = usb_models.MODELS[key]
+    ffiles = [models_dir / f for f in usb_models.local_files(key)]
+    floaded = cached_copy(ffiles, laptop_cache_dir()) if cache_on_laptop else ffiles[0]
+    fport = free_port(near_port)
+    say(f"Loading the fast model: {finfo['name']} (docs and notes) ...")
+    flog = open(data / "logs" / "llama-server-fast.log", "ab")  # noqa: SIM115 (lives as long as the process)
+    fast, _, _ = start_model(builds, floaded, fport, 8192, "local-fast", threads, None, flog, 300,
+                             extra=usb_models.server_args(key))
+    if fast is not None:
+        env["APEX_LOCAL_FAST_URL"] = f"http://127.0.0.1:{fport}/v1"
+        env["APEX_LOCAL_FAST_MODEL_NAME"] = finfo["name"]
+        say(f"Fast model ready on port {fport}.")
+    else:
+        say("The fast model did not start; docs will use the main model.")
+    return fast
+
+
 def stop(*procs: subprocess.Popen | None) -> None:
     for p in procs:
         if p is not None and p.poll() is None:
@@ -717,22 +737,10 @@ def main(argv: list[str] | None = None) -> int:
                     env["APEX_LOCAL_FAST_MODEL_NAME"] = main_name
             else:
                 say("The local model did not start; see data/logs/llama-server.log.")
-            if have_local and plan["fast"]:
-                finfo = usb_models.MODELS[plan["fast"]]
-                ffiles = [models_dir / f for f in usb_models.local_files(plan["fast"])]
-                floaded = cached_copy(ffiles, laptop_cache_dir()) if args.cache_on_laptop else ffiles[0]
-                fport = free_port(lport + 1)
-                say(f"Loading the fast model: {finfo['name']} (docs and notes) ...")
-                flog = open(data / "logs" / "llama-server-fast.log", "ab")  # noqa: SIM115
-                fbuilds = [(b, g) for b, g in builds if g == on_gpu] or builds
-                fast, _, _ = start_model(fbuilds, floaded, fport, 8192, "local-fast", threads, None, flog, 300,
-                                         extra=usb_models.server_args(plan["fast"]))
-                if fast is not None:
-                    env["APEX_LOCAL_FAST_URL"] = f"http://127.0.0.1:{fport}/v1"
-                    env["APEX_LOCAL_FAST_MODEL_NAME"] = finfo["name"]
-                    say(f"Fast model ready on port {fport}.")
-                else:
-                    say("The fast model did not start; docs will use the main model.")
+            if have_local and plan["fast"] and not args.speed:
+                # --speed loads the fast model later, after the main one is timed and stopped
+                fast = start_fast([(b, g) for b, g in builds if g == on_gpu] or builds,
+                                  plan["fast"], lport + 1, models_dir, data, threads, env, args.cache_on_laptop)
             if ram and plan["tier"] and plan["tier"] != usb_models.tier_for_ram(ram)["key"] \
                     and plan["tier"] not in ("custom", "any"):
                 want = usb_models.tier_for_ram(ram)
@@ -772,12 +780,23 @@ def main(argv: list[str] | None = None) -> int:
             label = f"{platform.system()} {platform.machine()}, {threads[1]} CPU threads, {ram:.0f} GB RAM"
             if main_name:
                 label += f", {main_name}"
-            # --no-fast: every kind is the main model, so time it once.
-            kinds = "coding" if args.no_fast else "coding,fast"
-            cmd = [str(python), "-m", "apex", "speed", "--models", kinds, "--runs", "2", "--label", label]
-            if os.environ.get("GITHUB_STEP_SUMMARY"):
-                cmd += ["--summary", os.environ["GITHUB_STEP_SUMMARY"]]
-            return subprocess.run(cmd, env=env, timeout=1800).returncode
+            def timed(kinds: str) -> int:
+                cmd = [str(python), "-m", "apex", "speed", "--models", kinds, "--runs", "2", "--label", label]
+                if os.environ.get("GITHUB_STEP_SUMMARY"):
+                    cmd += ["--summary", os.environ["GITHUB_STEP_SUMMARY"]]
+                return subprocess.run(cmd, env=env, timeout=1800).returncode
+
+            # One model in memory at a time, so the numbers are what each one does on its own and a
+            # 32 GB laptop isn't pushed into swapping (both at once left 0.1 GB free).
+            rc = timed("coding")
+            if have_local and plan["fast"] and not args.no_fast:
+                say("Stopping the main model, then timing the fast model on its own ...")
+                stop(llama)
+                llama = None
+                fast = start_fast([(b, g) for b, g in builds if g == on_gpu] or builds, plan["fast"], lport, models_dir, data, threads, env, args.cache_on_laptop)
+                if fast is not None:
+                    rc = timed("fast") or rc
+            return rc
 
         if args.check:
             probe = ("from apex.ai.provider import LLMProvider; import apex.server; "

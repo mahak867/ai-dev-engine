@@ -134,3 +134,23 @@ def test_local_requests_reuse_read_text_and_ollama_stays_loaded(monkeypatch):
     monkeypatch.setattr("apex.ai.router.ollama_host", lambda: "http://127.0.0.1:11434")
     llm._ollama("ollama/qwen3", [{"role": "user", "content": "hi"}], 64, False)
     assert sent[-1]["keep_alive"] == "30m"
+
+
+def test_the_fast_model_starts_on_its_own_and_apex_is_pointed_at_it(servers, tmp_path):
+    (tmp_path / "logs").mkdir()
+    env: dict[str, str] = {}
+    fast = launch.start_fast([(tmp_path / "llama-server", False)], "tiny", 18080, tmp_path, tmp_path,
+                             (4, 8), env, False)
+    assert fast is not None and env["APEX_LOCAL_FAST_URL"].startswith("http://127.0.0.1:")
+    assert env["APEX_LOCAL_FAST_MODEL_NAME"] == launch.usb_models.MODELS["tiny"]["name"]
+    servers["fail"].append(lambda args: True)
+    env2: dict[str, str] = {}
+    assert launch.start_fast([(tmp_path / "llama-server", False)], "tiny", 18080, tmp_path, tmp_path,
+                             (4, 8), env2, False) is None and env2 == {}
+
+
+def test_speed_times_one_model_at_a_time():
+    src = (ROOT / "portable" / "launch.py").read_text(encoding="utf-8")
+    assert 'if have_local and plan["fast"] and not args.speed:' in src     # not loaded up front
+    body = src[src.index("def timed(kinds: str)"):src.index("if args.check:")]
+    assert body.index('timed("coding")') < body.index("stop(llama)") < body.index('timed("fast")')
