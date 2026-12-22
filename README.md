@@ -223,7 +223,7 @@ apex map . --task "speed up the nightly job"  # the repository map the Planner s
 
 ### Computer use: a browser or the whole desktop
 
-The agents can also use a browser or the whole computer while you watch. In the dashboard, type the task and press **Computer** next to Run: the agents do it on this laptop, their steps scroll in a panel, and every question (a new app, a delete, a send) waits there for your Yes or No. **Stop**, or pushing the mouse into a screen corner, ends it. From a terminal:
+The agents can also use a browser or the whole computer while you watch. In the dashboard, type the task and press **Use this laptop** next to **Build it**: the agents do it on this laptop, their steps scroll in a panel, and every question (a new app, a delete, a send) waits there for your Yes or No. **Stop**, or pushing the mouse into a screen corner, ends it. From a terminal:
 
 ```bash
 pip install "apex-ai-dev-engine[computer] @ git+https://github.com/mahak867/ai-dev-engine"   # the stick already has it
