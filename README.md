@@ -129,11 +129,6 @@ apex ask "how does checkout talk to the payment API?"   # answer cites path:line
 apex explain src/cart.py         # Architect explains one file
 apex look --screenshot "why does this build fail?"   # reads your screen (or --image error.png)
 apex transcribe standup.wav       # speech to text: Groq Whisper online, whisper.cpp offline
-apex voice listen                 # hold Ctrl+Alt+Space, talk, hear the answer; --wake adds "hey apex"
-apex phone on                     # control APEX from your phone over your own Wi-Fi (pair once)
-apex brief --at 08:00             # a morning brief as a desktop notification
-apex keys set GROQ_API_KEY        # keys kept encrypted on this laptop, never in a file you share
-apex update --check               # is there a newer APEX? (apply it only on your yes)
 apex review                      # secret scan + Reviewer on your uncommitted changes
 apex commit-msg                  # DocWriter writes the message for what you staged
 ```
