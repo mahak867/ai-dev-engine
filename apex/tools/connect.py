@@ -103,6 +103,8 @@ CONNECTORS: dict[str, Connector] = {c.name: c for c in (
     Connector("deepwiki", "Questions about public GitHub repos", "https://mcp.deepwiki.com/mcp", "open"),
     Connector("microsoft-learn", "Microsoft's documentation", "https://learn.microsoft.com/api/mcp", "open"),
     Connector("cloudflare-docs", "Cloudflare's documentation", "https://docs.mcp.cloudflare.com/mcp", "open"),
+    # Exa's hosted server answers without an account (with a rate limit), as its README says.
+    Connector("exa", "Web search and clean page text, by Exa", "https://mcp.exa.ai/mcp", "open"),
 )}
 
 
@@ -375,6 +377,32 @@ def use_token(c: Connector, token: str) -> None:
 
 def forget(name: str) -> None:
     _keep(name, None)
+
+
+# ── keys for servers that run on this laptop ─────────────────────────────────
+# A few local servers (Brave Search, Postgres) want a key or a connection address in a variable.
+# It is kept here, encrypted like the sign-ins, and never written into ``mcp.json``.
+def save_env(name: str, values: dict[str, str]) -> None:
+    """Keep the secret variables a local server needs, for this laptop only."""
+    clean = {str(k): str(v) for k, v in values.items() if str(k).strip() and str(v).strip()}
+    if not clean:
+        raise ValueError("Nothing to keep: the key was empty.")
+    _keep(f"env:{name}", clean)
+
+
+def saved_env(name: str) -> dict[str, str]:
+    """The secret variables kept for a local server, or {} (given to it as it starts)."""
+    got = _load().get(f"env:{name}")
+    return {str(k): str(v) for k, v in got.items()} if isinstance(got, dict) else {}
+
+
+def forget_env(name: str) -> None:
+    _keep(f"env:{name}", None)
+
+
+def signed_in(name: str) -> bool:
+    """There is a sign-in for ``name`` on this laptop (it may still need renewing)."""
+    return name in _load()
 
 
 def bearer(name: str, url: str) -> str:

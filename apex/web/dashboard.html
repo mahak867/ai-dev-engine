@@ -88,6 +88,30 @@ table.ut th{color:var(--sub)}
 .comp .ask input{flex:1;min-width:220px}
 .comp .result{margin-top:8px;font-size:12px}
 .comp .stop{position:absolute;top:10px;right:12px}
+/* Connectors: every service and local tool server, with a Connect or Disconnect button each. */
+.hub{margin:10px 18px 0;padding:12px 14px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.3)}
+.hub-head{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.hub-head h3{margin:0}.hub-head .muted{color:var(--sub);font-size:12px}
+#hubQ{flex:1 1 220px;max-width:360px}
+.hub-tabs{display:flex;gap:6px;flex-wrap:wrap}
+.hub-tabs button{padding:5px 11px;border-radius:999px;color:var(--sub)}
+.hub-tabs button[aria-pressed="true"]{border-color:var(--violet);color:var(--text);background:#262850}
+.hub-vs{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px;padding:8px 10px;border:1px dashed var(--line);border-radius:10px;font-size:12px;color:var(--sub)}
+.hub-vs b{color:var(--text);font-weight:500}.hub-vs input{flex:1 1 220px}
+.hub-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:8px;margin-top:10px;max-height:520px;overflow:auto;padding-right:2px}
+.cc{background:linear-gradient(180deg,#1b1d34,#15162a);border:1px solid var(--line);border-radius:10px;padding:9px 11px;display:flex;flex-direction:column;gap:5px;min-width:0;transition:border-color .15s}
+.cc:hover{border-color:#3d4170}.cc.on{border-color:#2f6b45}.cc.bad{border-color:#7a3333}.cc.busy{border-color:#7a6326}
+.cc .n{display:flex;gap:7px;align-items:center;font-size:12px;font-weight:500;min-width:0}
+.cc .n span.t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cc .tag{margin-left:auto;flex:none;font-size:10px;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:1px 7px;font-weight:400}
+.cc .w{font-size:11px;color:var(--sub);line-height:1.45}
+.cc .s{font-size:11px;color:var(--sub);display:flex;gap:6px;align-items:center}
+.cc .msg{font-size:11px;color:var(--sub);overflow-wrap:anywhere}.cc .msg.err{color:var(--red)}
+.cc .row{display:flex;gap:6px;flex-wrap:wrap;margin-top:2px}
+.cc .row button{padding:5px 11px}
+.cc form{display:flex;flex-direction:column;gap:6px;margin-top:4px}
+.cc form input{width:100%}
+.hub-empty{color:var(--dim);font-size:12px;padding:16px 4px}
 </style>
 </head>
 <body>
@@ -113,6 +137,7 @@ table.ut th{color:var(--sub)}
   <button id="micBtn" hidden aria-pressed="false" title="Speak the task (click again to stop)" aria-label="Speak the task">🎙</button>
   <button class="primary" id="runBtn">Run</button>
   <button id="compBtn" title="Let the agents do this task on this laptop with its mouse and keyboard, while you watch">Computer</button>
+  <button id="hubBtn" aria-expanded="false" aria-controls="hubPanel" title="Connect Gmail, GitHub, Notion, a browser and other tools for the agents">Connectors</button>
   <select id="kprov" title="Provider for your key"><option value="groq">Groq</option><option value="openrouter">OpenRouter</option><option value="qwen">Qwen</option></select>
   <input id="kkey" type="password" autocomplete="off" spellcheck="false" placeholder="Your API key (used for this run only)">
   <label class="chk" title="Canned agent outputs through the real pipeline, no key needed"><input type="checkbox" id="kreplay"> demo replay</label>
@@ -129,6 +154,24 @@ table.ut th{color:var(--sub)}
     <div class="row" id="compBtns"></div>
   </div>
   <div class="result" id="compResult" hidden></div>
+</section>
+<section class="hub" id="hubPanel" hidden aria-label="Connectors">
+  <div class="hub-head">
+    <h3>Connectors</h3><span class="muted" id="hubCount"></span>
+    <input id="hubQ" type="text" placeholder="Search: gmail, browser, database…" aria-label="Search connectors" autocomplete="off" spellcheck="false">
+    <div class="hub-tabs" role="group" aria-label="Show">
+      <button data-f="all" aria-pressed="true">All</button><button data-f="on" aria-pressed="false">Connected</button>
+      <button data-f="service" aria-pressed="false">Services</button><button data-f="local" aria-pressed="false">On this laptop</button>
+    </div>
+    <span class="spacer"></span><button id="hubClose" aria-label="Close connectors">Close</button>
+  </div>
+  <div class="hub-vs">
+    <b>VS Code</b> let VS Code's agent use APEX:
+    <input id="vsFolder" type="text" placeholder="Project folder, like E:\code\my-app" aria-label="Project folder for VS Code" spellcheck="false">
+    <button id="vsFolderBtn">This folder</button><button id="vsUserBtn" title="Your VS Code user profile: every folder">Every folder</button>
+    <span id="vsMsg" role="status"></span>
+  </div>
+  <div class="hub-grid" id="hubGrid" aria-live="polite"></div>
 </section>
 <div class="stage"><div class="wrap"><canvas id="world" aria-label="Isometric office with nine agents"></canvas>
   <div class="zoom"><button id="zIn" aria-label="Zoom in">+</button><button id="zOut" aria-label="Zoom out">−</button><button id="zReset" aria-label="Reset view">⟲</button></div></div>
@@ -1018,6 +1061,106 @@ function showRuntime(rt){
     online:'online · '+esc((rt.cloud||[]).join(', '))+(rt.local?' + local':''),none:'no model yet'}[rt.mode];
   if(!label)return;el.innerHTML='<span class="dot'+(rt.mode==='none'?'':' on')+'"></span><b>'+label+'</b>';el.hidden=false;
 }
+
+// ── connectors: sign in to services and add local tool servers ────────────────
+// Sign-ins open in this laptop's own browser; a pasted token or key goes straight to the
+// encrypted store on the laptop and is never shown again.
+const hub={items:[],f:'all',q:'',form:null,note:{},timer:null,redirect:''};
+const HUB_STATE={connected:['on','connected'],needs_sign_in:['busy','sign in on this laptop'],needs_key:['busy','key needed'],
+  not_connected:['','not connected'],runner_missing:['err','runner missing'],taken:['err','name used by your own server'],working:['busy','working…']};
+const RUNNER={npx:'Node.js',uvx:'uv',dsh:'DeepSeek Harness',docker:'Docker'};
+function hubTag(it){return it.kind==='service'?({open:'no sign-in',browser:'sign in',app:'your app',token:'token'}[it.how]||'service'):'via '+(RUNNER[it.how]||it.how)}
+async function hubLoad(){
+  let r,j;try{r=await apiFetch('/api/connectors');j=await r.json()}catch(e){$('hubGrid').innerHTML='<div class="hub-empty">Couldn\'t reach APEX on this laptop.</div>';return}
+  if(!r.ok){$('hubGrid').innerHTML='<div class="hub-empty">'+esc(j.error||('HTTP '+r.status))+'</div>';return}
+  hub.items=j.items||[];hub.redirect=j.redirect||'';hub.offline=!!j.offline;hubRender();
+  clearTimeout(hub.timer);if(hub.items.some(i=>i.status==='working')&&!$('hubPanel').hidden)hub.timer=setTimeout(hubLoad,1500);
+}
+function hubNeeds(it){
+  if(it.kind==='service'){if(it.how==='token')return 'token';if(it.how==='app'&&!it.saved_app)return 'app';return ''}
+  if(it.needs)return 'folder';if(it.secret&&it.status!=='needs_key')return 'key';return '';
+}
+function hubForm(it,need){
+  const help=it.help?'<div class="msg">'+esc(it.help)+'</div>':'';
+  let f='';
+  if(need==='token')f='<input type="password" name="token" autocomplete="off" spellcheck="false" placeholder="Paste the access token" aria-label="Access token" required>';
+  if(need==='app')f='<div class="msg">Give the app this redirect address: '+esc(hub.redirect)+'</div><input type="text" name="client_id" autocomplete="off" spellcheck="false" placeholder="Client ID" aria-label="Client ID" required><input type="password" name="client_secret" autocomplete="off" placeholder="Client secret" aria-label="Client secret" required>';
+  if(need==='folder')f='<input type="text" name="folder" spellcheck="false" placeholder="'+(it.needs==='repo'?'A git repo folder':'A project folder')+', on this laptop" aria-label="Folder" required>';
+  if(need==='key')f='<input type="password" name="key" autocomplete="off" spellcheck="false" placeholder="Paste the key ('+esc(it.secret)+')" aria-label="Key" required>';
+  return '<form data-id="'+esc(it.id)+'">'+help+f+'<div class="row"><button class="primary" type="submit">'+(need==='app'||it.how==='browser'?'Sign in':'Connect')+'</button><button type="button" data-act="cancel" data-id="'+esc(it.id)+'">Cancel</button></div><div class="msg">Kept on this laptop only, encrypted. APEX never shows it again.</div></form>';
+}
+function hubCard(it){
+  const [dot,txt]=HUB_STATE[it.status]||['',it.status];
+  const job=it.job,note=hub.note[it.id];
+  const cls={on:' on',err:' bad',busy:' busy'}[dot]||'';
+  let state=txt;if(it.status==='runner_missing')state='needs '+(RUNNER[it.how]||it.how);
+  let btns='';
+  if(it.status==='working')btns='';
+  else if(it.status==='taken')btns='';
+  else if(['connected','needs_sign_in','needs_key'].includes(it.status)){
+    if(it.status!=='connected')btns+='<button class="primary" data-act="connect" data-id="'+esc(it.id)+'">'+(it.status==='needs_key'?'Add key':'Sign in')+'</button>';
+    btns+='<button data-act="off" data-id="'+esc(it.id)+'">Disconnect</button>';
+  }else if(it.status==='runner_missing')btns='<button disabled title="Install it first">Connect</button>';
+  else btns='<button class="primary" data-act="connect" data-id="'+esc(it.id)+'"'+(hub.offline&&it.kind==='service'?' disabled title="APEX is offline"':'')+'>Connect</button>';
+  let msg='';
+  if(note)msg='<div class="msg'+(note.err?' err':'')+'">'+esc(note.text)+'</div>';
+  else if(job&&job.message)msg='<div class="msg'+(job.state==='error'?' err':'')+'">'+esc(job.message)+'</div>';
+  if(it.status==='runner_missing'&&it.hint)msg+='<div class="msg">'+esc(it.hint)+'</div>';
+  const form=hub.form&&hub.form.id===it.id?hubForm(it,hub.form.need):'';
+  return '<div class="cc'+cls+'"><div class="n"><span class="dot '+dot+'"></span><span class="t">'+esc(it.label)+'</span><span class="tag">'+esc(hubTag(it))+'</span></div>'+
+    '<div class="w">'+esc(it.what)+'</div><div class="s">'+esc(state)+(it.network===false?' · works offline':'')+'</div>'+msg+
+    (form||(btns?'<div class="row">'+btns+'</div>':''))+'</div>';
+}
+function hubRender(){
+  const q=hub.q.trim().toLowerCase();
+  const shown=hub.items.filter(it=>(hub.f==='all'||(hub.f==='on'?it.status==='connected':it.kind===hub.f))&&
+    (!q||(it.label+' '+it.id+' '+it.what).toLowerCase().includes(q)));
+  const on=hub.items.filter(i=>i.status==='connected').length;
+  $('hubCount').textContent=on+' of '+hub.items.length+' connected'+(hub.offline?' · offline: services wait until you are online':'');
+  $('hubGrid').innerHTML=shown.length?shown.map(hubCard).join(''):'<div class="hub-empty">Nothing matches.</div>';
+}
+async function hubPost(id,act,body){
+  hub.note[id]={text:act==='connect'?'Working…':'Disconnecting…'};hubRender();
+  let r,j={};try{r=await apiFetch('/api/connectors/'+encodeURIComponent(id)+'/'+act,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});j=await r.json()}
+  catch(e){hub.note[id]={text:'Couldn\'t reach APEX on this laptop.',err:true};hubRender();return}
+  if(!r.ok){
+    if(j.needs&&j.needs!=='runner'){hub.form={id,need:j.needs==='app'?'app':j.needs};if(j.redirect)hub.redirect=j.redirect}
+    hub.note[id]={text:j.error||('HTTP '+r.status),err:true};
+  }else{delete hub.note[id];hub.form=null}
+  await hubLoad();
+}
+$('hubGrid').addEventListener('click',e=>{
+  const b=e.target.closest('button[data-act]');if(!b)return;
+  const it=hub.items.find(i=>i.id===b.dataset.id);if(!it)return;
+  if(b.dataset.act==='cancel'){hub.form=null;delete hub.note[it.id];hubRender();return}
+  if(b.dataset.act==='off'){if(confirm('Disconnect '+it.label+'? Its sign-in or key on this laptop is deleted.'))hubPost(it.id,'disconnect');return}
+  const need=hubNeeds(it);
+  if(need){hub.form={id:it.id,need};delete hub.note[it.id];hubRender();const f=$('hubGrid').querySelector('form input');if(f)f.focus();return}
+  hubPost(it.id,'connect',{});
+});
+$('hubGrid').addEventListener('submit',e=>{
+  e.preventDefault();const f=e.target,body={};
+  for(const el of f.querySelectorAll('input[name]')){body[el.name]=el.value;el.value=''}
+  hubPost(f.dataset.id,'connect',body);
+});
+$('hubQ').addEventListener('input',e=>{hub.q=e.target.value;hubRender()});
+document.querySelectorAll('.hub-tabs button').forEach(b=>b.addEventListener('click',()=>{
+  hub.f=b.dataset.f;document.querySelectorAll('.hub-tabs button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));hubRender()}));
+function hubToggle(open){
+  $('hubPanel').hidden=!open;$('hubBtn').setAttribute('aria-expanded',String(open));
+  if(open){hubLoad();$('hubQ').focus()}else clearTimeout(hub.timer);
+}
+$('hubBtn').addEventListener('click',()=>hubToggle($('hubPanel').hidden));
+$('hubClose').addEventListener('click',()=>hubToggle(false));
+async function vsSetup(body){
+  $('vsMsg').textContent='Working…';
+  try{const r=await apiFetch('/api/connectors/vscode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const j=await r.json();
+    $('vsMsg').textContent=r.ok?(j.message+(j.backup?' Old file kept as '+j.backup+'.':'')):(j.error||('HTTP '+r.status))}
+  catch(e){$('vsMsg').textContent='Couldn\'t reach APEX on this laptop.'}
+}
+$('vsFolderBtn').addEventListener('click',()=>{const f=$('vsFolder').value.trim();if(!f){$('vsMsg').textContent='Type the project folder first.';return}vsSetup({folder:f})});
+$('vsUserBtn').addEventListener('click',()=>vsSetup({user:true}));
+fetch('/api/health').then(r=>r.json()).then(h=>{if(h.public_demo||h.hosted)$('hubBtn').hidden=true}).catch(()=>{});
 
 // ── offline demo: used when no server is reachable ────────────────────────────
 function offlineDemo(task){
