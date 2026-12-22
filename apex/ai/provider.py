@@ -1,6 +1,6 @@
 """
 APEX AI Dev Engine v3 — Multi-Provider Router
-Qwen Cloud (primary/hackathon) + Groq / Hugging Face (free fallback) + a local
+Groq / OpenRouter free / Gemini (free) + Qwen Cloud + a local
 llama.cpp model (offline, e.g. from a USB stick) + Ollama + optional paid.
 
 Offline use: start llama.cpp's ``llama-server`` (the USB launchers do this) and
@@ -27,45 +27,55 @@ log = logging.getLogger("apex.provider")
 
 # ── Model catalogue ────────────────────────────────────────────────────────────
 MODELS: dict[str, dict[str, Any]] = {
-    # ── PRIMARY: Qwen Cloud (hackathon requirement) ───────────────────────────
-    # Qwen 3.7 (launched May 20, 2026) — agent-tuned flagship, 1M context, no
-    # free tier; billed against hackathon DashScope credits. Plus adds vision
-    # (used for the wireframe-screenshot -> frontend code feature).
-    "qwen/qwen3.7-max":           {"provider": "qwen",  "ctx": 1_000_000, "free": True},
-    "qwen/qwen3.7-plus":          {"provider": "qwen",  "ctx": 1_000_000, "free": True, "vision": True},
-    # Legacy/cheaper Qwen tier — kept as same-provider fallback if 3.7 errors
-    # or credits run low, so the cascade never fully drops out of Qwen Cloud.
+    # Catalogue checked 21 Dec 2026 (docs/models.md). "free": usable with a free account/key;
+    # "trial": free credit that runs out; "needs_credit": the provider gives no free use any more.
+    # ── Qwen Cloud (DashScope intl) ───────────────────────────────────────────
+    # Qwen4-Max: 1M context; 1M free tokens for 90 days, then $1.50 / $4.50 per M tokens.
+    "qwen/qwen4-max":             {"provider": "qwen",  "ctx": 1_000_000, "free": True, "trial": True},
+    # Older, cheaper Qwen tier kept as same-provider fallback.
     "qwen/qwen-plus":             {"provider": "qwen",  "ctx": 131_072, "free": True},
     "qwen/qwen-turbo":            {"provider": "qwen",  "ctx": 131_072, "free": True},
     "qwen/qwen-max":              {"provider": "qwen",  "ctx":  32_768, "free": True},
     "qwen/qwen-long":             {"provider": "qwen",  "ctx": 10_000_000, "free": True},
-    # ── FREE: Groq (fast fallback). Groq retired its Llama 3.x models on 16 Aug 2026.
-    "groq/gpt-oss-120b":         {"provider": "groq",  "ctx": 131_072, "free": True},
-    "groq/qwen3.8-27b":          {"provider": "groq",  "ctx": 131_072, "free": True, "vision": True},
-    "groq/gpt-oss-20b":          {"provider": "groq",  "ctx": 131_072, "free": True},
-    # ── FREE tier: Hugging Face Inference Providers (HF_TOKEN) ────────────────
-    "hf/qwen2.5-coder-32b":      {"provider": "hf",    "ctx":  32_768, "free": True},
-    "hf/llama-3.3-70b":          {"provider": "hf",    "ctx": 128_000, "free": True},
+    # ── FREE: Groq (no card; gpt-oss-120b has 100 requests a day). "id" is Groq's model id:
+    # the router drops any Groq model its GET /models no longer lists (apex/ai/router.py).
+    "groq/gpt-oss-120b":          {"provider": "groq",  "ctx": 131_072, "free": True, "id": "openai/gpt-oss-120b"},
+    "groq/gpt-oss-20b":           {"provider": "groq",  "ctx": 131_072, "free": True, "id": "openai/gpt-oss-20b"},
+    "groq/qwen3.8-27b":           {"provider": "groq",  "ctx": 131_072, "free": True, "vision": True,
+                                   "id": "qwen/qwen3.8-27b", "preview": True},
+    "groq/meta-models/muse-spark-open": {"provider": "groq", "ctx": 131_072, "free": True,
+                                         "id": "meta-models/muse-spark-open", "preview": True},
+    "groq/minimaxai/minimax-m2.7": {"provider": "groq", "ctx": 196_608, "free": True,
+                                    "id": "minimaxai/minimax-m2.7", "preview": True},
+    # Groq's docs still list it; used only while GET /models does.
+    "groq/llama-3.1-8b-instant":  {"provider": "groq",  "ctx": 131_072, "free": True, "id": "llama-3.1-8b-instant"},
+    # ── FREE: OpenRouter ":free" models (20 requests/min, 50/day; 1,000/day after $10 once) ──
+    "or/z-ai/glm-5.3:free":       {"provider": "openrouter", "ctx": 1_048_576, "free": True},
+    "or/nvidia/nemotron-3-ultra-550b-a55b:free": {"provider": "openrouter", "ctx": 1_000_000, "free": True},
+    "or/recursive/flint-v1.1:free": {"provider": "openrouter", "ctx": 262_144, "free": True},
+    "or/nvidia/nemotron-3.5-super-vl:free": {"provider": "openrouter", "ctx": 131_072, "free": True,
+                                             "vision": True},
+    # ── FREE: Google AI Studio (GEMINI_API_KEY; small daily quota, free tier may be used for training) ──
+    "gemini/gemini-3.8-flash":    {"provider": "gemini", "ctx": 1_048_576, "free": True, "vision": True},
+    "gemini/gemini-3.5-flash-lite": {"provider": "gemini", "ctx": 1_048_576, "free": True, "vision": True},
+    # ── Hugging Face Inference: no free credit any more (PRO or paid credit). Used only with
+    # APEX_HF_CREDIT=1, so a free HF_TOKEN never makes a run wait on it.
+    "hf/qwen2.5-coder-32b":       {"provider": "hf",    "ctx":  32_768, "free": False, "needs_credit": True},
+    "hf/llama-3.3-70b":           {"provider": "hf",    "ctx": 128_000, "free": False, "needs_credit": True},
     # ── FREE: local llama.cpp server (portable / USB, fully offline) ─────────
-    "local/auto":                {"provider": "local", "ctx":  32_768, "free": True},
-    # The USB stick's second, smaller model (docs and notes); falls back to local/auto.
-    "local/fast":                {"provider": "local", "ctx":   8_192, "free": True},
-    # ── FREE: Ollama (local, fully offline) ───────────────────────────────────
-    "ollama/llama3.3":           {"provider": "ollama", "ctx": 128_000, "free": True},
-    "ollama/qwen2.5-coder:32b":  {"provider": "ollama", "ctx": 128_000, "free": True},
-    "ollama/deepseek-coder-v2":  {"provider": "ollama", "ctx": 163_840, "free": True},
-    "ollama/codellama:70b":      {"provider": "ollama", "ctx": 100_000, "free": True},
-    "ollama/qwen2.5:72b":        {"provider": "ollama", "ctx": 128_000, "free": True},
+    "local/auto":                 {"provider": "local", "ctx":  32_768, "free": True},
+    # The USB stick's fast model (or the main model's second slot); falls back to local/auto.
+    "local/fast":                 {"provider": "local", "ctx":   8_192, "free": True},
+    # ── FREE: Ollama (local). The router ranks whatever is installed (OLLAMA_PREFERENCE).
+    "ollama/qwen4":               {"provider": "ollama", "ctx": 262_144, "free": True},
+    "ollama/gpt-oss":             {"provider": "ollama", "ctx": 131_072, "free": True},
+    "ollama/gemma4":              {"provider": "ollama", "ctx": 131_072, "free": True},
     # ── OPTIONAL paid (only used if key is set) ───────────────────────────────
-    "or/kimi-k2":                {"provider": "openrouter", "ctx": 131_072, "free": False},
-    "or/deepseek-r1":            {"provider": "openrouter", "ctx": 163_840, "free": False},
-    "or/gemini-2.5-pro":         {"provider": "openrouter", "ctx": 1_048_576, "free": False},
-    "together/llama-3.3-70b":    {"provider": "together",   "ctx": 128_000, "free": False},
-    "together/deepseek-r1":      {"provider": "together",   "ctx": 163_840, "free": False},
-    "mistral/codestral":         {"provider": "mistral",    "ctx": 256_000, "free": False},
+    "together/llama-3.3-70b":     {"provider": "together",   "ctx": 128_000, "free": False},
+    "together/deepseek-r1":       {"provider": "together",   "ctx": 163_840, "free": False},
     # ── Deterministic fake (tests / eval self-check only; never in a cascade) ──
-    "fake/canned":               {"provider": "fake",       "ctx": 1_000_000, "free": True},
-    "fake/vision":               {"provider": "fake",       "ctx": 1_000_000, "free": True, "vision": True},
+    "fake/canned":                {"provider": "fake",       "ctx": 1_000_000, "free": True},
+    "fake/vision":                {"provider": "fake",       "ctx": 1_000_000, "free": True, "vision": True},
 }
 
 # ── Per-request API keys (bring-your-own-key) ──────────────────────────────────
@@ -136,50 +146,58 @@ FREE_MODELS = [m for m, i in MODELS.items() if i["free"]]
 PAID_MODELS = [m for m, i in MODELS.items() if not i["free"]]
 VISION_MODELS = [m for m, i in MODELS.items() if i.get("vision")]
 
-# ── Cascades — Qwen 3.7 first, legacy Qwen second, Groq fallback ──────────────
-# Tried in order until one provider answers. Pin a single model for every agent
-# with APEX_MODEL (the eval harness does this so comparisons are fair).
+# ── Cascades: best free option first, per kind ─────────────────────────────────
+# Truly free models first (Groq, OpenRouter :free, Gemini), then Qwen4-Max (free trial credit),
+# then the older Qwen tier, then the local model. The router keeps only those with a key, drops
+# Groq models Groq no longer lists, and adds Ollama / the stick's models. Pin a single model for
+# every agent with APEX_MODEL (the eval harness does this so comparisons are fair).
 DEFAULT_CASCADE = [
-    "qwen/qwen3.7-plus",
+    "groq/gpt-oss-120b",
+    "or/z-ai/glm-5.3:free",
+    "groq/qwen3.8-27b",
+    "gemini/gemini-3.8-flash",
+    "qwen/qwen4-max",
     "qwen/qwen-plus",
     "qwen/qwen-turbo",
-    "groq/gpt-oss-120b",
-    "groq/qwen3.8-27b",
-    "hf/llama-3.3-70b",
     "local/auto",
 ]
 CODING_CASCADE = [
-    "qwen/qwen3.7-plus",
-    "qwen/qwen-plus",
-    "qwen/qwen-turbo",
+    "or/z-ai/glm-5.3:free",
     "groq/gpt-oss-120b",
+    "or/recursive/flint-v1.1:free",
+    "groq/minimaxai/minimax-m2.7",
+    "groq/meta-models/muse-spark-open",
     "groq/qwen3.8-27b",
-    "hf/qwen2.5-coder-32b",
-    "ollama/qwen2.5-coder:32b",
-    "ollama/deepseek-coder-v2",
+    "qwen/qwen4-max",
+    "qwen/qwen-plus",
     "local/auto",
 ]
 REASONING_CASCADE = [
-    "qwen/qwen3.7-plus",
-    "qwen/qwen3.7-max",
-    "qwen/qwen-plus",
-    "qwen/qwen-max",
     "groq/gpt-oss-120b",
+    "or/z-ai/glm-5.3:free",
+    "or/nvidia/nemotron-3-ultra-550b-a55b:free",
+    "groq/meta-models/muse-spark-open",
+    "groq/minimaxai/minimax-m2.7",
+    "qwen/qwen4-max",
+    "qwen/qwen-max",
     "groq/qwen3.8-27b",
-    "hf/llama-3.3-70b",
-    "ollama/qwen2.5:72b",
     "local/auto",
 ]
-# Lowest latency first — quick answers, commit messages, short edits.
+# Lowest latency first: quick answers, commit messages, docs and notes.
 FAST_CASCADE = [
     "groq/gpt-oss-20b",
+    "groq/llama-3.1-8b-instant",
+    "gemini/gemini-3.5-flash-lite",
+    "gemini/gemini-3.8-flash",
     "qwen/qwen-turbo",
     "local/auto",
 ]
-# Vision-capable cascade: screenshots, diagrams, wireframes -> answers and code.
+# Vision-capable: screenshots, diagrams, wireframes -> answers and code. The router adds the
+# stick's model when its vision file is loaded.
 VISION_CASCADE = [
-    "qwen/qwen3.7-plus",
     "groq/qwen3.8-27b",
+    "or/nvidia/nemotron-3.5-super-vl:free",
+    "gemini/gemini-3.8-flash",
 ]
 
 
@@ -233,6 +251,7 @@ def to_ollama(messages: list[dict]) -> list[dict]:
 # ── Local / offline runtime ────────────────────────────────────────────────────
 LOCAL_MODEL = "local/auto"
 HF_ROUTER_URL = "https://router.huggingface.co/v1/chat/completions"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 DEFAULT_LOCAL_URL = "http://127.0.0.1:8678/v1"
 _local_probe: dict[str, tuple[float, bool]] = {}
 
@@ -343,12 +362,13 @@ PROVIDER_KEYS: dict[str, str] = {
     "qwen": "QWEN_API_KEY", "groq": "GROQ_API_KEY", "hf": "HF_TOKEN",
     "openrouter": "OPENROUTER_API_KEY", "or": "OPENROUTER_API_KEY",
     "together": "TOGETHER_API_KEY", "mistral": "MISTRAL_API_KEY", "openai": "OPENAI_API_KEY",
+    "gemini": "GEMINI_API_KEY",
 }
 # Model-id prefixes that route to a provider even when the exact model is not in
 # MODELS — so any Ollama tag, Groq/HF/OpenRouter model id or GGUF name works.
 PREFIX_PROVIDERS: dict[str, str] = {
     "ollama": "ollama", "local": "local", "groq": "groq", "hf": "hf", "qwen": "qwen",
-    "or": "openrouter", "together": "together", "mistral": "mistral",
+    "or": "openrouter", "together": "together", "mistral": "mistral", "gemini": "gemini",
 }
 
 
@@ -573,6 +593,7 @@ class LLMProvider:
             "openrouter": self._openrouter,
             "together":   self._together,
             "mistral":    self._mistral,
+            "gemini":     self._gemini,
             "fake":       self._fake,
         }[provider](model, messages, max_tokens, stream)
 
@@ -761,6 +782,13 @@ class LLMProvider:
             "https://api.mistral.ai/v1/chat/completions",
             key, model_id, messages, max_tokens, stream,
         )
+
+    # ── Google AI Studio (Gemini's OpenAI-compatible endpoint) ─────────────────
+    def _gemini(self, model, messages, max_tokens, stream):
+        key = _key("GEMINI_API_KEY")
+        if not key:
+            raise RuntimeError("GEMINI_API_KEY not set — free key at aistudio.google.com/apikey")
+        return self._openai_compat(GEMINI_URL, key, model.split("/", 1)[1], messages, max_tokens, stream)
 
     # ── OpenAI-compat helper ───────────────────────────────────────────────────
     def _openai_compat(self, url, key, model_id, messages, max_tokens, stream,
