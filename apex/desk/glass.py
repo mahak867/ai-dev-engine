@@ -7,18 +7,17 @@ What is drawn is a little see-through too, like dark glass: ``-alpha`` per windo
 platform has it. Every one of those window calls is optional: a window manager without them just
 gets a solid window, never an error.
 
-The look is Apple's dark glass (macOS / visionOS "vibrancy"), done in what Tk can draw: slabs with
-continuous (squircle) corners, a faint outer hairline, a 1 px lighter highlight inside the top edge, a
-soft sheen fading down from the top, and a short dark halo round the edge where a shadow would be.
+The look is dark glass in what Tk can draw, with the colours of ``theme``: slabs with continuous
+(squircle) corners and soft edges (``raster``), a hairline, light falling on the top edge, and a 1 px dark
+rim that keeps a slab apart from any wallpaper.
 What is real and what is only drawn, per platform (``blur_behind`` and ``apply``):
 
-* Windows 10 1803+ and Windows 11: a real blur of the desktop behind APEX, from DWM's acrylic accent
+* Windows 11: no blur, alpha only. DWM there paints the acrylic accent over the window's whole
+  rectangle and ignores its region, which put a big dark box behind the dock, the bar and the panel.
+* Windows 10 1803+: a real blur of the desktop behind APEX, from DWM's acrylic accent
   (``SetWindowCompositionAttribute``), clipped to the slabs with a window region so the gaps stay plain
   desktop. Tk still paints every pixel opaque, so the blur is seen only through the window's alpha:
   the desktop behind looks frosted instead of sharp. It is not per-pixel glass.
-* Windows 11 22H2+: the documented ``DWMWA_SYSTEMBACKDROP_TYPE`` (transient / acrylic) is asked for as
-  well, but DWM draws system backdrops only where the client area is transparent to it, and a layered
-  Tk window never is, so on its own it most likely shows nothing. The accent acrylic above does the work.
 * Windows 10 before 1803: the older plain blur accent. Before Windows 10: alpha only.
 * macOS: a clear window background (``-transparent``) and ``-alpha``: see-through, no blur.
 * Linux / X11: ``-alpha`` only, and only under a compositing window manager; otherwise a solid window.
@@ -34,24 +33,23 @@ import sys
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from apex.desk import raster, theme
+
 VIEWS = ("micro", "dock", "bar", "pane")
-MICRO_W, MICRO_H = 58, 22    # the pill: the smallest APEX gets
+MICRO_W, MICRO_H = 72, 26    # the pill: the smallest APEX gets
 SNAP = 16                    # let go this close to a screen edge and it sits on the edge
-ALPHA_PANE = 0.92            # the bar and the panel: glass, text still easy to read
-ALPHA_DOCK = 0.95            # the dock alone is a touch more solid
+ALPHA_PANE = 0.95            # the bar and the panel: glass, text still easy to read
+ALPHA_DOCK = 0.96            # the dock alone is a touch more solid
 ALPHA_LAYER = 0.95           # the computer-use layer (dock and the agents)
 ALPHA_BLUR = 0.88            # with a real blur behind (Windows): a little more of the frosted desktop shows
 EDGE = 24                    # never closer than this to filling the screen, in px
-GLASS = "#1e1f27"            # graphite glass, the palette's PANEL (dark vibrancy, a touch cool)
-GLASS_TOP = "#2d2f3b"        # where the sheen starts, along the top edge
-SHINE = "#6e7186"            # the 1 px highlight just inside the top edge
-HAIRLINE = "#3f4150"         # the faint outer border
-HALO = "#07070b"             # the dark halo round a slab, where a drop shadow would fall
-RADIUS = 18
-SQUIRCLE = 4.0               # corner exponent: 2 is a circle's arc, ~4 is Apple's continuous corner
-SHADOW_PAD = 4               # room round a slab for its halo, in px
-MOTION_MS = 220              # expand / collapse
-FADE_MS = 120                # hover
+GLASS, GLASS_TOP = theme.SLAB, theme.SLAB_TOP      # a slab, and where the light starts along its top edge
+SHINE, HAIRLINE = theme.SHINE, theme.EDGE          # the 1 px highlight inside the top edge; the border
+RADIUS = theme.R_SLAB
+SQUIRCLE = 3.0               # corner exponent: 2 is a circle's arc, more eases into the straight edge
+SHADOW_PAD = 4               # room round a slab for its rim, in px
+MOTION_MS = theme.MOVE_MS    # expand / collapse
+FADE_MS = theme.FAST_MS      # hover
 FRAME_MS = 16
 DOCK_TOP = 12                # as apex.computer.overlay (kept here so this file needs nothing else)
 
@@ -251,7 +249,7 @@ def squircle(x0: float, y0: float, x1: float, y1: float, r: float, n: float = SQ
     """Points for a rectangle with continuous (superellipse) corners, drawn unsmoothed.
 
     Apple's corners ease into the straight edge instead of meeting it like a quarter circle; a
-    superellipse of exponent ~4 is the usual stand-in. Each corner is ``steps`` + 1 points.
+    superellipse is the usual stand-in. Each corner is ``steps`` + 1 points.
     """
     r = max(0.0, min(r, (x1 - x0) / 2, (y1 - y0) / 2))
     pts: list[float] = []
@@ -264,16 +262,10 @@ def squircle(x0: float, y0: float, x1: float, y1: float, r: float, n: float = SQ
     return pts
 
 
-def sheen(w: float, r: float, band: int, top: str, base: str, x: float = 0, y: float = 0,
-          n: float = SQUIRCLE) -> list[tuple[float, float, float, str]]:
-    """The glossy band along a slab's top edge: one line per row, ``(x0, y, x1, colour)``, lighter at
-    the top and melting into ``base``, each row kept inside the continuous corners."""
-    rows = []
-    for i in range(max(0, band)):
-        inset = 1.5 + corner_inset(i + 1, r, n)
-        t = i / band
-        rows.append((x + inset, y + 1 + i, x + w - 1 - inset, blend(top, base, t)))
-    return rows
+def sheen(band: int, top: str, base: str, shine: str = SHINE) -> tuple[str, ...]:
+    """The light on a slab: one colour per row down from its top edge, a 1 px highlight first and then
+    ``top`` melting into ``base``."""
+    return tuple(blend(top, shine, 0.6) if i == 0 else blend(top, base, i / band) for i in range(max(0, band)))
 
 
 def chevron_box(width: float, dock_w: float) -> tuple[float, float, float, float]:
@@ -300,30 +292,33 @@ def on_shrink(x: float, y: float, width: float, dock_w: float) -> bool:
 
 def draw_glass(cv: Any, w: float, h: float, *, outline: str = HAIRLINE, fill: str = GLASS, top: str = GLASS_TOP,
                shine: str = SHINE, r: float = RADIUS, tag: str = "glass", x: float = 0, y: float = 0,
-               pad: int = 0, lower: bool = True) -> None:  # pragma: no cover - drawing
-    """A glass slab, Apple style: continuous corners, a soft shadow round it (``pad`` px of room), a
-    faint hairline border, a sheen fading down from the top and a 1 px highlight just inside the top edge.
-
-    The shadow is dithered (Tk stipples) so that on Windows, where the window's background is the
-    clear key colour, the gaps between its dots are desktop: it composes as a real half-clear shadow.
-    macOS Tk has no stipples, so there it is left out.
-    """
+               pad: int = 0, light: int = 14, lower: bool = True) -> None:  # pragma: no cover - drawing
+    """A glass slab: continuous corners with soft edges, a hairline, ``light`` rows of light falling from
+    its top edge, and a 1 px dark rim round it (so ``pad`` leaves at least 1 px of room)."""
     cv.delete(tag)
-    x0, y0 = round(x + pad), round(y + pad)                 # whole pixels: half ones notch the edges
-    x1, y1 = round(x + w - pad) - 1, round(y + h - pad) - 1
+    x0, y0, x1, y1 = round(x + pad), round(y + pad), round(x + w - pad), round(y + h - pad)
+    r = max(1, int(min(r, (x1 - x0) // 2, (y1 - y0) // 2)))
     n = 2.0 if 2 * r >= min(x1 - x0, y1 - y0) - 1 else SQUIRCLE    # a capsule's ends are true half circles
-    if pad and sys.platform != "darwin":
-        for i, dots in zip(range(min(pad, 3), 0, -1), ("gray12", "gray25", "gray50"), strict=False):
-            cv.create_polygon(squircle(x0 - i, y0 - i + 1, x1 + i, y1 + i + 1, r + i, n), fill="", outline=HALO,
-                              outlinestipple=dots, tags=tag)
-    cv.create_polygon(squircle(x0, y0, x1, y1, r, n, 12), fill=fill, outline=outline, tags=tag)
-    for a, yy, b, col in sheen(x1 - x0 + 1, r, int(min(22.0, (y1 - y0) / 2.5)), top, fill, x0, y0, n):
-        cv.create_line(a, yy, b, yy, fill=col, tags=tag)
-    inset = 1.5 + corner_inset(1.5, r, n)                    # the highlight runs into the corners, fading
-    mid = min(r, (x1 - x0) / 4)
-    cv.create_line(x0 + inset, y0 + 1, x0 + mid, y0 + 1, fill=blend(top, shine, 0.5), tags=tag)
-    cv.create_line(x0 + mid, y0 + 1, x1 - mid, y0 + 1, fill=shine, tags=tag)
-    cv.create_line(x1 - mid, y0 + 1, x1 - inset + 1, y0 + 1, fill=blend(top, shine, 0.5), tags=tag)
+    rows = sheen(min(light, (y1 - y0) // 2), top, fill, shine)
+    rim = theme.SHADE
+
+    def box(a: float, b: float, c: float, d: float, col: str) -> None:
+        cv.create_rectangle(a, b, c, d, fill=col, width=0, tags=tag)
+    box(x0 + r, y0 - 1, x1 - r, y1 + 1, rim)
+    box(x0 - 1, y0 + r, x1 + 1, y1 - r, rim)
+    box(x0 + r, y0, x1 - r, y1, outline)
+    box(x0, y0 + r, x1, y1 - r, outline)
+    box(x0 + r, y0 + 1, x1 - r, y1 - 1, fill)
+    box(x0 + 1, y0 + r, x1 - 1, y1 - r, fill)
+    for i, col in enumerate(rows):
+        inset = r if i + 1 < r else 1
+        box(x0 + inset, y0 + 1 + i, x1 - inset, y0 + 2 + i, col)
+    head = raster.corner_rows(r, n, fill, outline, rim, (outline, *rows))
+    foot = raster.corner_rows(r, n, fill, outline, rim)
+    images = raster.corners(cv, head, foot)
+    cv.__dict__.setdefault("apex_slabs", {})[(tag, x0, y0)] = images        # Tk doesn't keep images alive
+    for img, cx, cy in zip(images, (x0 - 1, x1 - r, x0 - 1, x1 - r), (y0 - 1, y0 - 1, y1 - r, y1 - r), strict=True):
+        cv.create_image(cx, cy, image=img, anchor="nw", tags=tag)
     if lower:
         cv.tag_lower(tag)
 
@@ -429,8 +424,6 @@ def ui_family(platform: str, available: Sequence[str]) -> str | None:
 
 
 # ── a real blur behind the window (Windows only) ────────────────────────────
-DWMWA_SYSTEMBACKDROP_TYPE = 38
-DWMSBT_TRANSIENTWINDOW = 3             # "acrylic": the backdrop menus and flyouts use
 WCA_ACCENT_POLICY = 19
 ACCENT_ENABLE_BLURBEHIND = 3
 ACCENT_ENABLE_ACRYLICBLURBEHIND = 4
@@ -448,9 +441,9 @@ def windows_build(platform: str | None = None) -> int:
 
 def blur_plan(build: int) -> list[str]:
     """Which blur calls to try for a Windows build, best first (empty: none, alpha only)."""
-    plan = []
-    if build >= 22621:
-        plan.append("backdrop")           # documented, but see blur_behind: likely invisible on a layered window
+    plan: list[str] = []
+    if build >= 22000:
+        return plan                       # Windows 11 fills the whole window with it, gaps and all
     if build >= 17134:
         plan.append("acrylic")
     elif build >= 10240:
@@ -470,9 +463,6 @@ def blur_behind(root: Any, platform: str | None = None, build: int | None = None
       opaque, so the blur shows only through the window's alpha. Windows 10 1903+ can make dragging such
       a window lag a little.
     * ``blur`` (Windows 10 before 1803): the older plain blur accent, same idea.
-    * ``backdrop`` (Windows 11 22H2+): ``DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE, transient)``,
-      the documented way. DWM draws it only where the client area is see-through to it, which a layered
-      Tk window never is, so expect nothing from it alone; it is asked for in case a later Windows does.
     """
     plat = platform or sys.platform
     if not plat.startswith("win"):
@@ -492,29 +482,22 @@ def blur_behind(root: Any, platform: str | None = None, build: int | None = None
         return {name: False for name in plan}
     for name in plan:
         try:
-            if name == "backdrop":
-                dwm = ctypes.windll.dwmapi  # type: ignore[attr-defined]
-                value = ctypes.c_int(DWMSBT_TRANSIENTWINDOW)
-                hr = dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), DWMWA_SYSTEMBACKDROP_TYPE,
-                                               ctypes.byref(value), ctypes.sizeof(value))
-                done[name] = hr == 0
-            else:
-                class Accent(ctypes.Structure):
-                    _fields_ = [("state", ctypes.c_int), ("flags", ctypes.c_int),
-                                ("colour", ctypes.c_uint), ("animation", ctypes.c_int)]
+            class Accent(ctypes.Structure):
+                _fields_ = [("state", ctypes.c_int), ("flags", ctypes.c_int),
+                            ("colour", ctypes.c_uint), ("animation", ctypes.c_int)]
 
-                class Data(ctypes.Structure):
-                    _fields_ = [("attribute", ctypes.c_int), ("data", ctypes.c_void_p), ("size", ctypes.c_size_t)]
+            class Data(ctypes.Structure):
+                _fields_ = [("attribute", ctypes.c_int), ("data", ctypes.c_void_p), ("size", ctypes.c_size_t)]
 
-                rr, gg, bb = (int(tint[i:i + 2], 16) for i in (1, 3, 5))
-                accent = Accent(ACCENT_ENABLE_ACRYLICBLURBEHIND if name == "acrylic" else ACCENT_ENABLE_BLURBEHIND,
-                                2, (0x99 << 24) | (bb << 16) | (gg << 8) | rr, 0)   # tint is AABBGGRR
-                data = Data(WCA_ACCENT_POLICY, ctypes.cast(ctypes.pointer(accent), ctypes.c_void_p),
-                            ctypes.sizeof(accent))
-                done[name] = bool(user32.SetWindowCompositionAttribute(wintypes.HWND(hwnd), ctypes.byref(data)))
+            rr, gg, bb = (int(tint[i:i + 2], 16) for i in (1, 3, 5))
+            accent = Accent(ACCENT_ENABLE_ACRYLICBLURBEHIND if name == "acrylic" else ACCENT_ENABLE_BLURBEHIND,
+                            2, (0x99 << 24) | (bb << 16) | (gg << 8) | rr, 0)   # tint is AABBGGRR
+            data = Data(WCA_ACCENT_POLICY, ctypes.cast(ctypes.pointer(accent), ctypes.c_void_p),
+                        ctypes.sizeof(accent))
+            done[name] = bool(user32.SetWindowCompositionAttribute(wintypes.HWND(hwnd), ctypes.byref(data)))
         except Exception:  # noqa: BLE001 - refused or missing: alpha only
             done[name] = False
-        if name != "backdrop" and done.get(name):
+        if done.get(name):
             break                          # one accent is enough
     return done
 
