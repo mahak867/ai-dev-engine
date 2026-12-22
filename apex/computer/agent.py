@@ -138,7 +138,7 @@ def _ask(agent: str, system: str, content: Any, model: str, max_tokens: int = 60
     from apex.ai import roles
     from apex.ai.provider import LLMProvider
     from apex.memory.profile import with_profile
-    llm = LLMProvider("apex/vision") if isinstance(content, list) and model in ("auto", "") \
+    llm = LLMProvider("apex/computer") if isinstance(content, list) and model in ("auto", "") \
         else roles.provider_for(agent, model)
     with telemetry.agent_scope(agent):
         return llm.complete([{"role": "system", "content": with_profile(system)},

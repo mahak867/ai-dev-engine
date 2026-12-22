@@ -70,7 +70,7 @@ def test_model_plan_is_validated(monkeypatch, tmp_path):
         out = photo.edit(str(_pic(tmp_path / "a.png")), "give it more punch", out=str(tmp_path / "o"))
         assert out["how"] == "model" and [o["op"] for o in out["ops"]] == ["contrast", "sharpness"]
         provider.set_fake_responder(lambda m: '{"ops": [{"op": "shell", "cmd": "rm -rf /"}]}')
-        with pytest.raises(planmod.PlanError, match="unknown op"):
+        with pytest.raises(planmod.PlanError, match=r"isn.t an edit APEX can make to a photo \(shell\)"):
             photo.edit(str(tmp_path / "a.png"), "do something odd")
     finally:
         provider.set_fake_responder(None)

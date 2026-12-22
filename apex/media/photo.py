@@ -6,6 +6,11 @@ the result to an output folder. The original is never touched. A folder or a glo
 picture in it (batch). Background removal uses rembg (MIT) when it is installed and is skipped,
 with a note, when it isn't.
 
+Instructions that need layers ("cut out the subject and put it on a gradient", "add a vignette",
+"smooth the skin", "export PSD") go to APEX's layered editor (``apex/media/layers``) when the
+simple rules here don't cover them: the result is the same kind of copy, plus an editable
+``.apexdoc`` document, a before/after preview and, when asked, a PSD.
+
 Pillow is MIT-CMU licensed; rembg is MIT.
 """
 from __future__ import annotations
@@ -65,7 +70,7 @@ def _factor(words: str, up: float = 1.3, down: float = 0.75) -> float | None:
 def parse_rules(instruction: str) -> list[dict[str, Any]] | None:
     """Ops for instructions made only of phrases this knows; None if any clause is unknown."""
     ops: list[dict[str, Any]] = []
-    for c in planmod.split_clauses(instruction):
+    for c in planmod.split_clauses(planmod.fix_typos(instruction)):
         low = c.lower()
         m = re.search(r"\b(?:resize|scale|make it|shrink|enlarge)\b.*?(\d+)\s*[x×]\s*(\d+)", low)
         if m:
@@ -143,6 +148,41 @@ def parse_rules(instruction: str) -> list[dict[str, Any]] | None:
             continue
         return None                                      # one clause we don't know: ask the model
     return ops or None
+
+
+# ── reading and writing pictures safely ──────────────────────────────────────
+def normalize(img):
+    """A picture as it looks, in a mode every edit handles.
+
+    Phones store sideways pixels plus an EXIF turn: apply it, or the result comes out on its side.
+    16-bit and float greys are scaled to 8 bits (a plain convert clips them to white) and CMYK
+    becomes RGB, so later steps and the saved file look like the original.
+    """
+    from PIL import ImageOps
+    try:
+        img = ImageOps.exif_transpose(img)
+    except Exception:  # noqa: BLE001 - a broken EXIF block: keep the pixels as stored
+        pass
+    if img.mode in ("I;16", "I;16L", "I;16B", "I;16N", "I", "F"):
+        work = img.convert("F") if img.mode != "F" else img
+        lo, hi = work.getextrema()
+        top = 1.0 if img.mode == "F" and hi <= 1.0 else (255.0 if hi <= 255 else 65535.0)
+        img = work.point(lambda v: v * 255.0 / top).convert("L")
+    elif img.mode == "CMYK":
+        img = img.convert("RGB")
+    elif img.mode == "P" and "transparency" in img.info:
+        img = img.convert("RGBA")
+    return img
+
+
+def flatten_alpha(img, background: tuple[int, int, int] = (255, 255, 255)):
+    """RGB for formats with no transparency: see-through parts go on white, not black."""
+    from PIL import Image
+    if img.mode in ("RGBA", "LA", "PA") or (img.mode == "P" and "transparency" in img.info):
+        rgba = img.convert("RGBA")
+        base = Image.new("RGBA", rgba.size, background + (255,))
+        return Image.alpha_composite(base, rgba).convert("RGB")
+    return img.convert("RGB") if img.mode not in ("RGB", "L") else img
 
 
 # ── applying the ops ─────────────────────────────────────────────────────────
@@ -273,7 +313,7 @@ def _quality(ops: list[dict[str, Any]]) -> int | None:
 def _save(img, path: Path, fmt: str, quality: int | None) -> None:
     pil = {"jpg": "JPEG", "jpeg": "JPEG", "png": "PNG", "webp": "WEBP", "bmp": "BMP", "gif": "GIF", "tiff": "TIFF"}[fmt]
     if pil in ("JPEG", "BMP") and img.mode not in ("RGB", "L"):
-        img = img.convert("RGB")
+        img = flatten_alpha(img)
     kw: dict[str, Any] = {}
     if pil in ("JPEG", "WEBP"):
         kw["quality"] = quality or 92
@@ -299,6 +339,10 @@ def edit(target: str, instruction: str = "", out: str | None = None, ops: list[d
     from PIL import Image
     pics = [check_input(p) for p in gather(target)]
     how = "given"
+    if ops is None and len(pics) == 1 and parse_rules(instruction) is None:
+        layered = _layered(pics[0], instruction, out, model, dry_run)
+        if layered is not None:
+            return layered
     if ops is None:
         ops, how = planmod.plan(instruction, SPEC, parse_rules, "a photo", model=model)
     else:
@@ -326,7 +370,7 @@ def edit(target: str, instruction: str = "", out: str | None = None, ops: list[d
         try:
             with Image.open(p) as im:
                 im.load()
-                img = im.copy()
+                img = normalize(im.copy())
             img, fmt = apply_ops(img, ops, res.notes)
             fmt = (fmt or dest.suffix.lstrip(".")).lower().replace("jpeg", "jpg")
             _save(img, dest, "jpg" if fmt == "jpg" else fmt, _quality(ops))
@@ -336,3 +380,25 @@ def edit(target: str, instruction: str = "", out: str | None = None, ops: list[d
         results.append(res)
     return {"ops": ops, "how": how, "out_dir": str(folder), "checkpoint": cid,
             "results": [r.__dict__ for r in results]}
+
+
+def _layered(pic: Path, instruction: str, out: str | None, model: str | None, dry_run: bool) -> dict[str, Any] | None:
+    """The layered editor's answer when its rules read the instruction (no model call), else None."""
+    from apex.media import layers
+    if not layers.available():
+        return None
+    from apex.media.layers import edit as ledit
+    from apex.media.layers import ops as lops
+    lops_list = lops.parse_rules(instruction)
+    if lops_list is None:
+        return None
+    res = ledit.run(str(pic), instruction, out=out, ops=lops_list, model=model, dry_run=dry_run)
+    if dry_run:
+        return {"ops": res["ops"], "how": "rules (layers)", "out_dir": res["out_dir"], "checkpoint": None,
+                "results": [EditResult(str(pic), "", res["ops"]).__dict__]}
+    extra = [f"layers: {res['document']}", f"before/after: {res['preview']}"] + (
+        [f"PSD: {res['psd']}"] if res.get("psd") else [])
+    return {"ops": res["ops"], "how": "rules (layers)", "out_dir": res["out_dir"], "checkpoint": res["checkpoint"],
+            "results": [EditResult(str(pic), res["output"], res["ops"], res["notes"] + extra).__dict__],
+            "layered": res}
+

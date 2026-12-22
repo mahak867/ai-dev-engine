@@ -53,7 +53,10 @@ def output_dir(out: str | os.PathLike | None, near: str | os.PathLike | None = N
         d = Path(out).expanduser()
     elif near:
         n = Path(near).expanduser().resolve()
-        d = (n if n.is_dir() else n.parent) / DEFAULT_OUT
+        if n.is_dir() and n.suffix.lower() in (".apexdoc", ".apexcut"):
+            d = n.parent                     # a saved APEX document already sits in an output folder
+        else:
+            d = (n if n.is_dir() else n.parent) / DEFAULT_OUT
     else:
         d = Path.cwd() / DEFAULT_OUT
     if rules.is_system_path(d) or rules.is_profile_path(d):
