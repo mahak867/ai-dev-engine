@@ -636,7 +636,7 @@ class ThinScroll:  # pragma: no cover - needs a display
         self.view_cmd, self.look, self.orient, self.size = view_cmd, look, orient, size
         self.on_change, self.before = on_change, before
         bg = parent.cget("bg")
-        kw = {"width": size} if orient == "vertical" else {"height": size}
+        kw: dict[str, Any] = {"width": size} if orient == "vertical" else {"height": size}
         self.c = tk.Canvas(parent, bg=bg, highlightthickness=0, bd=0, **kw)
         self.lo, self.hi, self.room, self._grab = 0.0, 1.0, 0, None
         self.c.bind("<Configure>", lambda e: self.paint())
