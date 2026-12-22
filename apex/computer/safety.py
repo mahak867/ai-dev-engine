@@ -149,6 +149,8 @@ def risky(action: dict, label: str = "", url: str = "") -> str | None:
         return f"press {action.get('key')}"
     if kind == "window" and action.get("do") == "close":
         return "close the window in front"
+    if kind == "clipboard" and str(action.get("do", "read")) != "write":
+        return "read what you copied (it may be private)"
     if kind in ("click", "double_click", "submit", "set") or (kind in ("type", "key") and action.get("submit")):
         hit = RISKY.search(label) or RISKY.search(str(action.get("why", "")))
         if hit:

@@ -354,6 +354,17 @@ class UIAutomationBackend:  # pragma: no cover - Windows only; exercised through
                 return title
         raise LookupError(f"no open window is called {name!r}")
 
+    def windows(self) -> list[str]:
+        """The titles of the open windows, front to back. Windows showing secrets are left out."""
+        from apex.computer.safety import secret_window
+        out = []
+        for w in self.auto.GetRootControl().GetChildren():
+            title = w.Name or ""
+            if (title and title != "Program Manager" and w.ControlTypeName in ("WindowControl", "PaneControl")
+                    and not secret_window(title)):
+                out.append(title)
+        return out
+
 
 class PywinautoBackend:  # pragma: no cover - Windows only
     def __init__(self) -> None:
@@ -483,7 +494,7 @@ class Tree:
             self.invalidate()
 
     def ask(self, what: str, *args: Any) -> Any:
-        """``reach``, ``window`` or ``switch``, where this system's reader has them."""
+        """``reach``, ``window``, ``switch`` or ``windows``, where this system's reader has them."""
         fn = getattr(self.backend, what, None)
         if fn is None:
             raise LookupError(f"{what} needs Windows and the uiautomation package")
