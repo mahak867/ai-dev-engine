@@ -81,7 +81,7 @@ def test_model_reads_what_the_rules_cant_and_is_checked(monkeypatch):
     assert how == "model" and got[0] == {"op": "grade", "preset": "bright"}
     assert "cut_silences" in seen["system"] and "ken_burns" in seen["system"]
     monkeypatch.setattr(planmod, "llm_text", lambda *a, **k: '{"ops": [{"op": "format_disk"}]}')
-    with pytest.raises(planmod.PlanError, match="unknown op"):
+    with pytest.raises(planmod.PlanError, match=r"isn.t an edit APEX can make to a video \(format_disk\)"):
         planmod.plan("do something weird", ops.SPEC, ops.parse_rules, "a video")
 
 

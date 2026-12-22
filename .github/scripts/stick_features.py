@@ -14,6 +14,10 @@ import sys
 import tempfile
 from pathlib import Path
 
+# A Windows console is cp1252: APEX's agent marks and model answers must not crash this script's own prints.
+for _stream in (sys.stdout, sys.stderr):
+    _stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+
 stick = Path(sys.argv[1]).resolve()
 win = os.name == "nt"
 launcher = stick / ("Start APEX (Windows).bat" if win else "start-apex.sh")

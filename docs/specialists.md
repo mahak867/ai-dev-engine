@@ -12,8 +12,12 @@ apex specialists --json       # the same, with setup hints
 | Kind | Specialist | Local (free) | Online | Status |
 |---|---|---|---|---|
 | coding | Coder | APEX's own team (`apex generate`, `apex job`, `apex code`) | same team, free tiers | ready |
-| photo_edit | Retoucher | Pillow (+ rembg for backgrounds); Photoshop via COM if installed | - | **works now** |
-| video_edit | Editor | ffmpeg; After Effects via `AfterFX -r` if installed | - | **works now** (needs ffmpeg) |
+| photo_edit | Retoucher | Pillow (+ rembg for backgrounds); GIMP, Krita; Photoshop via COM if installed | - | **works now** |
+| video_edit | Editor | ffmpeg; Kdenlive / Shotcut (their melt), Blender; After Effects if installed | - | **works now** (needs ffmpeg) |
+| vector | Illustrator | Inkscape (`apex vector`) | - | needs Inkscape |
+| layout | Typesetter | Scribus (`apex layout`) | - | needs Scribus |
+| raw_develop | Developer | RawTherapee, darktable (`apex raw`) | - | needs one of them |
+| audio_edit | Sound editor | ffmpeg; Audacity through mod-script-pipe (`apex audio`) | - | **works now** (needs ffmpeg) |
 | captions | Captioner | faster-whisper, or the stick's whisper.cpp, + ffmpeg | Groq Whisper (free tier) | works with any one engine |
 | speech_to_text | Listener | whisper.cpp | Groq Whisper | as `apex transcribe` |
 | text_to_speech | Narrator | Kokoro 82M via Kokoro-FastAPI | Groq TTS (free tier) | needs a server or a key |
@@ -22,6 +26,28 @@ apex specialists --json       # the same, with setup hints
 | image | Illustrator | stable-diffusion.cpp + FLUX.2 klein 4B; any OpenAI-style images server | OpenAI images (**paid, asks first**) | needs setup |
 | video | Director | **not possible on a laptop iGPU** (LTX-2.5 is 22B) | a video API you configure (**paid, asks first**) | needs setup |
 | assets | Librarian | - | Openverse, Wikimedia Commons (no key) | ready when online |
+
+## Open-source apps in place of Adobe
+
+`apex oss` lists the pick for each Adobe app and whether it is installed. APEX writes each app's
+command or script from your words (no model call), shows it, and runs it only with `--run` and your
+yes. Results are new files; the source is never touched.
+
+| Adobe | Open-source pick | Licence | How APEX drives it |
+|---|---|---|---|
+| Photoshop | GIMP 3, Krita | GPL-3.0 | `apex photo script FILE "..." --app gimp\|krita` (python-fu batch, kritarunner) |
+| Premiere Pro | Kdenlive, Shotcut | GPL-3.0 | `apex video script EDIT --app kdenlive\|shotcut`: MLT XML rendered by the melt each one ships |
+| After Effects | Blender | GPL-2.0+ | `apex video script EDIT --app blender`: headless `blender -b -P` |
+| Illustrator | Inkscape | GPL-2.0+ | `apex vector logo.svg "pdf with text outlined, crop to the drawing"` |
+| InDesign | Scribus | GPL-2.0+ | `apex layout story.md --image cover.jpg --paper a5`: PDF plus an .sla to keep editing |
+| Lightroom | RawTherapee, darktable | GPL-3.0 | `apex raw shoot/ "+0.5 ev, warmer, lift shadows, sharpen"` (a .pp3 APEX writes); `--app darktable --style NAME` |
+| Audition | Audacity (+ ffmpeg) | GPL-3.0 | `apex audio talk.wav "denoise, cut long pauses, podcast loudness, fade out 3s"`; `--app audacity` sends the same steps through mod-script-pipe |
+
+Picked for active maintenance, a real scripting or batch interface, Windows builds and a free licence.
+Not picked: Photopea (closed source), OpenShot (no scripting outside its GUI on Windows), Natron (last
+stable release 2.5.0 in 2022), Ardour (Windows installers are paid). darktable takes your saved styles
+and .xmp edits rather than single settings, so plain-word develops go to RawTherapee by default.
+Audacity's Noise Reduction needs a noise sample picked by ear, so `--app audacity` leaves denoise to ffmpeg.
 
 ## Editing photos and videos (no Adobe needed)
 

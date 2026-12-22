@@ -414,6 +414,10 @@ def cmd_read(args: argparse.Namespace):
         sys.exit(2)
     print()
     print(out.answer)
+    if target.is_dir() and out.files:
+        # Say which files the answer came from, whatever the model wrote.
+        names = [Path(f).name for f in out.files]
+        print("\n  " + dim(f"Read ({len(names)}): " + ", ".join(names[:12]) + (" …" if len(names) > 12 else "")))
     if out.skipped:
         print("\n  " + dim(f"Not read ({len(out.skipped)}): " + "; ".join(out.skipped[:6]) +
                            (" …" if len(out.skipped) > 6 else "")))

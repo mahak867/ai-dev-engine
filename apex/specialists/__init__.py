@@ -4,8 +4,12 @@
 kind           local (free)                                online
 =============  ==========================================  ==================================
 coding         APEX's own team (Planner, Coder, Reviewer)  the same team on the free tiers
-photo_edit     Pillow (+ rembg), Photoshop if installed    -
-video_edit     ffmpeg, After Effects if installed          -
+photo_edit     Pillow (+ rembg), GIMP, Krita; Photoshop     -
+video_edit     ffmpeg, Kdenlive/Shotcut, Blender; AE       -
+vector         Inkscape (the open-source Illustrator)      -
+layout         Scribus (the open-source InDesign)          -
+raw_develop    RawTherapee, darktable (open Lightroom)     -
+audio_edit     ffmpeg, Audacity (the open Audition)        -
 captions       faster-whisper, whisper.cpp + ffmpeg        Groq Whisper (free tier)
 speech_to_text whisper.cpp                                 Groq Whisper (free tier)
 text_to_speech Kokoro 82M (Kokoro-FastAPI)                 Groq TTS (free tier)
@@ -63,6 +67,27 @@ def _app(name: str):
     return check
 
 
+def _oss(key: str):
+    def check() -> str | None:
+        from apex.media import oss_apps
+        return None if oss_apps.find(key) else f"{oss_apps.APPS[key].name} is not installed"
+    return check
+
+
+def _melt(key: str):
+    def check() -> str | None:
+        from apex.media import oss_apps
+        return None if oss_apps.melt_for(key) else f"{oss_apps.APPS[key].name} (with its melt) is not installed"
+    return check
+
+
+def _oss_backend(key: str, notes: str, check: Any = None) -> Backend:
+    from apex.media import oss_apps
+    a = oss_apps.APPS[key]
+    return Backend(key, LOCAL, f"{a.licence} (open source, {a.source})", extra_check=check or _oss(key),
+                   setup=f"{a.install} (or set {a.env})", notes=notes)
+
+
 def _build() -> dict[str, Specialist]:
     s = [
         Specialist("coding", "Coder", "Write, fix and review code (the existing APEX team).", [
@@ -71,6 +96,8 @@ def _build() -> dict[str, Specialist]:
         Specialist("photo_edit", "Retoucher", "Edit pictures from plain words; batches; never overwrites.", [
             Backend("pillow", LOCAL, "MIT-CMU (Pillow); rembg MIT for backgrounds", packages=("PIL",),
                     setup="pip install pillow (and rembg for background removal)"),
+            _oss_backend("gimp", "apex photo script FILE \"...\" --app gimp; shown to you and run after a yes"),
+            _oss_backend("krita", "apex photo script FILE \"...\" --app krita; shown to you and run after a yes"),
             Backend("photoshop", LOCAL, "Adobe (your own copy)", platforms=("win32",), packages=("win32com",),
                     extra_check=_app("photoshop"), setup="install Photoshop and pip install pywin32",
                     notes="ExtendScript via COM; shown to you and run only after a yes"),
@@ -78,9 +105,28 @@ def _build() -> dict[str, Specialist]:
         Specialist("video_edit", "Editor", "Trim, cut, join, speed, resize, music, captions, gif.", [
             Backend("ffmpeg", LOCAL, "LGPL/GPL (separate program)", **_FF,
                     setup="install ffmpeg (winget install ffmpeg) or set APEX_FFMPEG"),
+            _oss_backend("kdenlive", "apex video script EDIT --app kdenlive (its melt renders the MLT)", _melt("kdenlive")),
+            _oss_backend("shotcut", "apex video script EDIT --app shotcut (its melt renders the MLT)", _melt("shotcut")),
+            _oss_backend("blender", "apex video script EDIT --app blender: the open-source After Effects path, "
+                                    "headless Python"),
             Backend("aftereffects", LOCAL, "Adobe (your own copy)", platforms=("win32",), extra_check=_app("aftereffects"),
                     setup="install After Effects (or set APEX_AFTERFX_EXE)",
                     notes="AfterFX.exe -r script.jsx; shown to you and run only after a yes"),
+        ]),
+        Specialist("vector", "Illustrator", "Vector files (SVG, PDF, AI, EPS) to PNG/PDF/SVG, outlines, crops.", [
+            _oss_backend("inkscape", "apex vector FILE \"...\"; the command is shown and runs after a yes"),
+        ]),
+        Specialist("layout", "Typesetter", "Text and pictures laid out into a print-ready PDF and an .sla.", [
+            _oss_backend("scribus", "apex layout TEXT.md --image PIC; the script is shown and runs after a yes"),
+        ]),
+        Specialist("raw_develop", "Developer", "Develop raws in batches from plain words (Lightroom-style).", [
+            _oss_backend("rawtherapee", "apex raw FILE \"...\"; APEX writes a .pp3 profile from your words"),
+            _oss_backend("darktable", "apex raw FILE --app darktable [--style NAME]"),
+        ]),
+        Specialist("audio_edit", "Sound editor", "Clean up audio: trim, denoise, level, loudness, fades.", [
+            Backend("ffmpeg", LOCAL, "LGPL/GPL (separate program)", **_FF,
+                    setup="install ffmpeg (winget install ffmpeg) or set APEX_FFMPEG"),
+            _oss_backend("audacity", "apex audio FILE \"...\" --app audacity (mod-script-pipe, after a yes)"),
         ]),
         Specialist("captions", "Captioner", "Timed SRT/VTT captions from speech; burn them into video.", [
             Backend("faster-whisper", LOCAL, "MIT", packages=("faster_whisper",), **_FF,
@@ -146,7 +192,10 @@ REGISTRY: dict[str, Specialist] = _build()
 ALIASES = {"code": "coding", "photo": "photo_edit", "picture": "photo_edit", "video-edit": "video_edit",
            "subtitles": "captions", "stt": "speech_to_text", "tts": "text_to_speech", "speech": "text_to_speech",
            "voice": "text_to_speech", "translation": "translate", "animation": "motion", "img": "image",
-           "image_gen": "image", "video_gen": "video", "asset": "assets"}
+           "image_gen": "image", "video_gen": "video", "asset": "assets", "svg": "vector",
+           "illustrator": "vector", "indesign": "layout", "dtp": "layout", "publishing": "layout",
+           "raw": "raw_develop", "lightroom": "raw_develop", "develop": "raw_develop", "audio": "audio_edit",
+           "audition": "audio_edit", "sound": "audio_edit", "podcast": "audio_edit"}
 
 
 def kinds() -> list[str]:
@@ -190,6 +239,9 @@ def ask(kind: str, request: str = "", *, file: str | None = None, out: str | Non
         if b.name == "photoshop":
             return {"backend": b.name, "handoff": "app", "app": "photoshop",
                     "note": "use apex edit FILE --app photoshop (the script is shown first)"}
+        if b.name in ("gimp", "krita"):
+            return {"backend": b.name, "handoff": "app", "app": b.name,
+                    "note": f"use apex photo script FILE \"...\" --app {b.name} (the script is shown first)"}
         from apex.media import photo
         res = photo.edit(file, request, out=out, model=model, dry_run=bool(opts.get("dry_run")))
     elif spec.kind == "video_edit":
@@ -198,8 +250,33 @@ def ask(kind: str, request: str = "", *, file: str | None = None, out: str | Non
         if b.name == "aftereffects":
             return {"backend": b.name, "handoff": "app", "app": "aftereffects",
                     "note": "use apex edit FILE --app aftereffects (the script is shown first)"}
+        if b.name in ("kdenlive", "shotcut", "blender"):
+            return {"backend": b.name, "handoff": "app", "app": b.name,
+                    "note": f"plan it with apex video plan, then apex video script EDIT --app {b.name} "
+                            "(the script is shown first)"}
         from apex.media import video
         res = video.edit(file, request, out=out, model=model, dry_run=bool(opts.get("dry_run")))
+    elif spec.kind in ("vector", "layout", "raw_develop") or (spec.kind == "audio_edit" and b.name == "audacity"):
+        if not file:
+            raise SpecialistError(f"{spec.name.lower()} needs a file or folder")
+        from apex.media import oss_apps
+        folder = output_dir(out, near=file)
+        if spec.kind == "vector":
+            prep = oss_apps.prepare_vector(file, request, folder)
+        elif spec.kind == "layout":
+            prep = oss_apps.prepare_layout(file, folder, images=list(opts.get("images") or []),
+                                           title=str(opts.get("title") or ""))
+        elif spec.kind == "raw_develop":
+            prep = oss_apps.prepare_raw(file, request, folder, app=b.name, style=str(opts.get("style") or ""))
+        else:
+            prep = oss_apps.prepare_audacity(file, request, folder)
+        return {"backend": b.name, "kind": spec.kind, "handoff": "app", "app": b.name, "prepared": prep,
+                "note": f"shown to the user and run only after a yes: {oss_apps.APPS[b.name].command}"}
+    elif spec.kind == "audio_edit":
+        if not file:
+            raise SpecialistError("audio editing needs a file")
+        from apex.media import oss_apps
+        res = oss_apps.audio_ffmpeg(file, request, output_dir(out, near=file), dry_run=bool(opts.get("dry_run")))
     elif spec.kind == "captions":
         if not file:
             raise SpecialistError("captions need an audio or video file")

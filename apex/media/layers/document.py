@@ -74,11 +74,13 @@ class Document:
     # ── building ─────────────────────────────────────────────────────────────
     @classmethod
     def from_image(cls, img: Any, source: str = "") -> Document:
-        from PIL import Image, ImageOps
+        from PIL import Image
+
+        from apex.media.photo import normalize
         if not isinstance(img, Image.Image):
             img = Image.open(img)
             img.load()
-        img = ImageOps.exif_transpose(img).convert("RGBA")
+        img = normalize(img).convert("RGBA")
         doc = cls(img.width, img.height, source=source)
         doc.add(Layer("Background", "pixel", pixels=np.asarray(img, np.float32) / 255, note="your photo, copied"))
         return doc

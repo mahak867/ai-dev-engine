@@ -129,7 +129,7 @@ def _script(args: argparse.Namespace, files: list[str], words: str) -> None:
     from apex.media.timeline import engine
     ui = _ui()
     if not args.app:
-        _fail("pick the editor: --app aftereffects|premiere|resolve|blender|melt")
+        _fail("pick the editor: --app aftereffects|premiere|resolve|blender|melt|kdenlive|shotcut")
     prep = engine.app_script(files if len(files) > 1 else files[0], args.app, args.out)
     print(f"  {ui.green('wrote')} {prep['path']}  {ui.dim('(' + prep['name'] + ')')}")
     lines = prep["text"].splitlines()
