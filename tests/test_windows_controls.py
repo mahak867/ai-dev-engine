@@ -153,3 +153,21 @@ def test_the_first_load_from_a_usb_stick_looks_again(monkeypatch):
     monkeypatch.setattr(uia.importlib, "import_module", load)
     monkeypatch.setattr(uia.importlib, "invalidate_caches", lambda: refreshed.append(True))
     assert uia._load("uiautomation") == "loaded" and len(tries) == 2
+
+
+def test_one_failed_read_does_not_switch_the_quick_reader_off(monkeypatch):
+    backend = uia.UIAutomationBackend.__new__(uia.UIAutomationBackend)
+    backend._misses = 0
+    answers = iter([OSError("closed"), ["quick"], OSError(), OSError(), OSError()])
+
+    def cached(top):
+        got = next(answers)
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+    monkeypatch.setattr(backend, "_top", lambda: "window")
+    monkeypatch.setattr(backend, "_popups", lambda top: [])
+    monkeypatch.setattr(backend, "_cached", cached)
+    monkeypatch.setattr(backend, "_walk", lambda top: ["slow"])
+    assert [backend.snapshot() for _ in range(6)] == [["slow"], ["quick"], ["slow"], ["slow"], ["slow"], ["slow"]]

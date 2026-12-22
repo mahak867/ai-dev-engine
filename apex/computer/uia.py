@@ -152,7 +152,7 @@ class UIAutomationBackend:  # pragma: no cover - Windows only; exercised through
 
     def __init__(self) -> None:
         self.auto: Any = _load("uiautomation")
-        self._cache_ok = True
+        self._misses = 0            # one-call reads that failed in a row
 
     def _top(self) -> Any:
         win = self.auto.GetForegroundControl()
@@ -162,14 +162,16 @@ class UIAutomationBackend:  # pragma: no cover - Windows only; exercised through
         top = self._top()
         if top is None:
             return []
-        if self._cache_ok:
+        if self._misses < 3:        # a window closing mid-read fails once; an old library fails every time
             try:
                 rows: list[dict[str, Any]] = []
                 for popup in self._popups(top):              # an open menu is what you'd click next
                     rows += self._cached(popup)
-                return rows + self._cached(top)
+                rows += self._cached(top)
+                self._misses = 0
+                return rows
             except Exception:  # noqa: BLE001 - an older uiautomation or COM error: walk instead
-                self._cache_ok = False
+                self._misses += 1
         return self._walk(top)
 
     def _popups(self, top: Any) -> list[Any]:
