@@ -95,18 +95,22 @@ def _local_row(e: mcp_catalogue.Entry, on: dict[str, mcp_client.Server], keyed: 
 
 def rows() -> list[dict[str, Any]]:
     """Every connector and local server, with its status and any job running for it."""
+    # Jobs first, files second: a job writes its files before it says "done", so a job seen as done
+    # here has already written them. Read the other way round, a sign-in that finished between the two
+    # reads showed as done but not connected.
+    with _jobs_lock:
+        jobs = {k: dict(v) for k, v in _jobs.items()}
     on = mcp_client.servers()
     store = connect._load()
     signed = {k for k in store if not k.startswith(("app:", "env:"))}
     keyed = {k[4:] for k in store if k.startswith("env:")}
     out = [_service_row(c, on, signed) for c in connect.CONNECTORS.values()]
     out += [_local_row(e, on, keyed) for e in mcp_catalogue.CATALOGUE.values() if e.name not in connect.CONNECTORS]
-    with _jobs_lock:
-        for r in out:
-            job = _jobs.get(r["id"])
-            r["job"] = dict(job) if job else None
-            if job and job["state"] == "working":
-                r["status"] = "working"
+    for r in out:
+        job = jobs.get(r["id"])
+        r["job"] = job
+        if job and job["state"] == "working":
+            r["status"] = "working"
     return out
 
 

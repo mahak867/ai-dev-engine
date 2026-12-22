@@ -157,3 +157,12 @@ def test_reports_in_the_same_millisecond_keep_their_order():
              "crash-20261222-105629-001.txt"]
     got = sorted((Path(n) for n in names), key=crashlog._order)
     assert [p.name for p in got] == [names[0], names[1], names[2], names[3]]
+
+
+def test_a_report_name_comes_from_one_clock_reading(monkeypatch):
+    import time as _t
+    readings = iter([1000.9999] + [1001.0005] * 50)
+    monkeypatch.setattr(crashlog.time, "time", lambda: next(readings))
+    path = crashlog.report(*_boom("edge"))
+    want = _t.strftime("%Y%m%d-%H%M%S", _t.localtime(1000.9999)) + "-999"
+    assert path is not None and want in path.name

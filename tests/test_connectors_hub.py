@@ -148,7 +148,7 @@ def test_a_browser_sign_in_opens_this_laptops_browser(client, monkeypatch):
     assert r.json()["state"] == "working"
     it = _settle(client, "notion")
     assert client.opened == ["https://signin.example/authorize?client=notion"]
-    assert it["status"] == "connected" and connect.signed_in("notion")
+    assert it["status"] == "connected" and connect.signed_in("notion"), it
     assert "token" not in json.dumps(mcp_client._load_raw())
 
 
@@ -251,3 +251,17 @@ def test_redrawing_the_connectors_keeps_what_is_typed():
     html = (Path(connectors_api.__file__).parents[1] / "web" / "dashboard.html").read_text(encoding="utf-8")
     render = html[html.index("function hubRender("):html.index("async function hubPost(")]
     assert render.index("kept=form") < render.index("grid.innerHTML=") < render.index("el.value=v")
+
+
+def test_a_sign_in_finishing_mid_read_never_shows_as_not_connected(client, monkeypatch):
+    # The job ends between reading the files and reading the job: it must not look finished-but-off.
+    connectors_api._jobs["notion"] = {"state": "working", "signin": True, "message": "..."}
+    real = mcp_client.servers
+
+    def servers_then_finish(**kw):
+        got = real(**kw)
+        connectors_api._jobs["notion"] = {"state": "done", "message": "Connected"}
+        return got
+
+    monkeypatch.setattr(mcp_client, "servers", servers_then_finish)
+    assert connectors_api.row("notion")["status"] == "working"
