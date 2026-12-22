@@ -74,5 +74,5 @@ def test_edit_folder_checkpoints_files_it_replaces(tmp_path, repo):
     assert sorted(changed) and "double" in (repo / "calc.py").read_text(encoding="utf-8")
     cps = project.checkpoints(repo)
     assert len(cps) == 1 and cps[0]["files"] == ["README.md", "calc.py"]
-    out = project.undo(repo)                    # new files go too, not just the edits
+    out = project.undo(repo, confirm=lambda q: True)   # new files go too (tests have no bin: say yes)
     assert out["removed"] == ["README.md"] and not (repo / "README.md").exists()

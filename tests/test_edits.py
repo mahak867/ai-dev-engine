@@ -145,7 +145,7 @@ def test_write_checkpoints_and_can_be_undone(tmp_path):
     (tmp_path / "a.py").write_text("x = 1\n")
     cid = edits.write(tmp_path, {"a.py": "x = 2\n", "pkg/new.py": "y = 1\n"}, "test write")
     assert (tmp_path / "a.py").read_text() == "x = 2\n" and (tmp_path / "pkg/new.py").is_file()
-    out = project.undo(tmp_path, cid)
+    out = project.undo(tmp_path, cid, confirm=lambda q: True)      # no bin in tests: say yes
     assert (tmp_path / "a.py").read_text() == "x = 1\n" and out["removed"] == ["pkg/new.py"]
 
 

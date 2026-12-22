@@ -254,9 +254,11 @@ class Session:
             lv = project.level(self.root)
             self.say(f"Permission level: {lv}. {project.LEVELS[lv]}")
         elif cmd == "/undo":
-            out = project.undo(self.root, args[0] if args else None)
+            out = project.undo(self.root, args[0] if args else None,
+                               confirm=lambda q: self.ask(q + " [y/N] ").strip().lower() in ("y", "yes"))
             self.say(f"Put back {len(out['restored'])} file(s) from before \"{out['label'][:60]}\"."
-                     + (f" Removed: {', '.join(out['removed'])}." if out["removed"] else ""))
+                     + (f" Removed: {', '.join(out['removed'])}." if out["removed"] else "")
+                     + (f" Kept (no Recycle Bin): {', '.join(out['kept'])}." if out["kept"] else ""))
         elif cmd == "/diff":
             self.say(assist.git_diff(self.root) or "No uncommitted changes.")
         elif cmd == "/review":

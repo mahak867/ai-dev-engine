@@ -130,7 +130,7 @@ def test_photo_results_go_in_the_undo_journal(tmp_path):
     out = photo.edit(str(_pic(tmp_path / "u.png")), "blur 2")
     dest = Path(out["results"][0]["output"])
     assert out["checkpoint"] and dest.exists()
-    undone = project.undo(out["out_dir"], out["checkpoint"])
+    undone = project.undo(out["out_dir"], out["checkpoint"], confirm=lambda q: True)
     assert undone["removed"] == ["u-edit.png"] and not dest.exists()
 
 

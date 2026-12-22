@@ -263,7 +263,7 @@ def test_undo_takes_back_each_step(repo):
     llm = TextLLM([EDIT, "```write_file\nnotes.py\nx = 1\n```", "```done\n.\n```"])
     out = loop.run_loop("x", repo, llm=llm, level="edits", test_command=PYTEST, auto_test=False)
     assert len(out.checkpoints) == 2
-    project.undo(repo)                                     # the newest step: notes.py goes
+    project.undo(repo, confirm=lambda q: True)             # the newest step: notes.py goes (no bin in tests)
     assert not (repo / "notes.py").exists() and "a + b" in (repo / "calc.py").read_text()
     project.undo(repo)
     assert (repo / "calc.py").read_text() == CALC

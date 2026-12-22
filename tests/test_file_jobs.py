@@ -66,6 +66,48 @@ def test_delete_goes_to_apex_bin_and_comes_back(home):
     assert (home / "Desktop" / "Screenshot 1.png").read_text() == "x"
 
 
+def _delete_screenshot(home):
+    (home / "Desktop" / "Screenshot 1.png").write_text("x")
+    out = files.execute(files.plan("delete all the screenshots on my desktop", use_model=False))
+    assert not (home / "Desktop" / "Screenshot 1.png").exists()
+    return out, Path(out.done[0].dst)
+
+
+def test_delete_on_another_drive_stays_on_that_drive(home, tmp_path, monkeypatch):
+    # APEX on a USB stick, the file on the profile's drive: the bin is %LOCALAPPDATA%\APEX\bin, no copy across.
+    local = tmp_path / "Local"
+    monkeypatch.setenv("LOCALAPPDATA", str(local))
+    monkeypatch.setattr(files, "_same_drive", lambda a, b: str(b).startswith(str(local)))
+    out, where = _delete_screenshot(home)
+    assert where == local / "APEX" / "bin" / out.journal / "Screenshot 1.png" and where.read_text() == "x"
+    files.undo()
+    assert (home / "Desktop" / "Screenshot 1.png").read_text() == "x"
+    assert not (local / "APEX" / "bin" / out.journal).exists()
+
+
+def test_delete_on_a_third_drive_uses_a_bin_at_its_root(home, tmp_path, monkeypatch):
+    drive = tmp_path / "E"
+    drive.mkdir()
+    monkeypatch.setattr(files, "_same_drive", lambda a, b: False)
+    monkeypatch.setattr(files, "_drive_root", lambda p: drive)
+    out, where = _delete_screenshot(home)
+    assert where == drive / ".apex-bin" / out.journal / "Screenshot 1.png"
+    files.undo()
+    assert (home / "Desktop" / "Screenshot 1.png").read_text() == "x"
+    assert not (drive / ".apex-bin").exists()                  # emptied and gone
+
+
+def test_a_drive_that_cant_be_written_falls_back_to_apex_bin(home, tmp_path, monkeypatch):
+    blocked = tmp_path / "read-only"
+    blocked.write_text("a file, so no folder can be made inside it")
+    monkeypatch.setattr(files, "_same_drive", lambda a, b: False)
+    monkeypatch.setattr(files, "_drive_root", lambda p: blocked)
+    out, where = _delete_screenshot(home)
+    assert where.parent == files.bin_dir() / out.journal
+    files.undo()
+    assert (home / "Desktop" / "Screenshot 1.png").read_text() == "x"
+
+
 def test_secrets_are_never_touched(home):
     batch = files.expand("x", [files.Op("move", path="Downloads", pattern=["*"], to="Downloads/all")])
     names = {Path(s.src).name for s in batch.steps}

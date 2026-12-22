@@ -17,6 +17,7 @@ import json
 import os
 import shutil
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -197,11 +198,11 @@ def all_checkpoints() -> list[dict[str, Any]]:
     return out
 
 
-def undo_last_anywhere() -> dict[str, Any]:
+def undo_last_anywhere(*, confirm: Callable[[str], bool] | None = None) -> dict[str, Any]:
     found = all_checkpoints()
     if not found:
         raise ValueError("No checkpoints anywhere yet. APEX makes one before every change it writes.")
-    out = undo(found[0]["root"], found[0]["id"])
+    out = undo(found[0]["root"], found[0]["id"], confirm=confirm)
     return {**out, "root": found[0]["root"]}
 
 
@@ -225,8 +226,13 @@ def checkpoints(root: str | os.PathLike) -> list[dict[str, Any]]:
     return out
 
 
-def undo(root: str | os.PathLike, cid: str | None = None) -> dict[str, Any]:
-    """Put back the files from a checkpoint (the newest if no id). Files the run created are removed."""
+def undo(root: str | os.PathLike, cid: str | None = None, *,
+         confirm: Callable[[str], bool] | None = None) -> dict[str, Any]:
+    """Put back the files from a checkpoint (the newest if no id). Files the run created are removed.
+
+    They go to the bin; where there's none, a file is deleted for good only if ``confirm`` says yes,
+    otherwise it stays and is listed under "kept".
+    """
     root = Path(root)
     found = checkpoints(root)
     if not found:
@@ -236,7 +242,9 @@ def undo(root: str | os.PathLike, cid: str | None = None) -> dict[str, Any]:
         raise ValueError(f"No checkpoint called {cid}. Run `apex undo --list` to see them.")
     d = _cp_root(root) / pick["id"]
     manifest = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
-    restored, removed = [], []
+    restored: list[str] = []
+    removed: list[str] = []
+    kept: list[str] = []
     for rel, existed in manifest.get("files", {}).items():
         target = security.safe_join(root, rel)
         if existed:
@@ -245,10 +253,11 @@ def undo(root: str | os.PathLike, cid: str | None = None) -> dict[str, Any]:
             restored.append(rel)
         elif target.is_file():
             from apex.files.trash import to_trash
-            to_trash(target)               # a file the agents added: to the bin, so it can still come back
-            removed.append(rel)
+            # a file the agents added: to the bin, so it can still come back
+            (kept if to_trash(target, confirm=confirm) == "kept" else removed).append(rel)
     shutil.rmtree(d, ignore_errors=True)
-    return {"id": pick["id"], "label": pick["label"], "restored": sorted(restored), "removed": sorted(removed)}
+    return {"id": pick["id"], "label": pick["label"], "restored": sorted(restored), "removed": sorted(removed),
+            "kept": sorted(kept)}
 
 
 # ── run log and token meter ───────────────────────────────────────────────────

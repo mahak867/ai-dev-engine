@@ -112,7 +112,7 @@ def test_undo_puts_back_the_last_run(repo, script, monkeypatch):
     out = jobs.run_job("add a mul function to calc", repo, apply=True, check_allowed=False, test_command=PYTEST)
     assert out.status == "applied" and out.checkpoint
     assert project.checkpoints(repo)[0]["files"] == ["calc.py", "test_mul.py"]
-    done = project.undo(repo)
+    done = project.undo(repo, confirm=lambda q: True)       # no bin in tests: a yes to delete for good
     assert done["restored"] == ["calc.py"] and done["removed"] == ["test_mul.py"]
     assert (repo / "calc.py").read_text() == CALC and not (repo / "test_mul.py").exists()
     assert project.checkpoints(repo) == []

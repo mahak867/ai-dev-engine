@@ -313,13 +313,18 @@ def stage(text: str, *, get: Getter | None = None) -> Staged:
         raise
 
 
-def install(staged: Staged) -> Path:
-    """Copy a staged skill into ``~/.apex/skills/<name>``, replacing one of the same name."""
+def install(staged: Staged, *, confirm: Callable[[str], bool] | None = None) -> Path:
+    """Copy a staged skill into ``~/.apex/skills/<name>``, replacing one of the same name.
+
+    The old one goes to the bin; where there's no bin it's deleted for good only if ``confirm`` says yes.
+    """
     target = personal_dir() / staged.skill.name
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
         from apex.files.trash import to_trash
-        to_trash(target)
+        if to_trash(target, confirm=confirm) == "kept":
+            raise ValueError(f"Your skill {staged.skill.name} can't go to the Recycle Bin and wasn't deleted, "
+                             "so nothing was replaced.")
     shutil.copytree(staged.folder, target)
     (target / SIDECAR).write_text(json.dumps(sidecar(staged), indent=2), encoding="utf-8")
     staged.cleanup()
@@ -361,14 +366,14 @@ def preview(staged: Staged, lines: int = 40) -> str:
     return "\n".join(out) + "\n\n" + shown
 
 
-def remove(name: str) -> str:
-    """Remove one of your skills (``~/.apex/skills``). Returns where it went."""
+def remove(name: str, *, confirm: Callable[[str], bool] | None = None) -> str:
+    """Remove one of your skills (``~/.apex/skills``). Returns where it went ("kept": nowhere, no bin)."""
     folder = personal_dir() / name
     if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name) or not folder.is_dir() or folder.is_symlink():
         raise ValueError(f"No skill called {name} in {personal_dir()}. Built-in, Claude and repo skills "
                          "aren't removed by APEX.")
     from apex.files.trash import to_trash
-    return to_trash(folder)
+    return to_trash(folder, confirm=confirm)
 
 
 def importable(folder: str | Path | None = None) -> list[Path]:

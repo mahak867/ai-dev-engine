@@ -124,7 +124,7 @@ def test_saved_tests_can_be_undone(repo, model):
     model[1].append(block("tests/test_shop.py", TEST))
     out = fixer.write_tests(repo / "shop.py", save=True, repo=repo, check_allowed=False)
     assert out["checkpoint"]
-    assert project.undo(repo)["removed"] == ["tests/test_shop.py"]
+    assert project.undo(repo, confirm=lambda q: True)["removed"] == ["tests/test_shop.py"]
     assert not (repo / "tests" / "test_shop.py").exists()
 
 

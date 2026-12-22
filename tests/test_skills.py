@@ -360,6 +360,17 @@ def test_remove_only_touches_your_own_skills():
         install.remove("../memory")
 
 
+def test_without_a_bin_a_skill_is_only_deleted_after_a_yes():
+    from apex.skills import install
+    # APEX_NO_SYSTEM_BIN=1 in tests: no bin to use
+    folder = skills.personal_dir() / "my-notes"
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text(SKILL_TEXT)
+    assert install.remove("my-notes") == "kept" and folder.is_dir()
+    assert install.remove("my-notes", confirm=lambda q: False) == "kept" and folder.is_dir()
+    assert install.remove("my-notes", confirm=lambda q: True) == "deleted" and not folder.exists()
+
+
 # ── skill scripts ─────────────────────────────────────────────────────────────
 def test_a_skill_script_runs_only_after_yes_in_a_throwaway_copy(repo, tmp_path, monkeypatch):
     from apex.skills import scripts
