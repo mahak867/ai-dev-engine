@@ -271,8 +271,8 @@ class Desktop:
         from apex.computer import uia
         try:
             from PIL import Image
-            with Image.open(shot) as img:
-                img = img.convert("RGB")
+            with Image.open(shot) as src:
+                img = src.convert("RGB")
                 boxed = uia.with_regions(self._controls, img)
                 if not boxed:
                     return ""
