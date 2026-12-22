@@ -4,7 +4,8 @@ APEX model router: one name, the best model you can reach right now.
 ``apex/auto``, ``apex/code``, ``apex/reason`` and ``apex/fast`` are resolved at
 request time from what this machine can actually talk to:
 
-1. cloud models whose API key is set, when the internet is reachable;
+1. cloud models whose API key is set, when the internet is reachable (best free option
+   first; Groq models that Groq's GET /models no longer lists are left out);
 2. Ollama models, when Ollama is already installed and running on this computer;
 3. the bundled llama.cpp model (the USB stick's ``local/auto``), when it is up.
 
@@ -41,16 +42,18 @@ ALIAS_INFO = {
 # Ollama families in order of preference, per kind. A tag like "qwen2.5-coder:14b"
 # matches the family "qwen2.5-coder"; the first family you have installed wins.
 OLLAMA_PREFERENCE: dict[str, list[str]] = {
-    "coding": ["qwen3-coder", "qwen2.5-coder", "devstral", "deepseek-coder-v2", "codestral",
-               "gpt-oss", "qwen3", "deepseek-coder", "codellama", "starcoder2"],
-    "reasoning": ["gpt-oss", "deepseek-r1", "qwen3", "phi4-reasoning", "qwq", "llama3.3",
-                  "qwen2.5", "gemma3"],
-    "auto": ["qwen3", "gpt-oss", "llama3.3", "gemma3", "qwen2.5", "llama3.1", "mistral-small",
-             "phi4", "mistral", "qwen2.5-coder"],
-    "fast": ["qwen3", "gemma3", "llama3.2", "phi4-mini", "qwen2.5", "qwen2.5-coder", "llama3.1"],
+    "coding": ["qwen4", "muse-glimmer", "qwen3.8", "qwen3-coder", "inkling", "gpt-oss", "devstral",
+               "qwen3", "qwen2.5-coder", "deepseek-coder-v2", "codestral", "deepseek-coder", "codellama",
+               "starcoder2"],
+    "reasoning": ["qwen4", "muse-glimmer", "gpt-oss", "qwen3.8", "inkling", "deepseek-r1", "qwen3",
+                  "phi4-reasoning", "qwq", "llama3.3", "qwen2.5", "gemma3"],
+    "auto": ["qwen4", "muse-glimmer", "qwen3.8", "gpt-oss", "gemma4", "qwen3", "llama3.3", "gemma3",
+             "qwen2.5", "llama3.1", "mistral-small", "phi4", "mistral", "qwen2.5-coder"],
+    "fast": ["gemma4", "nemotron-3.5-bolt", "qwen3.5", "qwen3", "gemma3", "llama3.2", "phi4-mini",
+             "qwen2.5", "qwen2.5-coder", "llama3.1"],
     # Only families that read images; a text-only model is never offered for a picture.
-    "vision": ["gemma4", "qwen3-vl", "qwen2.5vl", "gemma3", "llama3.2-vision", "minicpm-v",
-               "llava", "moondream"],
+    "vision": ["qwen4", "holo4", "muse-glimmer", "inkling", "gemma4", "qwen3.8", "qwen3-vl", "qwen2.5vl",
+               "gemma3", "llama3.2-vision", "minicpm-v", "llava", "moondream"],
 }
 # Models that only embed text are never offered for chat.
 _EMBED_ONLY = re.compile(r"embed|bge-|minilm|e5-|nomic", re.I)
@@ -74,7 +77,7 @@ def clear_cache() -> None:
 
 # ── What can this machine reach? ───────────────────────────────────────────────
 def _probe_targets() -> list[tuple[str, int]]:
-    raw = os.getenv("APEX_ONLINE_PROBE", "api.groq.com:443,huggingface.co:443,1.1.1.1:443")
+    raw = os.getenv("APEX_ONLINE_PROBE", "api.groq.com:443,openrouter.ai:443,1.1.1.1:443")
     out = []
     for item in raw.split(","):
         host, _, port = item.strip().rpartition(":")
@@ -171,16 +174,70 @@ def _has_key(model: str) -> bool:
     return bool(var and provider._key(var))
 
 
-def cloud_candidates(kind: str) -> list[str]:
+# ── Groq's live model list ─────────────────────────────────────────────────────
+GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models"
+GROQ_LIST_TTL = 6 * 3600.0          # Groq retires and adds models every few weeks; read it a few times a day
+
+
+def groq_listed(ttl: float = GROQ_LIST_TTL) -> set[str] | None:
+    """Model ids Groq serves right now (GET /models), read once and cached. None when it can't be
+    read (no key, offline, an error): then nothing is dropped, so a hiccup never empties a cascade."""
     from apex.ai import provider
-    base = {
+    key = provider._key("GROQ_API_KEY")
+    if not key:
+        return None
+
+    def probe() -> set[str] | None:
+        try:
+            r = requests.get(GROQ_MODELS_URL, headers={"Authorization": f"Bearer {key}"}, timeout=3.0)
+            if not r.ok:
+                return None
+            ids = {str(m.get("id")) for m in r.json().get("data", []) if isinstance(m, dict) and m.get("id")}
+        except (requests.RequestException, ValueError, AttributeError):
+            return None
+        return ids or None
+    hit = _cache.get("groq-models")
+    if hit and hit[1] is None and time.time() - hit[0] > 60:   # a failed read is retried after a minute
+        _cache.pop("groq-models", None)
+    return _cached("groq-models", ttl, probe)
+
+
+def groq_id(model: str) -> str:
+    """Groq's own id for a ``groq/...`` catalogue entry."""
+    from apex.ai import provider
+    return str(provider.MODELS.get(model, {}).get("id") or model.split("/", 1)[1])
+
+
+def drop_unlisted_groq(models: list[str]) -> list[str]:
+    """Leave out Groq models Groq no longer lists (when its list could be read)."""
+    if not any(m.startswith("groq/") for m in models):
+        return models
+    listed = groq_listed()
+    if listed is None:
+        return models
+    return [m for m in models if not m.startswith("groq/") or groq_id(m) in listed]
+
+
+def hf_credit() -> bool:
+    """Hugging Face Inference has no free credit any more; use it only when told there is some."""
+    return os.getenv("APEX_HF_CREDIT", "").strip().lower() in ("1", "true", "yes")
+
+
+def cloud_candidates(kind: str) -> list[str]:
+    """Cloud models for ``kind`` that have a key, best free option first."""
+    from apex.ai import provider
+    base = list({
         "auto": provider.DEFAULT_CASCADE,
         "coding": provider.CODING_CASCADE,
         "reasoning": provider.REASONING_CASCADE,
         "fast": provider.FAST_CASCADE,
         "vision": provider.VISION_CASCADE,
-    }.get(kind, provider.DEFAULT_CASCADE)
-    return [m for m in base if not m.startswith(("ollama/", "local/")) and _has_key(m)]
+    }.get(kind, provider.DEFAULT_CASCADE))
+    if hf_credit() and kind != "vision":           # paid HF credit: after the free options
+        base += [m for m, i in provider.MODELS.items() if i.get("provider") == "hf" and m not in base]
+    keep = [m for m in base if not m.startswith(("ollama/", "local/")) and _has_key(m)
+            and (not provider.MODELS.get(m, {}).get("needs_credit") or hf_credit())]
+    return keep
 
 
 def smart_cascade(kind: str = "auto") -> list[str]:
@@ -190,7 +247,7 @@ def smart_cascade(kind: str = "auto") -> list[str]:
     if not provider.offline_mode():
         cloud = cloud_candidates(kind)
         if cloud and online():
-            chain += cloud
+            chain += drop_unlisted_groq(cloud)
     chain += [f"ollama/{m}" for m in rank_ollama(ollama_models(), kind)]
     if kind == "fast" and provider.local_fast_available():
         chain.append(provider.LOCAL_FAST_MODEL)

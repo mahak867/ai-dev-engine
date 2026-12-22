@@ -38,13 +38,14 @@ class TestProvider:
         monkeypatch.setenv("GROQ_API_KEY", "g" * 30)
         cascade = LLMProvider("auto")._resolve_cascade()
         assert len(cascade) >= 2
-        assert cascade[0].startswith("qwen/")
+        assert cascade[0] == "groq/gpt-oss-120b"          # the best free option goes first
+        assert "qwen/qwen4-max" in cascade
         assert "local/auto" not in cascade  # no local server running in tests
 
     def test_coding_cascade_starts_with_qwen(self, monkeypatch):
         from apex.ai.provider import LLMProvider
         monkeypatch.setenv("QWEN_API_KEY", "q" * 30)
-        assert LLMProvider("coding")._resolve_cascade()[0].startswith("qwen/")
+        assert LLMProvider("coding")._resolve_cascade()[0] == "qwen/qwen4-max"
 
     def test_reasoning_cascade_uses_groq_without_qwen_key(self, monkeypatch):
         from apex.ai.provider import LLMProvider

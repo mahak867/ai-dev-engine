@@ -28,6 +28,7 @@ import argparse
 import json
 import os
 import platform
+import re
 import shutil
 import signal
 import socket
@@ -45,7 +46,8 @@ import usb_models  # noqa: E402  (stdlib-only; sits next to this file)
 
 LOCAL_PORT = 8678
 APEX_PORT = 8000
-CLOUD_KEYS = ("GROQ_API_KEY", "QWEN_API_KEY", "HF_TOKEN", "OPENROUTER_API_KEY", "OPENAI_API_KEY")
+CLOUD_KEYS = ("GROQ_API_KEY", "QWEN_API_KEY", "HF_TOKEN", "OPENROUTER_API_KEY", "OPENAI_API_KEY",
+              "GEMINI_API_KEY")
 CREATE_NO_WINDOW = 0x08000000        # Windows: start a console program without opening a console window
 # Extra arguments for every program the launcher starts; --no-console fills it in on Windows.
 HIDDEN: dict[str, int] = {}
@@ -151,8 +153,13 @@ def cpu_threads(logical: int | None = None, machine: str | None = None) -> tuple
 
 
 def llama_args(binary: Path, model: Path, port: int, ctx: int, alias: str, threads: tuple[int, int],
-               mmproj: Path | None = None, gpu: bool = False) -> list[str]:
-    args = [str(binary), "-m", str(model), "--host", "127.0.0.1", "--port", str(port), "-c", str(ctx),
+               mmproj: Path | None = None, gpu: bool = False, extra: list[str] | None = None,
+               parallel: int = 1) -> list[str]:
+    """``ctx`` is per slot: with ``parallel`` slots llama.cpp splits ``-c`` between them, so the
+    total asked for is ``ctx * parallel``. ``extra`` are the model's own flags (usb_models)."""
+    parallel = max(1, parallel)
+    args = [str(binary), "-m", str(model), "--host", "127.0.0.1", "--port", str(port),
+            "-c", str(ctx * parallel),
             "--alias", alias, "-t", str(threads[0]), "-tb", str(threads[1]), "--jinja",
             # Thinking models (Qwen3.5, Gemma 4) would spend minutes reasoning on a CPU before
             # answering; the agents already plan in steps, so answer directly. The budget stops
@@ -163,9 +170,61 @@ def llama_args(binary: Path, model: Path, port: int, ctx: int, alias: str, threa
     args += ["--cache-reuse", "256"]
     if gpu:                          # the Vulkan build: put every layer on the graphics chip
         args += ["-ngl", "99"]
+    if parallel > 1:                 # main serves the fast agents from its second slot
+        args += ["-np", str(parallel)]
+    args += list(extra or [])
     if mmproj:                       # the model's vision file: screenshots work offline
         args += ["--mmproj", str(mmproj)]
     return args
+
+
+def flag_groups(extra: list[str]) -> list[list[str]]:
+    """``["--a", "1", "--b", "-ot", "x=y"]`` -> ``[["--a", "1"], ["--b"], ["-ot", "x=y"]]``."""
+    groups: list[list[str]] = []
+    for tok in extra:
+        if tok.startswith("-") and not re.fullmatch(r"-\d+(\.\d+)?", tok) or not groups:
+            groups.append([tok])
+        else:
+            groups[-1].append(tok)
+    return groups
+
+
+def drop_flag(extra: list[str], flag: str) -> list[str]:
+    return [t for g in flag_groups(extra) if g[0] != flag for t in g]
+
+
+_REJECTED = (re.compile(r"invalid argument:\s*(-{1,2}[\w-]+)"),
+             re.compile(r"unknown argument:?\s*(-{1,2}[\w-]+)"),
+             re.compile(r"error while handling argument \"(-{1,2}[\w-]+)\""),
+             re.compile(r"unrecognized (?:argument|option):?\s*'?(-{1,2}[\w-]+)"))
+
+
+def rejected_flag(log_text: str, extra: list[str]) -> str | None:
+    """The model flag a llama-server build turned down, read from its log; None if none of ours."""
+    ours = {g[0] for g in flag_groups(extra)}
+    for rx in _REJECTED:
+        for m in rx.finditer(log_text):
+            if m.group(1) in ours:
+                return m.group(1)
+    return None
+
+
+def _log_since(log, pos: int) -> str:
+    try:
+        log.flush()
+        with open(log.name, "rb") as f:
+            f.seek(pos)
+            return f.read().decode("utf-8", "replace")[-8000:]
+    except (OSError, AttributeError, TypeError, ValueError):
+        return ""
+
+
+def _log_pos(log) -> int:
+    try:
+        log.flush()
+        return os.path.getsize(log.name)
+    except (OSError, AttributeError, TypeError, ValueError):
+        return 0
 
 
 def vulkan_present(system: str | None = None) -> bool:
@@ -181,17 +240,35 @@ def vulkan_present(system: str | None = None) -> bool:
 
 
 def start_model(builds: list[tuple[Path, bool]], model: Path, port: int, ctx: int, alias: str,
-                threads: tuple[int, int], mmproj: Path | None, log, timeout: float = 600
+                threads: tuple[int, int], mmproj: Path | None, log, timeout: float = 600,
+                extra: list[str] | None = None, parallel: int = 1
                 ) -> tuple[subprocess.Popen | None, bool, Path | None]:
     """Start llama-server with the first build that works: the GPU build before the CPU one, and
-    with the vision file before without it. Returns (process, on the GPU, vision file used)."""
+    with the vision file before without it. Returns (process, on the GPU, vision file used).
+
+    A build that turns down one of the model's own flags (an older llama.cpp) is started again
+    without that flag; if it fails without naming one, once more without any of them."""
     for binary, gpu in builds:
         for vision in ([mmproj, None] if mmproj else [None]):
-            proc = subprocess.Popen(llama_args(binary, model, port, ctx, alias, threads, vision, gpu),
-                                    stdout=log, stderr=subprocess.STDOUT, cwd=str(binary.parent), **HIDDEN)
-            if wait_http(f"http://127.0.0.1:{port}/health", timeout, proc):
-                return proc, gpu, vision
-            stop(proc)
+            flags = list(extra or [])
+            while True:                      # each failed try drops at least one flag
+                pos = _log_pos(log)
+                proc = subprocess.Popen(llama_args(binary, model, port, ctx, alias, threads, vision, gpu,
+                                                   flags, parallel),
+                                        stdout=log, stderr=subprocess.STDOUT, cwd=str(binary.parent), **HIDDEN)
+                if wait_http(f"http://127.0.0.1:{port}/health", timeout, proc):
+                    return proc, gpu, vision
+                exited = proc.poll() is not None   # a timeout is not a flag problem
+                stop(proc)
+                if not flags or not exited:
+                    break
+                bad = rejected_flag(_log_since(log, pos), flags)
+                if bad:
+                    say(f"This llama.cpp build doesn't know {bad}; starting without it.")
+                    flags = drop_flag(flags, bad)
+                else:
+                    say("The model's extra llama.cpp settings didn't start; trying without them.")
+                    flags = []
             if vision:
                 say("The vision file did not load; trying the model for text only.")
         if gpu:
@@ -463,7 +540,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--browser", action="store_true",
                     help="open the dashboard in the browser instead of the command bar under the dock")
     ap.add_argument("--model", help="GGUF file in models/ to load instead of the default")
-    ap.add_argument("--main", help="model key to use as the main model, e.g. qwen3-coder-30b-a3b")
+    ap.add_argument("--main", help="model key to use as the main model, e.g. muse-glimmer-1.5-30b (slow, "
+                                   "strongest coder) or holo4-35b-a3b (computer use; replaces Qwen4)")
+    ap.add_argument("--fast", help="model key for the fast model, e.g. nemotron-bolt-e4b")
+    ap.add_argument("--tryout-tier", action="store_true",
+                    help="start each main model this laptop's tier keeps on the stick, quiz it, keep the winner "
+                         "(models/tier-picks.json) and exit")
     ap.add_argument("--no-fast", action="store_true", help="run only the main model (saves RAM)")
     ap.add_argument("--no-voice", action="store_true", help="don't start the offline speech model")
     ap.add_argument("--no-vision", action="store_true",
@@ -476,7 +558,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--connect", action="store_true", help="print editor settings (Continue, Cursor, Aider) and exit")
     ap.add_argument("--get-models", metavar="TIER",
                     help="download models onto the stick and exit: auto (this laptop's RAM), 8gb, 16gb, "
-                         "32gb, all, all+extras, or model keys")
+                         "32gb, all, all+extras, computer-use, or model keys")
     ap.add_argument("--apex", nargs=argparse.REMAINDER, metavar="ARGS",
                     help="run an apex command with the stick's settings, e.g. --apex folders home")
     ap.add_argument("--port", type=int, default=APEX_PORT, help="dashboard port (default 8000)")
@@ -562,18 +644,22 @@ def main(argv: list[str] | None = None) -> int:
         gpu_binary = None if args.cpu or not vulkan_present() else find_llama_server(runtime / "llama-gpu")
         builds = ([(gpu_binary, True)] if gpu_binary else []) + ([(binary, False)] if binary else [])
         ram = ram_gb()
-        plan = usb_models.choose(models_dir, ram, args.main)
+        plan = usb_models.choose(models_dir, ram, args.main, args.fast)
         threads = cpu_threads()
+        if args.tryout_tier:
+            return tryout_tier(python, env, builds, models_dir, data, ram, threads)
         main_files: list[Path] = []
         main_name = ""
+        main_key: str | None = None
         if args.model:
             found = find_model(models_dir, args.model)
             if found:
                 main_files, main_name = [found[0]], found[1]
-            plan["fast"] = None
+            plan.update(fast=None, fallback=None, parallel=1)
         elif plan["main"]:
-            info = usb_models.MODELS[plan["main"]]
-            main_files, main_name = [models_dir / f for f in info["files"]], info["name"]
+            main_key = plan["main"]
+            main_files = [models_dir / f for f in usb_models.local_files(main_key)]
+            main_name = usb_models.MODELS[main_key]["name"]
         else:
             found = find_model(models_dir)
             if found:
@@ -585,12 +671,30 @@ def main(argv: list[str] | None = None) -> int:
         if main_files and builds:
             if ram:
                 say(f"This laptop: {ram:.0f} GB RAM, {threads[1]} CPU threads.")
-            to_load = cached_copy(main_files, laptop_cache_dir()) if args.cache_on_laptop else main_files[0]
             lport = free_port(LOCAL_PORT)
-            say(f"Loading the main model: {main_name} (planning, code, review) ...")
             log = open(data / "logs" / "llama-server.log", "ab")  # noqa: SIM115 (lives as long as the process)
-            mmproj = None if args.no_vision else usb_models.vision_file_for(main_files[0])
-            llama, on_gpu, mmproj = start_model(builds, to_load, lport, ctx, "local", threads, mmproj, log)
+            while True:
+                to_load = cached_copy(main_files, laptop_cache_dir()) if args.cache_on_laptop else main_files[0]
+                slots = plan.get("parallel") or 1
+                say(f"Loading the main model: {main_name} (planning, code, review"
+                    + (f"; {slots} slots" if slots > 1 else "") + ") ...")
+                mmproj = None if args.no_vision else usb_models.vision_file_for(main_files[0])
+                llama, on_gpu, mmproj = start_model(builds, to_load, lport, ctx, "local", threads, mmproj, log,
+                                                    extra=usb_models.server_args(main_key) if main_key else [],
+                                                    parallel=slots)
+                fb = plan.get("fallback")
+                if llama is not None or not fb:
+                    break
+                # This llama.cpp build can't run the tier's main model (e.g. Qwen4 needs a December
+                # build): start the tier's fallback pair instead.
+                say(f"{main_name} did not start with this llama.cpp build; using "
+                    f"{usb_models.MODELS[fb['main']]['name']} instead.")
+                main_key = fb["main"]
+                main_files = [models_dir / f for f in usb_models.local_files(main_key)]
+                main_name = usb_models.MODELS[main_key]["name"]
+                plan.update(main=main_key, fast=None if args.no_fast else fb["fast"], fallback=None,
+                            parallel=usb_models.slots(main_key))
+                ctx = args.ctx or fb["ctx"]
             have_local = llama is not None
             if have_local:
                 env["APEX_LOCAL_URL"] = f"http://127.0.0.1:{lport}/v1"
@@ -599,17 +703,22 @@ def main(argv: list[str] | None = None) -> int:
                     env["APEX_LOCAL_VISION"] = "1"
                 say(f"Main model ready on port {lport}" + (", on the graphics chip" if on_gpu else "")
                     + (" (reads pictures too)." if mmproj else "."))
+                if (plan.get("parallel") or 1) > 1 and not plan["fast"]:
+                    # No second model: docs and notes use the main model's spare slot.
+                    env["APEX_LOCAL_FAST_URL"] = env["APEX_LOCAL_URL"]
+                    env["APEX_LOCAL_FAST_MODEL_NAME"] = main_name
             else:
                 say("The local model did not start; see data/logs/llama-server.log.")
             if have_local and plan["fast"]:
                 finfo = usb_models.MODELS[plan["fast"]]
-                ffiles = [models_dir / f for f in finfo["files"]]
+                ffiles = [models_dir / f for f in usb_models.local_files(plan["fast"])]
                 floaded = cached_copy(ffiles, laptop_cache_dir()) if args.cache_on_laptop else ffiles[0]
                 fport = free_port(lport + 1)
                 say(f"Loading the fast model: {finfo['name']} (docs and notes) ...")
                 flog = open(data / "logs" / "llama-server-fast.log", "ab")  # noqa: SIM115
                 fbuilds = [(b, g) for b, g in builds if g == on_gpu] or builds
-                fast, _, _ = start_model(fbuilds, floaded, fport, 8192, "local-fast", threads, None, flog, 300)
+                fast, _, _ = start_model(fbuilds, floaded, fport, 8192, "local-fast", threads, None, flog, 300,
+                                         extra=usb_models.server_args(plan["fast"]))
                 if fast is not None:
                     env["APEX_LOCAL_FAST_URL"] = f"http://127.0.0.1:{fport}/v1"
                     env["APEX_LOCAL_FAST_MODEL_NAME"] = finfo["name"]
@@ -728,6 +837,76 @@ def main(argv: list[str] | None = None) -> int:
                 state.unlink(missing_ok=True)
             except OSError:
                 pass
+
+
+FASTER = 1.3      # same as apex/ai/tryout.py: at the same score, a challenger must be 30% quicker
+
+
+def tier_winner(results: dict[str, dict], holder: str) -> str:
+    """Which main model keeps the tier: correctness first; at the same score the challenger has to
+    be ``FASTER`` times quicker than the holder (the tier's own main) to take over."""
+    ok = {k: r for k, r in results.items() if r.get("total") and not r.get("error") and r.get("passed")}
+    if not ok:
+        return holder
+    best = max(ok, key=lambda k: (ok[k]["passed"] / ok[k]["total"], -(ok[k].get("seconds") or 1e9)))
+    if holder not in ok or best == holder:
+        return best
+    b, h = ok[best], ok[holder]
+    if b["passed"] / b["total"] > h["passed"] / h["total"]:
+        return best
+    if b.get("seconds") and h.get("seconds") and b["seconds"] * FASTER <= h["seconds"]:
+        return best
+    return holder
+
+
+QUIZ = ("import json; from apex.ai import tryout; "
+        "print('TRYOUT-JSON ' + json.dumps(tryout.quiz('local/auto')))")
+
+
+def tryout_tier(python: Path, env: dict, builds: list, models_dir: Path, data: Path, ram: float,
+                threads: tuple[int, int]) -> int:
+    """Start each main model this laptop's tier has on the stick, one at a time, run the tryout quiz
+    on it offline, and keep the winner in models/tier-picks.json (the next start uses it)."""
+    t = usb_models.tier_for_ram(ram)
+    cands = [c for c in usb_models.candidates(t) if usb_models.present(models_dir, c["main"])]
+    if len(cands) < 2 or not builds:
+        say(f"Nothing to compare for {t['key']}: the stick has "
+            + (", ".join(usb_models.MODELS[c["main"]]["name"] for c in cands) or "none of its models")
+            + ("" if builds else " and no llama-server") + ".")
+        return 0
+    results: dict[str, dict] = {}
+    log = open(data / "logs" / "llama-server-tryout.log", "ab")  # noqa: SIM115
+    for c in cands:
+        key = c["main"]
+        name = usb_models.MODELS[key]["name"]
+        port = free_port(LOCAL_PORT)
+        say(f"Tryout: starting {name} ...")
+        files = [models_dir / f for f in usb_models.local_files(key)]
+        proc, _, _ = start_model(builds, files[0], port, c["ctx"], "local", threads, None, log,
+                                 extra=usb_models.server_args(key), parallel=usb_models.slots(key))
+        if proc is None:
+            results[key] = {"error": "did not start", "passed": 0, "total": 0}
+            say(f"Tryout: {name} did not start with this llama.cpp build.")
+            continue
+        qenv = dict(env, APEX_LOCAL_URL=f"http://127.0.0.1:{port}/v1", APEX_LOCAL_MODEL_NAME=name,
+                    APEX_OFFLINE="1", APEX_AUTO_TRYOUT="0")
+        try:
+            out = subprocess.run([str(python), "-c", QUIZ], env=qenv, capture_output=True, text=True,
+                                 timeout=3600).stdout
+            line = next((x for x in out.splitlines() if x.startswith("TRYOUT-JSON ")), "")
+            results[key] = json.loads(line[len("TRYOUT-JSON "):]) if line else {"error": "no answer"}
+        except (subprocess.SubprocessError, ValueError) as e:
+            results[key] = {"error": str(e)[:120]}
+        finally:
+            stop(proc)
+        r = results[key]
+        say(f"Tryout: {name}: {r.get('passed', 0)}/{r.get('total', 0)} right"
+            + (f", {r['seconds']:.1f} s per answer" if r.get("seconds") else "")
+            + (f" ({r['error']})" if r.get("error") else ""))
+    win = tier_winner(results, t["main"])
+    usb_models.save_pick(models_dir, t["key"], win)
+    say(f"Tryout: {usb_models.MODELS[win]['name']} is now the main model for {t['key']} laptops.")
+    return 0
 
 
 def open_desk(python: Path, env: dict, cwd: Path, port: int, quiet: bool = False) -> subprocess.Popen | None:

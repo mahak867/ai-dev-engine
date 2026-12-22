@@ -7,6 +7,9 @@ The winner becomes the first choice for that kind (``model-picks.json`` beside t
 only when it beats the model in front now: a higher score, or the same score at least
 ``FASTER`` times quicker. ``APEX_MODEL_<AGENT>`` and ``--model`` still win over a pick.
 
+A USB tier's main models can't be loaded side by side, so ``launch.py --tryout-tier`` starts each
+in turn, runs ``quiz`` on it and keeps the winner for that tier on the stick.
+
 New local models are tried on their own: when the dashboard or the automations watcher sees an
 Ollama model or a stick model it hasn't tried yet, it runs the quiz for that model only. Cloud
 models are tried only when you ask, since every answer there uses your free daily allowance.
@@ -158,6 +161,27 @@ def better(challenger: Score, holder: Score | None) -> bool:
     if challenger.seconds is None or holder.seconds is None:
         return False
     return challenger.seconds * FASTER <= holder.seconds
+
+
+def quiz(model: str, kinds: list[str] | tuple[str, ...] = KINDS, pause: float = 0.0) -> dict[str, Any]:
+    """Every kind's quiz for one model, summed: what the USB launcher's ``--tryout-tier`` compares
+    when it starts each of a tier's main models in turn (they can't run side by side)."""
+    out: dict[str, Any] = {"model": model, "passed": 0, "total": 0, "seconds": None, "kinds": {}}
+    secs: list[float] = []
+    for kind in kinds:
+        s = score(model, kind, pause)
+        out["kinds"][kind] = asdict(s)
+        out["passed"] += s.passed
+        out["total"] += s.total
+        if s.seconds is not None:
+            secs.append(s.seconds)
+        if s.error and not out.get("error"):
+            out["error"] = s.error
+    if out["passed"] and out.get("error"):        # one kind failing doesn't sink a model that answers
+        out["partial_error"] = out.pop("error")
+    if secs:
+        out["seconds"] = round(statistics.mean(secs), 2)
+    return out
 
 
 # ── picks ───────────────────────────────────────────────────────────────────
