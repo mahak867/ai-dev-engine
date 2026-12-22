@@ -1352,6 +1352,34 @@ def cmd_tools(args: argparse.Namespace):
         sys.exit(2)
 
 
+def cmd_network(args: argparse.Namespace):
+    """Which programs on this PC talk to what. Read-only; nothing is sent unless you ask for names."""
+    import subprocess
+
+    from apex.tools import network
+    try:
+        if args.watch:
+            print(f"  Watching for {args.watch} seconds. Ctrl+C stops.")
+            for what, link in network.watch(args.watch):
+                if args.all or link.where != "this PC":
+                    print(f"  {time.strftime('%H:%M:%S')}  {what}  {link.program}  {link.place}:{link.port}", flush=True)
+            return
+        pic = network.snapshot()
+        if args.names:
+            pic = network.with_names(pic)
+        if args.json:
+            print(json.dumps(pic.to_dict(), indent=2))
+        elif args.map:
+            print(f"  {green('Saved')} {network.save_map(pic, Path(args.map))}")
+        else:
+            print("\n".join("  " + line for line in network.text(pic, args.all).splitlines()))
+    except KeyboardInterrupt:
+        print("  Stopped.")
+    except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+        print(f"  {red(str(e))}")
+        sys.exit(1)
+
+
 def cmd_connectors(args: argparse.Namespace):
     from apex.tools import connect, mcp_client
     if not args.name:
@@ -2317,6 +2345,14 @@ Examples:
     tl.add_argument("--force", action="store_true", help="For add from the catalogue: add it even if Node or uv is missing")
     tl.add_argument("--model", default="auto")
     tl.set_defaults(func=cmd_tools)
+
+    nw = sub.add_parser("network", help="Which programs on this PC talk to what, right now (Windows, read-only)")
+    nw.add_argument("--watch", type=int, metavar="SECONDS", help="Report connections as they open and close")
+    nw.add_argument("--map", metavar="FILE.html", help="Save it as a picture you open in a browser")
+    nw.add_argument("--names", action="store_true", help="Ask your DNS server for the names behind addresses")
+    nw.add_argument("--all", action="store_true", help="Also connections that stay inside this PC")
+    nw.add_argument("--json", action="store_true")
+    nw.set_defaults(func=cmd_network)
 
     cn = sub.add_parser("connectors", help="Connect Gmail, Drive, Notion, GitHub and other services for the agents")
     cn.add_argument("name", nargs="?", help="Which one (leave out to list them)")
