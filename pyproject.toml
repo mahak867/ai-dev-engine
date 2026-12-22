@@ -58,6 +58,7 @@ live = [
     "dxcam>=0.0.5; sys_platform == 'win32'",         # MIT: DXGI frames on Windows
     "sounddevice>=0.4.6",                            # MIT: the microphone
     "silero-vad>=5.1",                               # MIT: voice activity detection
+    "pynput>=1.7,<2",                                # LGPL-3.0, unmodified: push-to-talk hotkey, teach recorder
 ]
 # Better file reading and deletes that go to the bin (each optional; APEX falls back without them)
 files = [
@@ -103,7 +104,7 @@ where = ["."]
 include = ["apex*"]
 
 [tool.setuptools.package-data]
-apex = ["web/*.html", "evals/tasks.json", "skills/builtin/*/SKILL.md"]
+apex = ["web/*.html", "web/phone/*", "evals/tasks.json", "skills/builtin/*/SKILL.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

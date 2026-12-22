@@ -1440,14 +1440,19 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
 
     def _start_tray(self) -> tray.Tray | None:
         later = self.root.after
-        return tray.start(tray.Actions(
+        from apex.tools import brief
+        icon = tray.start(tray.Actions(
             toggle_panel=lambda: later(0, self._toggle_panel),
             set_mode=lambda mode: later(0, self._set_mode, mode),
             mode=lambda: str(self.prefs["mode"]),
             toggle_autostart=lambda: later(0, self._toggle_autostart),
             autostart_on=autostart.is_enabled,
             autostart_label=autostart.label(),
-            quit=lambda: later(0, self.quit)))
+            quit=lambda: later(0, self.quit),
+            show_brief=lambda: threading.Thread(target=brief.deliver, daemon=True).start()))
+        if icon is not None:
+            brief.set_notifier(icon.notify)
+        return icon
 
     def _health_changed(self, kind: str, text: str) -> None:
         self.root.deiconify()

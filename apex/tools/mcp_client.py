@@ -160,8 +160,11 @@ async def _session(server: Server):
             yield s
     else:
         from mcp.client.stdio import StdioServerParameters, stdio_client
+
+        from apex.tools import connect
+        env = {**server.env, **connect.saved_env(server.name)}     # a key from the encrypted store, never mcp.json
         params = StdioServerParameters(command=server.command, args=server.args,
-                                       env=security.minimal_env(extra=server.env, passthrough=NET_VARS))
+                                       env=security.minimal_env(extra=env, passthrough=NET_VARS))
         # What a server prints for itself (npx/uvx download progress, its own logs) goes to a log
         # file beside mcp.json, not into your terminal or the panel.
         with log_path().open("a", encoding="utf-8", errors="replace") as errlog:

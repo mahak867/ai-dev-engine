@@ -46,9 +46,9 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 
+from apex.phone_cli import DEFAULT_PORT
 from apex.web_security import RateLimiter, get_settings, is_loopback_host
 
-DEFAULT_PORT = 8765
 PAIR_TTL = 300.0                      # seconds a pairing code works
 PAIR_TRIES = 5                        # wrong codes before the code stops working
 PAIRS_PER_HOUR = 10                   # pairing attempts per address
@@ -852,18 +852,9 @@ def cmd_phone(args: argparse.Namespace) -> int:
 
 
 def register(subparsers: Any) -> argparse.ArgumentParser:
-    """Add ``apex phone`` to the CLI's subcommands."""
-    p = subparsers.add_parser("phone", help="Control APEX from your phone over your own Wi-Fi")
-    p.add_argument("verb", nargs="?", default="status",
-                   choices=["on", "off", "pair", "status", "devices", "revoke", "serve"])
-    p.add_argument("target", nargs="?", default="", help="revoke: a phone's id, or all")
-    p.add_argument("--port", type=int, default=DEFAULT_PORT)
-    p.add_argument("--host", default=None, help="the private address to listen on (default: this laptop's)")
-    p.add_argument("--here", action="store_true", help="on: run in this terminal instead of the background")
-    p.add_argument("--cert", default="", help="HTTPS certificate file (optional)")
-    p.add_argument("--key", default="", help="HTTPS key file (optional)")
-    p.set_defaults(func=_run)
-    return p
+    """Add ``apex phone`` to the CLI's subcommands (kept in apex.phone_cli so the CLI loads without fastapi)."""
+    from apex.phone_cli import register as _register
+    return _register(subparsers)
 
 
 def _run(args: argparse.Namespace) -> None:
