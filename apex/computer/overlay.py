@@ -87,9 +87,9 @@ def char_rects(a: dict[str, Any], t: float, *, walking: bool = False, phase: flo
     wf = int(phase * 9) % 4 if walking else 0
     bob = wf % 2 if walking else 0
     if jump > 0:
-        bob = _jround(abs(math.sin(t * 9 + seed)) * 5)
+        bob = _jround(abs(math.sin(t * 9 + seed)) * 5 * min(1, jump))    # the last second settles
     fy -= bob
-    shx = _jround(math.sin(t * 50) * 1.5) if shake > 0 else 0
+    shx = _jround(math.sin(t * 50) * 1.5 * min(1, shake * 3)) if shake > 0 else 0
     sit = sitting and not walking
     e = 1 if right else 0
     shirt, skin, hair = a["shirt"], a["skin"], a["hair"]
@@ -128,7 +128,7 @@ def char_rects(a: dict[str, Any], t: float, *, walking: bool = False, phase: flo
     if not back:
         R(-2, -15, 4, 1, sl)
     R(-1, -16, 3, 1, skd)
-    if not walking and (t * .9 + seed) % 2 < 1:
+    if not walking and (t * .5 + seed) % 2 < .7:      # a slow breath
         fy -= 1
     R(-4, -24, 8, 8, skin)
     R(3 if right else -4, -23, 1, 7, skd)

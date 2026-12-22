@@ -254,3 +254,22 @@ def test_desktop_hides_the_agents_for_screenshots(tmp_path, monkeypatch):
     d.caption("Executor", "opening Downloads")
     d.act({"action": "click", "cell": "B2"})
     assert ("say", "Executor") in log and ("move", 150, 250) in log
+
+
+def test_hops_and_shakes_die_down_instead_of_stopping_in_mid_air():
+    a = overlay.AGENTS[0]
+
+    def reach(**kw):
+        still = overlay.char_rects(a, 0.0, sitting=False)
+        return max(max(abs(r[0] - q[0]), abs(r[1] - q[1])) for i in range(200)
+                   for r, q in zip(overlay.char_rects(a, i / 60, **kw), still, strict=False)
+                   if r[2:] == q[2:])
+    assert reach(jump=2.0) >= 4 > reach(jump=0.3) >= reach(jump=0.01)
+    assert reach(jump=0.01) <= 1                        # only the breath is left
+
+
+def test_the_office_respects_reduced_motion():
+    src = DASHBOARD.read_text(encoding="utf-8")
+    assert "prefers-reduced-motion: reduce" in src
+    for name in ("updateAgent", "scheduleIdle", "frame"):
+        assert "calm.matches" in _function(src, name), name

@@ -528,7 +528,10 @@ function startAction(a,q,now){
   else if(q.t==='face'){a.right=q.right;a.back=q.back}
 }
 function actionDone(a,q,now){return q.t==='wait'?now>=q.until:true}
+// Asked for less motion: agents appear where they are going, nobody wanders, hops or shakes, and nothing flies.
+const calm=window.matchMedia?matchMedia('(prefers-reduced-motion: reduce)'):{matches:false};
 function updateAgent(a,dt,now){
+  if(calm.matches){a.jump=a.shake=0;if(a.path.length){[a.x,a.y]=a.path[a.path.length-1];a.path=[];a.v=0;a.sitting=false}}
   if(a.jump>0)a.jump-=dt;if(a.shake>0)a.shake-=dt;
   if(a.status==='done'&&a.doneAt&&now-a.doneAt>7000){a.status='idle'}
   if(a.path.length){
@@ -546,9 +549,9 @@ function updateAgent(a,dt,now){
   if(now>a.nextIdle)scheduleIdle(a,now);
 }
 function scheduleIdle(a,now){
-  a.nextIdle=now+7000+Math.random()*14000;
-  if(office.running)return;
-  if(AG.filter(o=>o.path.length||o.queue.length).length>=3){a.busyIdle=Math.random()<.5;return}
+  a.nextIdle=now+12000+Math.random()*20000;
+  if(office.running||calm.matches)return;
+  if(AG.filter(o=>o.path.length||o.queue.length).length>=2){a.busyIdle=Math.random()<.5;return}
   const r=Math.random();
   if(r<.28&&!spotTaken(COFFEE)){
     enqueue(a,[{t:'goto',to:COFFEE},{t:'face',right:true,back:true},{t:'wait',d:2200},{t:'say',text:pick(['coffee time','refill','espresso, obviously']),d:2200},{t:'wait',d:1500},{t:'goto',to:a.seat}],true);
@@ -575,9 +578,9 @@ function drawChar(c,a,t){
   const R=(x,y,w,h,col)=>{c.fillStyle=col;c.fillRect(fx+x+shx,fy+y,w,h)};let shx=0;
   const walking=a.path.length>0;
   c.fillStyle='rgba(0,0,0,.32)';c.beginPath();c.ellipse(fx,fy,7,3,0,0,7);c.fill();
-  const wf=walking?((a.phase*9)|0)%4:0;let bob=walking?wf%2:0;if(a.jump>0)bob=Math.round(Math.abs(Math.sin(t*9+a.seed))*5);
+  const wf=walking?((a.phase*9)|0)%4:0;let bob=walking?wf%2:0;if(a.jump>0)bob=Math.round(Math.abs(Math.sin(t*9+a.seed))*5*Math.min(1,a.jump));
   fy-=bob;
-  shx=a.shake>0?Math.round(Math.sin(t*50)*1.5):0;
+  shx=a.shake>0?Math.round(Math.sin(t*50)*1.5*Math.min(1,a.shake*3)):0;
   const sit=a.sitting&&!walking,back=a.back,right=a.right,e=right?1:0;
   const pants='#2e3050',pd='#1f2038',sd=shade(a.shirt,-.28),sl=shade(a.shirt,.2),skd=shade(a.skin,-.2),hd=shade(a.hair,-.35),hl=shade(a.hair,.25),ink='#16161f';
   if(!sit){const l1=wf===1?2:0,l2=wf===3?2:0;
@@ -591,7 +594,7 @@ function drawChar(c,a,t){
   if(a.carry){R(right?6:-10,-15,4,6,'#f4f1e8');R(right?7:-9,-13,2,1,'#9aa0c3');R(right?7:-9,-11,2,1,'#9aa0c3')}
   if(!back)R(-2,-15,4,1,sl);
   R(-1,-16,3,1,skd);
-  if(!walking&&((t*.9+a.seed)%2)<1)fy-=1;
+  if(!walking&&((t*.5+a.seed)%2)<.7)fy-=1;
   R(-4,-24,8,8,a.skin);R(right?3:-4,-23,1,7,skd);
   if(back){R(-4,-25,8,8,a.hair);R(-4,-18,8,1,hd);R(-3,-25,3,1,hl)}
   else{R(-4,-25,8,3,a.hair);R(right?-4:3,-22,1,3,a.hair);R(-3,-25,3,1,hl);
@@ -711,7 +714,8 @@ function zoomAt(cx,cy,nz){nz=Math.max(1,Math.min(3,nz));const wx=(cx-cam.tx)/cam
 let hover=null,hoverTile=null;
 let selected=null,lastT=performance.now();
 function frame(now){
-  const dt=Math.min(.05,(now-lastT)/1000);lastT=now;const t=now/1000;
+  const dt=Math.min(.05,(now-lastT)/1000);lastT=now;const t=calm.matches?1:now/1000;
+  if(calm.matches){office.confetti=[];office.fx=[]}
   AG.forEach(a=>updateAgent(a,dt,now));
   if(rack.until&&now>rack.until&&rack.mode!=='busy'){rack.mode='idle';rack.until=0}
   g.clearRect(0,0,LW,LH);g.drawImage(st,0,0);drawWallLive(g,t);
@@ -731,7 +735,7 @@ function frame(now){
       const P=[iso(f.x+.5,f.y+.5-w),iso(f.x+.5+w,f.y+.5),iso(f.x+.5,f.y+.5+w),iso(f.x+.5-w,f.y+.5)];g.moveTo(P[0][0],P[0][1]);P.slice(1).forEach(q=>g.lineTo(q[0],q[1]));g.closePath();g.stroke()}}
   // camera
   if(cam.follow&&selected&&selected.sx!=null&&cam.tz>1){cam.tx=cv.width/2-selected.sx*S*cam.tz;cam.ty=cv.height/2-(selected.sy-10)*S*cam.tz}
-  clampCam();const ck=Math.min(1,dt*9);cam.z+=(cam.tz-cam.z)*ck;cam.x+=(cam.tx-cam.x)*ck;cam.y+=(cam.ty-cam.y)*ck;
+  clampCam();const ck=calm.matches?1:Math.min(1,dt*9);cam.z+=(cam.tz-cam.z)*ck;cam.x+=(cam.tx-cam.x)*ck;cam.y+=(cam.ty-cam.y)*ck;
   ctx.setTransform(1,0,0,1,0,0);drawBackdrop();
   ctx.setTransform(cam.z,0,0,cam.z,Math.round(cam.x),Math.round(cam.y));
   ctx.imageSmoothingEnabled=false;ctx.drawImage(lo,0,0,LW*S,LH*S);
