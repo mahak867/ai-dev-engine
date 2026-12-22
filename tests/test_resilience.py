@@ -588,3 +588,29 @@ def test_usage_startup_flag_prints_the_report(monkeypatch, capsys):
     monkeypatch.setattr(startup, "report", lambda *a, **k: "  import apex.cli: 0.42s")
     assert _cli(["usage", "--startup"]) == 0
     assert "0.42s" in capsys.readouterr().out
+
+
+def test_a_missing_model_rests_ten_minutes_and_says_how_to_get_it(monkeypatch, caplog):
+    monkeypatch.setenv("APEX_BROKEN_MODEL_REST_S", "600")
+    retry.cooldowns.clear()
+    err = RuntimeError('ollama/gemma3:4b HTTP 400: model "gemma3:4b" not found, try pulling it first')
+    assert retry.is_missing_model(err) and not retry.is_missing_model("HTTP 500: model not found")
+    with caplog.at_level("WARNING", logger="apex.resilience"):
+        retry.note_fallback("ollama/gemma3:4b", err)
+    assert retry.cooldowns.resting()["ollama/gemma3:4b"] > 500
+    assert "ollama pull gemma3:4b" in caplog.text
+    assert retry.cooldowns.order(["ollama/gemma3:4b", "ollama/gemma4:26b"]) == ["ollama/gemma4:26b",
+                                                                                 "ollama/gemma3:4b"]
+    retry.cooldowns.clear()
+
+
+def test_a_model_that_keeps_failing_rests_too(monkeypatch):
+    monkeypatch.setenv("APEX_BROKEN_MODEL_REST_S", "600")
+    retry.cooldowns.clear()
+    retry._fails.clear()
+    for _ in range(retry.FAILS_TO_REST - 1):
+        retry.note_fallback("local/auto", ValueError("bad reply"))
+    assert "local/auto" not in retry.cooldowns.resting()
+    retry.note_fallback("local/auto", ValueError("bad reply"))
+    assert retry.cooldowns.resting()["local/auto"] > 500
+    retry.cooldowns.clear()

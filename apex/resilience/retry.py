@@ -168,6 +168,11 @@ class Cooldowns:
                 self._until.clear()
             else:
                 self._until.pop(model, None)
+        with _fails_lock:                  # a fresh start forgets the failure counts too
+            if model is None:
+                _fails.clear()
+            else:
+                _fails.pop(model, None)
 
     def resting(self) -> dict[str, float]:
         """Each resting model and the seconds it has left."""
@@ -201,9 +206,57 @@ def plain_reason(error: BaseException | str) -> str:
     return f"failed ({text[:120]})"
 
 
+DEFAULT_BROKEN_REST_S = 600.0     # a model that is missing or keeps failing rests ten minutes
+FAILS_TO_REST = 3                 # this many failures of one model ...
+FAILS_WINDOW_S = 300.0            # ... within five minutes rest it too
+_MISSING = re.compile(r"not found|try pulling|no such file|does not exist|unknown model|"
+                      r"model .{0,80}(?:missing|unavailable)|failed to load model", re.I)
+_fails: dict[str, list[float]] = {}
+_fails_lock = threading.Lock()
+
+
+def broken_rest_s() -> float:
+    raw = os.getenv("APEX_BROKEN_MODEL_REST_S")
+    if raw is None:
+        from apex.resilience import under_test
+        return 0.0 if under_test() else DEFAULT_BROKEN_REST_S
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return DEFAULT_BROKEN_REST_S
+
+
+def is_missing_model(error: BaseException | str) -> bool:
+    """The server says it doesn't have the model (Ollama: 'model "x" not found, try pulling it first'
+    with HTTP 400 or 404). Another try won't fix that, and neither will the next request."""
+    text = str(error)
+    m = _HTTP.search(text)
+    return (m is None or m.group(1) in ("400", "404")) and bool(_MISSING.search(text))
+
+
+def _failed_often(model: str, now: float) -> bool:
+    with _fails_lock:
+        seen = [t for t in _fails.get(model, []) if now - t < FAILS_WINDOW_S] + [now]
+        _fails[model] = seen
+        if len(seen) >= FAILS_TO_REST:
+            _fails[model] = []
+            return True
+        return False
+
+
 def note_fallback(model: str, error: BaseException | str) -> None:
     """One plain line when ``model`` gave up and the next model is tried. A transient failure also
-    rests the model for a minute."""
-    if is_transient(error):
-        cooldowns.mark(model)
+    rests the model for a minute. A model the server doesn't have, or one that failed three times in
+    five minutes, rests ten (``APEX_BROKEN_MODEL_REST_S``), so it stops costing a wasted call per
+    request. Resting only moves it to the end of the chain: it is never dropped."""
+    if is_missing_model(error):
+        cooldowns.mark(model, broken_rest_s())
+        name = model.split("/", 1)[1] if model.startswith("ollama/") else ""
+        fix = f" To get it back: ollama pull {name}" if name else ""
+        log.warning(f"{model} isn't installed here, so APEX skips it for now.{fix}")
+        return
+    secs = cooldown_s() if is_transient(error) else 0.0
+    if _failed_often(model, time.monotonic()):
+        secs = max(secs, broken_rest_s())
+    cooldowns.mark(model, secs)
     log.warning(f"{model} {plain_reason(error)}; trying the next model.")
