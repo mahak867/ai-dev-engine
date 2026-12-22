@@ -1799,6 +1799,9 @@ Examples:
     tr.add_argument("file")
     tr.add_argument("--language", help="Language code like en or hi (default: detect)")
     tr.set_defaults(func=cmd_transcribe)
+    # specialists: apex specialists | make | media-edit (apex edit FILE "...") | assets
+    from apex.specialists import cli_commands as _specialist_cli
+    _specialist_cli.add_parsers(sub)
     so = sub.add_parser("solve", help="Solve a coding question on screen, in a picture or in text: write, test and fix")
     so.add_argument("text", nargs="*", help="the problem as text (leave out to read it off the screen)")
     so.add_argument("--file", help="a screenshot or photo of the problem, or a .txt/.md file with it")
@@ -2080,6 +2083,8 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] in passthrough:
         sys.exit(_lazy(*passthrough[sys.argv[1]]).main(sys.argv[2:]))
     parser = _build_parser()
+    from apex.specialists.cli_commands import media_edit_argv  # `apex edit photo.jpg "..."`: a media edit
+    sys.argv = media_edit_argv(sys.argv)
     args   = parser.parse_args()
     if not args.command:
         if sys.stdin.isatty() and sys.stdout.isatty() and os.environ.get("APEX_NO_SHELL") != "1":
