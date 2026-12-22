@@ -11,6 +11,11 @@ Twenty issues are fixed here, so scores stay comparable from night to night. A n
 of them in turn (``--count`` from position ``--day``), which keeps a free model's daily token
 allowance for daytime use; ``--count 20`` runs them all. Needs the ``datasets`` and
 ``swebench`` packages and Docker (the nightly workflow installs them).
+
+The harness must be swebench 4.x: from 5.0 it only reads datasets that ship a prebuilt ``image``
+and ``eval_script`` for each issue, which SWE-bench Lite does not, and it crashes with
+``KeyError: 'image'`` before grading anything. When the harness writes no report the night is
+marked ``graded: false`` (never "0 resolved") and the command exits non-zero.
 """
 from __future__ import annotations
 
@@ -89,13 +94,34 @@ def solve(row: dict, root: Path, model: str) -> tuple[str, dict]:
     return patch, info
 
 
-def grade(predictions: Path, ids: list[str], run_id: str, workers: int = 2) -> set[str]:
-    """Run the official harness; the ids it reports resolved."""
+HARNESS_RANGE = (4, 5)   # swebench major versions this harness call works with: >=4, <5
+
+
+def harness_problem() -> str:
+    """Why the installed swebench can't grade SWE-bench Lite, or "" when it can."""
+    try:
+        from importlib.metadata import PackageNotFoundError, version
+        v = version("swebench")
+    except PackageNotFoundError:
+        return "swebench is not installed (pip install 'swebench>=4,<5')."
+    try:
+        major = int(v.split(".")[0])
+    except ValueError:
+        return ""
+    if not HARNESS_RANGE[0] <= major < HARNESS_RANGE[1]:
+        return (f"swebench {v} is installed, but grading SWE-bench Lite needs 'swebench>=4,<5' "
+                "(5.x needs a prebuilt image for each issue and fails with KeyError: 'image').")
+    return ""
+
+
+def grade(predictions: Path, ids: list[str], run_id: str, workers: int = 2) -> set[str] | None:
+    """Run the official harness; the ids it reports resolved, or None when it wrote no report."""
     cmd = [sys.executable, "-m", "swebench.harness.run_evaluation", "--dataset_name", DATASET, "--split", "test",
            "--predictions_path", str(predictions), "--max_workers", str(workers), "--run_id", run_id,
            "--timeout", "1200", "--instance_ids", *ids]
     subprocess.run(cmd, check=False, timeout=4 * 3600)
-    return resolved_from(Path(f"apex.{run_id}.json"))
+    report = Path(f"apex.{run_id}.json")
+    return resolved_from(report) if report.is_file() else None
 
 
 def resolved_from(report: Path) -> set[str]:
@@ -112,7 +138,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ids", nargs="*", help="issues to run instead of the rotation")
     ap.add_argument("--pause", type=float, default=20.0, help="seconds between issues (rate limits)")
     ap.add_argument("--json", help="write the summary here")
+    ap.add_argument("--history", help="append this night to this history file (JSON lines)")
+    ap.add_argument("--commit", default=os.getenv("GITHUB_SHA", "")[:7])
     args = ap.parse_args(argv)
+    problem = harness_problem()
+    if problem:
+        print(f"SWE-bench Lite not run: {problem}", file=sys.stderr)
+        return 2
     ids = args.ids or rotation(args.day, args.count)
     rows = load(ids)
     preds, infos = [], []
@@ -129,16 +161,16 @@ def main(argv: list[str] | None = None) -> int:
     pred_file = Path("apex-predictions.jsonl")
     pred_file.write_text("".join(json.dumps(p) + "\n" for p in preds), encoding="utf-8")
     with_patch = [p["instance_id"] for p in preds if p["model_patch"].strip()]
-    resolved = grade(pred_file, with_patch, f"nightly{args.day}") if with_patch else set()
-    for info in infos:
-        info["resolved"] = info["instance_id"] in resolved
-    summary = {"suite": "swebench-lite", "model": args.model, "ids": [r["instance_id"] for r in rows],
-               "n": len(rows), "resolved": len(resolved), "with_patch": len(with_patch),
-               "tasks": {i["instance_id"]: i["resolved"] for i in infos}, "details": infos}
-    md = (f"## SWE-bench Lite: {len(resolved)}/{len(rows)} resolved with `{args.model}`\n\n"
+    graded = grade(pred_file, with_patch, f"nightly{args.day}") if with_patch else set()
+    summary = summarize(args.model, [r["instance_id"] for r in rows], with_patch, graded, infos)
+    resolved = graded or set()
+    heading = (f"## SWE-bench Lite: {len(resolved)}/{len(rows)} resolved with `{args.model}`" if graded is not None
+               else f"## SWE-bench Lite: not graded with `{args.model}` (the harness wrote no report; "
+                    f"{len(with_patch)}/{len(rows)} issues got a patch)")
+    md = (heading + "\n\n"
           + "| Issue | Patch | Resolved | Seconds | Tokens |\n|---|---|---|---|---|\n"
           + "".join(f"| {i['instance_id']} | {'yes' if i['instance_id'] in with_patch else 'no'} | "
-                    f"{'yes' if i['resolved'] else 'no'} | {i.get('seconds', '')} | {i.get('tokens', 0)} |\n"
+                    f"{'?' if i['resolved'] is None else 'yes' if i['resolved'] else 'no'} | {i.get('seconds', '')} | {i.get('tokens', 0)} |\n"
                     for i in infos))
     print("\n" + md)
     if os.getenv("GITHUB_STEP_SUMMARY"):
@@ -146,7 +178,31 @@ def main(argv: list[str] | None = None) -> int:
             f.write(md)
     if args.json:
         Path(args.json).write_text(json.dumps(summary, indent=2), encoding="utf-8")
-    return 0
+    if args.history:
+        append_history(Path(args.history), summary, args.commit)
+    return 0 if graded is not None else 1
+
+
+def summarize(model: str, ids: list[str], with_patch: list[str], graded: set[str] | None,
+              infos: list[dict]) -> dict:
+    """The night's summary. ``graded`` is None when the harness failed: then nothing is "unresolved"."""
+    for info in infos:
+        info["resolved"] = None if graded is None else info["instance_id"] in graded
+    return {"suite": "swebench-lite", "model": model, "ids": ids, "n": len(ids),
+            "graded": graded is not None, "resolved": len(graded) if graded is not None else None,
+            "with_patch": len(with_patch), "tasks": {i["instance_id"]: i["resolved"] for i in infos},
+            "details": infos}
+
+
+def append_history(path: Path, summary: dict, commit: str = "") -> dict:
+    """Add one line for this night to the history file and return it."""
+    entry = {"date": time.strftime("%Y-%m-%d"), "commit": commit[:7], "model": summary["model"],
+             "n": summary["n"], "graded": summary["graded"], "resolved": summary["resolved"],
+             "with_patch": summary["with_patch"], "tasks": summary["tasks"]}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(entry) + "\n")
+    return entry
 
 
 if __name__ == "__main__":
