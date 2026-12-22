@@ -1045,13 +1045,15 @@ def cmd_computer(args: argparse.Namespace):
     if words[:1] == ["undo"]:
         from apex.computer import files
         try:
-            got = files.undo(words[1] if len(words) > 1 else None)
+            got = files.undo(words[1] if len(words) > 1 else None, confirm=_yes)
         except ValueError as e:
             print(f"  {red(str(e))}")
             sys.exit(1)
         print(f"  {green('Undone:')} {got['task'][:80]} ({got['undone']} change(s) put back)")
         for p in got["problems"]:
             print(f"  {red('left as is: ' + p)}")
+        for p in got.get("kept", []):
+            print(f"  {muted('kept the copy (no Recycle Bin for it): ' + p)}")
         return
     if words == ["jobs"]:
         from apex.computer import files
@@ -1303,7 +1305,7 @@ def cmd_undo(args: argparse.Namespace):
                 print(f"  {bold(c['id'])}  {when}  {c['label'][:50]}  {muted(c['root'])}")
             return
         try:
-            out = project.undo_last_anywhere()
+            out = project.undo_last_anywhere(confirm=_yes)
         except ValueError as e:
             print(f"  {red(str(e))}")
             sys.exit(2)
@@ -1311,6 +1313,8 @@ def cmd_undo(args: argparse.Namespace):
         print(f"  Put back {len(out['restored'])} file(s) from before \"{out['label'][:60]}\".")
         if out["removed"]:
             print(f"  Removed the files that run created: {', '.join(out['removed'])}")
+        if out["kept"]:
+            print(f"  Kept (no Recycle Bin for them, and no yes to delete them for good): {', '.join(out['kept'])}")
         return
     if args.list:
         cps = project.checkpoints(root)
@@ -1321,13 +1325,15 @@ def cmd_undo(args: argparse.Namespace):
             print(f"  {bold(c['id'])}  {when}  {c['label'][:60]}  {muted(str(len(c['files'])) + ' files')}")
         return
     try:
-        out = project.undo(root, args.id)
+        out = project.undo(root, args.id, confirm=_yes)
     except ValueError as e:
         print(f"  {red(str(e))}")
         sys.exit(2)
     print(f"  Put back {len(out['restored'])} file(s) from before \"{out['label'][:60]}\".")
     if out["removed"]:
         print(f"  Removed the files that run created: {', '.join(out['removed'])}")
+    if out["kept"]:
+        print(f"  Kept (no Recycle Bin for them, and no yes to delete them for good): {', '.join(out['kept'])}")
 
 
 def cmd_backup(args: argparse.Namespace):
@@ -1469,7 +1475,7 @@ def _skills_change(args: argparse.Namespace, words: list[str], root: Path) -> No
                 if not (args.yes or _yes(f"{verb} skill {staged.skill.name} to {skills.personal_dir()}?")):
                     print("  Not added.")
                     return
-                where = install.install(staged)
+                where = install.install(staged, confirm=_yes)
             finally:
                 staged.cleanup()
             print(f"  {green('Added')} {staged.skill.name} to {where}. The agents use it when a task fits its description.")
@@ -1480,7 +1486,10 @@ def _skills_change(args: argparse.Namespace, words: list[str], root: Path) -> No
             if not (args.yes or _yes(f"Remove your skill {name} ({skills.personal_dir() / name})?")):
                 print("  Not removed.")
                 return
-            went = install.remove(name)
+            went = install.remove(name, confirm=_yes)
+            if went == "kept":
+                print(f"  Kept {name}: it can't go to the Recycle Bin, and it wasn't deleted for good.")
+                return
             print(f"  Removed {name}" + (" (it's in the Recycle Bin / Trash)." if went == "bin" else "."))
         else:
             if len(words) < 2:

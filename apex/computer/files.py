@@ -390,6 +390,62 @@ def journal_dir() -> Path:
     return apex_dir() / "file-jobs"
 
 
+def _same_drive(a: Path, b: Path) -> bool:
+    """True when moving between ``a`` and ``b`` is a quick rename, not a copy to another disk."""
+    if os.name == "nt":
+        da = os.path.splitdrive(os.path.abspath(a))[0]
+        db = os.path.splitdrive(os.path.abspath(b))[0]
+        return da.lower() == db.lower()
+
+    def dev(p: Path) -> int | None:
+        for q in (p, *p.parents):
+            try:
+                return q.stat().st_dev
+            except OSError:
+                continue
+        return None
+    return dev(Path(os.path.abspath(a))) == dev(Path(os.path.abspath(b)))
+
+
+def _drive_root(p: Path) -> Path:
+    q = Path(os.path.abspath(p))
+    while not os.path.ismount(q) and q.parent != q:
+        q = q.parent
+    return q
+
+
+def _job_bin(src: Path, jid: str) -> Path:
+    """The job's bin folder on the same drive as ``src``.
+
+    Moving a file to APEX's bin on another disk (APEX on a USB stick, the file in Downloads) is a slow
+    copy, and for a OneDrive file that's only online it means a download, or a failure offline. So
+    the bin goes where the file already is: the usual one if that's the same drive, else
+    ``%LOCALAPPDATA%\\APEX\\bin`` on the profile's drive, else a hidden ``.apex-bin`` at the drive's root.
+    """
+    if _same_drive(src, apex_dir()):
+        return bin_dir() / jid
+    local = os.environ.get("LOCALAPPDATA")
+    profile_bin = (Path(local) / "APEX" / "bin") if local else (Path.home() / ".local" / "share" / "apex" / "bin")
+    root = profile_bin if _same_drive(src, profile_bin) else _drive_root(src) / ".apex-bin"
+    try:
+        fresh = not root.exists()
+        (root / jid).mkdir(parents=True, exist_ok=True)
+        if fresh and root.name == ".apex-bin":
+            _hide(root)
+        return root / jid
+    except OSError:
+        return bin_dir() / jid       # that drive can't be written to: the usual bin after all
+
+
+def _hide(folder: Path) -> None:
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetFileAttributesW(str(folder), 0x2)  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001 - only cosmetic
+            pass
+
+
 @dataclass
 class Outcome:
     done: list[Step] = field(default_factory=list)
@@ -433,7 +489,7 @@ def execute(batch: Batch, *, opener: Callable[[str, str], None] | None = None) -
                     raise FileExistsError(f"{Path(s.dst).name} already exists")
                 Path(s.src).rename(s.dst)
             elif s.kind == "trash":
-                where = bin_dir() / jid / Path(s.src).name
+                where = _job_bin(Path(s.src), jid) / Path(s.src).name
                 where = _free(where, set())
                 where.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(s.src, where)
@@ -467,8 +523,12 @@ def jobs() -> list[dict[str, Any]]:
     return out
 
 
-def undo(jid: str | None = None) -> dict[str, Any]:
-    """Put everything from one job back where it was (the newest job if no id)."""
+def undo(jid: str | None = None, *, confirm: Callable[[str], bool] | None = None) -> dict[str, Any]:
+    """Put everything from one job back where it was (the newest job if no id).
+
+    ``confirm`` is asked before a copy APEX made is deleted for good (when it can't go to the bin);
+    without a yes the copy stays, and is listed under "kept".
+    """
     found = jobs()
     if not found:
         raise ValueError("No file jobs to undo.")
@@ -477,7 +537,7 @@ def undo(jid: str | None = None) -> dict[str, Any]:
         raise ValueError(f"No file job called {jid}.")
     path = journal_dir() / f"{pick['id']}.json"
     steps = json.loads(path.read_text(encoding="utf-8")).get("steps", [])
-    back, problems = 0, []
+    back, problems, kept = 0, [], []
     for s in reversed(steps):
         kind, src, dst = s.get("kind"), Path(s.get("src", "")), Path(s.get("dst", ""))
         try:
@@ -490,7 +550,9 @@ def undo(jid: str | None = None) -> dict[str, Any]:
             elif kind == "copy":
                 if dst.is_file():
                     from apex.files.trash import to_trash
-                    to_trash(dst)          # the copy APEX made goes to the bin, not into thin air
+                    if to_trash(dst, confirm=confirm) == "kept":   # the copy goes to the bin, not into thin air
+                        kept.append(str(dst))
+                        continue
             elif kind == "mkdir":
                 if dst.is_dir() and not any(dst.iterdir()):
                     dst.rmdir()
@@ -502,7 +564,17 @@ def undo(jid: str | None = None) -> dict[str, Any]:
     if not problems:
         path.unlink(missing_ok=True)
         shutil.rmtree(bin_dir() / pick["id"], ignore_errors=True)
-    return {"id": pick["id"], "task": pick["task"], "undone": back, "problems": problems}
+        # A job's bin on another drive (see _job_bin): only folders named for this job, inside a bin.
+        for s in steps:
+            folder = Path(s.get("dst", "")).parent
+            if s.get("kind") == "trash" and folder.name == pick["id"] and folder.parent.name in ("bin", ".apex-bin"):
+                shutil.rmtree(folder, ignore_errors=True)
+                if folder.parent.name == ".apex-bin":
+                    try:
+                        folder.parent.rmdir()          # only if nothing else is in it
+                    except OSError:
+                        pass
+    return {"id": pick["id"], "task": pick["task"], "undone": back, "problems": problems, "kept": kept}
 
 
 def open_with_system(kind: str, what: str) -> None:

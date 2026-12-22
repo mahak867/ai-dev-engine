@@ -137,8 +137,9 @@ def test_undo_anywhere_uses_the_newest_checkpoint(tmp_path):
     (b / "z.py").write_text("made by the run\n")
     found = project.all_checkpoints()
     assert [c["root"] for c in found] == [str(b.resolve()), str(a.resolve())]
-    out = project.undo_last_anywhere()
-    assert out["root"] == str(b.resolve()) and out["removed"] == ["z.py"]
+    out = project.undo_last_anywhere()        # no bin in tests and no yes: the new file stays
+    assert out["root"] == str(b.resolve()) and out["removed"] == [] and out["kept"] == ["z.py"]
+    assert (b / "z.py").exists()
     assert (b / "y.py").read_text() == "old b\n" and (a / "x.py").read_text() == "new a\n"
     assert project.undo_last_anywhere()["root"] == str(a.resolve())
     with pytest.raises(ValueError, match="anywhere"):
