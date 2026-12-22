@@ -244,8 +244,8 @@ def apply_ops(img, ops: list[dict[str, Any]], notes: list[str]):
             fmt = fmt or "png"                              # keep the transparency
         elif name == "text":
             img = img.convert("RGBA") if img.mode not in ("RGB", "RGBA") else img
-            size = op.get("size") or max(12, img.size[1] // 12)
-            font = _font(size)
+            fsize = int(op.get("size") or max(12, img.size[1] // 12))
+            font = _font(fsize)
             draw = ImageDraw.Draw(img)
             x0, t, r, b = draw.textbbox((0, 0), op["text"], font=font)
             tw, th = r - x0, b - t
@@ -259,7 +259,7 @@ def apply_ops(img, ops: list[dict[str, Any]], notes: list[str]):
             except ValueError:
                 color = (255, 255, 255)
             shadow = (0, 0, 0) if sum(color[:3]) > 380 else (255, 255, 255)
-            draw.text((x - x0, y - t), op["text"], font=font, fill=color, stroke_width=max(1, size // 18),
+            draw.text((x - x0, y - t), op["text"], font=font, fill=color, stroke_width=max(1, fsize // 18),
                       stroke_fill=shadow)
         elif name == "convert":
             fmt = op["format"]

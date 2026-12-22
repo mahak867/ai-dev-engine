@@ -40,7 +40,7 @@ from apex.specialists.registry import (
 __all__ = ["REGISTRY", "Backend", "Specialist", "SpecialistError", "NeedsSetup", "PaidNeedsYes",
            "ask", "get", "kinds", "status"]
 
-_FF = dict(binaries=("ffmpeg",), binary_env="APEX_FFMPEG")
+_FF: dict[str, Any] = dict(binaries=("ffmpeg",), binary_env="APEX_FFMPEG")
 
 
 def _local_model() -> str | None:
@@ -229,9 +229,9 @@ def ask(kind: str, request: str = "", *, file: str | None = None, out: str | Non
         from apex.specialists import generate
         folder = output_dir(out)
         dest = unique_path(folder, (request[:40] or "image").replace(" ", "-"), ".png")
-        fn = {"sdcpp": generate.image_sdcpp, "local-images": generate.image_local_server,
-              "openai-images": generate.image_openai}[b.name]
-        res = {"file": str(fn(request, dest))}
+        img_fn: Any = {"sdcpp": generate.image_sdcpp, "local-images": generate.image_local_server,
+                       "openai-images": generate.image_openai}[b.name]
+        res = {"file": str(img_fn(request, dest))}
     elif spec.kind == "video":
         from apex.specialists import generate
         folder = output_dir(out)
