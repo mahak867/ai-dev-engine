@@ -833,3 +833,139 @@ class LLMProvider:
                 attempt += 1
                 continue
         raise RuntimeError(f"{model_id} failed after {retries} attempts: {last_err}")
+
+    # ── Native tool calls (the agent loop, apex/workspace/loop.py) ──────────────
+    # Tests and the eval self-check answer ``fake/*`` tool calls with this; None means the fake
+    # provider has no tool support, so the loop falls back to its text protocol.
+    fake_tool_responder: Callable[[list[dict], list[dict]], dict] | None = None
+
+    @classmethod
+    def set_fake_tool_responder(cls, fn: Callable[[list[dict], list[dict]], dict] | None) -> None:
+        cls.fake_tool_responder = fn
+
+    def _tool_endpoint(self, model: str) -> tuple[str, str, str, dict, dict, float] | None:
+        """(url, key, model id, extra headers, extra body, timeout) for a model whose server takes
+        OpenAI-style ``tools``, or None when it can't (or has no key here)."""
+        prefix, _, rest = model.partition("/")
+        provider = MODELS.get(model, {}).get("provider") or ("openai" if prefix == "openai" else
+                                                             PREFIX_PROVIDERS.get(prefix, ""))
+        if provider == "openai":
+            base = (os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
+            key = _key("OPENAI_API_KEY")
+            if not key and "api.openai.com" in base:
+                return None
+            return f"{base}/chat/completions", key or "none", rest, {}, {}, 180.0
+        if provider == "qwen" and _key("QWEN_API_KEY"):
+            return ("https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions",
+                    _key("QWEN_API_KEY"), rest, {}, {}, 180.0)
+        if provider == "groq" and _keys("GROQ_API_KEY"):
+            ids = {"gpt-oss-120b": "openai/gpt-oss-120b", "gpt-oss-20b": "openai/gpt-oss-20b",
+                   "qwen3.8-27b": "qwen/qwen3.8-27b"}
+            return ("https://api.groq.com/openai/v1/chat/completions", _keys("GROQ_API_KEY")[0],
+                    ids.get(rest, rest), {}, {}, 180.0)
+        if provider == "openrouter" and _key("OPENROUTER_API_KEY"):
+            ids = {"kimi-k2": "moonshotai/kimi-k2", "deepseek-r1": "deepseek/deepseek-r1",
+                   "gemini-2.5-pro": "google/gemini-2.5-pro"}
+            return ("https://openrouter.ai/api/v1/chat/completions", _key("OPENROUTER_API_KEY"),
+                    ids.get(rest, rest), {"HTTP-Referer": "https://github.com/mahak867/ai-dev-engine"}, {}, 180.0)
+        if provider == "together" and _key("TOGETHER_API_KEY"):
+            ids = {"llama-3.3-70b": "meta-llama/Llama-3.3-70B-Instruct-Turbo"}
+            return ("https://api.together.xyz/v1/chat/completions", _key("TOGETHER_API_KEY"),
+                    ids.get(rest, rest), {}, {}, 180.0)
+        if provider == "mistral" and _key("MISTRAL_API_KEY"):
+            return ("https://api.mistral.ai/v1/chat/completions", _key("MISTRAL_API_KEY"),
+                    {"codestral": "codestral-latest"}.get(rest, rest), {}, {}, 180.0)
+        if provider == "local":
+            # llama.cpp's llama-server takes tools when started with --jinja (the USB launchers do).
+            base = local_fast_url() if model == LOCAL_FAST_MODEL and local_fast_available() else local_url()
+            if not local_available(base):
+                return None
+            return (f"{base}/chat/completions", "local", os.getenv("APEX_LOCAL_MODEL", "local"), {},
+                    {"cache_prompt": True}, float(os.getenv("APEX_LOCAL_TIMEOUT", "900")))
+        if provider == "ollama":
+            from apex.ai.router import ollama_host
+            return f"{ollama_host()}/v1/chat/completions", "ollama", rest, {}, {}, \
+                float(os.getenv("APEX_LOCAL_TIMEOUT", "900"))
+        return None
+
+    def complete_with_tools(self, messages: list[dict], tools: list[dict], max_tokens: int = 4096,
+                            tool_choice: str = "auto") -> dict:
+        """One chat turn with OpenAI-style ``tools``. Returns ``{"content", "tool_calls", "model"}``,
+        each tool call as ``{"id", "name", "arguments" (dict), "raw"}``.
+
+        Walks the same cascade as :meth:`complete`, skipping models whose server can't take tools.
+        Raises RuntimeError when none can; the agent loop then switches to its text protocol.
+        """
+        errors: list[str] = []
+        for model in self._resolve_cascade(messages):
+            t0 = time.time()
+            if MODELS.get(model, {}).get("provider") == "fake" or model.startswith("fake/"):
+                fn = type(self).fake_tool_responder
+                if fn is None:
+                    errors.append(f"{model}: no tool support")
+                    continue
+                out = dict(fn(messages, tools))
+                out.setdefault("content", "")
+                out.setdefault("tool_calls", [])
+                out["model"] = model
+                self.last_model = model
+                telemetry.record(model, telemetry.estimate_tokens(messages),
+                                 telemetry.estimate_tokens(str(out)), time.time() - t0, estimated=True)
+                return out
+            ep = self._tool_endpoint(model)
+            if ep is None:
+                errors.append(f"{model}: no tool support or no key")
+                continue
+            url, key, model_id, headers, body, timeout = ep
+            if MODELS.get(model, {}).get("provider") == "local":
+                max_tokens = local_budget(messages, min(max_tokens, int(os.getenv("APEX_LOCAL_MAX_TOKENS", "4096"))),
+                                          local_ctx(url.rsplit("/chat/completions", 1)[0]))
+            payload = {"model": model_id, "messages": messages, "tools": tools, "tool_choice": tool_choice,
+                       "max_tokens": max_tokens, "temperature": self.temperature, "stream": False, **body}
+            try:
+                data = self._post_tools(url, key, payload, headers, timeout)
+            except Exception as e:                       # next model in the cascade
+                errors.append(f"{model}: {str(e)[:200]}")
+                telemetry.record(model, 0, 0, time.time() - t0, ok=False)
+                continue
+            msg = (data.get("choices") or [{}])[0].get("message") or {}
+            calls = []
+            for n, c in enumerate(msg.get("tool_calls") or []):
+                fn_ = c.get("function") or {}
+                raw = fn_.get("arguments") or "{}"
+                try:
+                    args = json.loads(raw) if isinstance(raw, str) else dict(raw)
+                except ValueError:
+                    args = {"_unparsed": raw}
+                calls.append({"id": c.get("id") or f"call_{n}", "name": fn_.get("name") or "",
+                              "arguments": args if isinstance(args, dict) else {"value": args},
+                              "raw": raw if isinstance(raw, str) else json.dumps(raw)})
+            usage = data.get("usage") or {}
+            self.last_model = model
+            telemetry.record(model, usage.get("prompt_tokens") or telemetry.estimate_tokens(messages),
+                             usage.get("completion_tokens") or telemetry.estimate_tokens(str(msg)),
+                             time.time() - t0, estimated=not usage)
+            return {"content": msg.get("content") or "", "tool_calls": calls, "model": model}
+        raise RuntimeError("no model here takes tool calls: " + "; ".join(errors[-4:]))
+
+    def _post_tools(self, url: str, key: str, payload: dict, headers: dict, timeout: float,
+                    retries: int = 3) -> dict:
+        last = ""
+        for attempt in range(retries):
+            try:
+                r = self._session.post(url, json=payload, timeout=timeout,
+                                       headers={"Authorization": f"Bearer {key}", **headers})
+            except requests.ConnectionError as e:
+                raise RuntimeError(f"not reachable: {e}") from None
+            except requests.RequestException as e:
+                last = str(e)
+                time.sleep(2 * (attempt + 1))
+                continue
+            if r.status_code == 429 or r.status_code >= 500:
+                last = f"HTTP {r.status_code}"
+                time.sleep(_retry_after(r, attempt))
+                continue
+            if r.status_code >= 400:
+                raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
+            return r.json()
+        raise RuntimeError(f"failed after {retries} attempts: {last}")

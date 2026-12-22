@@ -822,6 +822,36 @@ def cmd_job(args: argparse.Namespace):
     sys.exit(0 if out.status in ("proposed", "applied", "planned") else 1)
 
 
+def cmd_agent(args: argparse.Namespace):
+    """apex agent "<task>": the agent loop (read, grep, edit, run, test) on this repo."""
+    from apex.workspace import loop
+    task = " ".join(args.task or [])
+    if not task:
+        print(f"  {red('Say what to do,')} e.g. apex agent \"make the failing test pass\"")
+        sys.exit(2)
+    root = Path(args.repo).resolve()
+    try:
+        out = loop.run_loop(task, root, model=args.model, level=args.level, max_steps=args.steps,
+                            test_command=args.cmd, native=False if args.text else None, read_only=args.plan,
+                            confirm=lambda q: _confirm_tty(q) == "yes", say=lambda m: print(f"  {muted(m)}"))
+    except ValueError as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    if args.json:
+        print(json.dumps(out.to_dict(), indent=2))
+    else:
+        if out.diff:
+            print(out.diff)
+        if out.summary:
+            print(f"  {out.summary}")
+        if out.tests == "failed" and out.test_output:
+            print(dim(out.test_output[-1500:]))
+        good = out.status in ("done", "tests_pass")
+        print(f"  {(green if good else amber)(out.note or out.status)}")
+        print(f"  {muted(f'{out.steps} steps, ~{out.tokens:,} tokens, {out.mode} protocol' + (f', {out.model}' if out.model else ''))}")
+    sys.exit(0 if out.status in ("done", "tests_pass") else 1)
+
+
 def cmd_code(args: argparse.Namespace):
     from apex.workspace import shell
     shell.run(args.repo, args.model, edit=_edit_contents)
@@ -1842,6 +1872,19 @@ Examples:
     jb.add_argument("--cmd", help="Test command, if APEX can't find one")
     jb.add_argument("--model", default="auto")
     jb.set_defaults(func=cmd_job)
+
+    ag = sub.add_parser("agent", help="Agent loop: reads, greps, edits, runs and tests until the task is done")
+    ag.add_argument("task", nargs="*")
+    ag.add_argument("--repo", default=".")
+    ag.add_argument("--level", choices=["ask", "edits", "auto", "full"],
+                    help="Permission level for this run (default: the repo's)")
+    ag.add_argument("--steps", type=int, help="Most actions before it stops (default 30)")
+    ag.add_argument("--cmd", help="Test command, if APEX can't find one")
+    ag.add_argument("--text", action="store_true", help="Use the text protocol even if the model takes tool calls")
+    ag.add_argument("--plan", action="store_true", help="Read-only: look around and report, change nothing")
+    ag.add_argument("--json", action="store_true")
+    ag.add_argument("--model", default="auto")
+    ag.set_defaults(func=cmd_agent)
 
     cd = sub.add_parser("code", help="Terminal mode: ask about this repo or say what to change (/help inside)")
     cd.add_argument("repo", nargs="?", default=".")
