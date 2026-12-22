@@ -17,7 +17,7 @@ def write_skill(folder: Path, name: str, description: str, body: str = "Do the t
                                 encoding="utf-8")
     for rel, text in (files or {}).items():
         (d / rel).parent.mkdir(parents=True, exist_ok=True)
-        (d / rel).write_text(text, encoding="utf-8")
+        (d / rel).write_text(text, encoding="utf-8", newline="\n")
     return d
 
 
