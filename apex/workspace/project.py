@@ -22,7 +22,7 @@ from typing import Any
 
 from apex import security
 
-NOTES_FILES = ("APEX.md", ".apex/notes.md")
+NOTES_FILES = ("APEX.md", "AGENTS.md", "CLAUDE.md", ".apex/notes.md")   # first one present is read
 MAX_NOTES_CHARS = 4000
 MAX_CHECKPOINTS = 20
 MAX_RUNS = 500

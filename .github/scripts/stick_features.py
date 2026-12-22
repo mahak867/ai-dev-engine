@@ -80,7 +80,14 @@ for name, args, want in checks:
     failed += not ok
     print(f"{'PASS' if ok else 'FAIL'}  {name}")
     if not ok:
-        print("      exit", code, "\n      " + "\n      ".join(out.strip().splitlines()[-8:]))
+        lines = out.strip().splitlines()
+        said = [x for x in lines if any(w in x for w in ("Mode:", "model", "Model", "port"))][:10]
+        print("      exit", code, "\n      launcher: " + "\n      launcher: ".join(said))
+        print("      " + "\n      ".join(lines[-8:]))
+        log = stick / "data" / "logs" / "llama-server.log"
+        if log.exists():
+            tail = log.read_text(encoding="utf-8", errors="replace").splitlines()[-15:]
+            print("      llama-server.log: " + "\n      llama-server.log: ".join(tail))
 
 # the file job must not have moved anything without a yes
 moved = (work / "dl" / "receipts").exists()

@@ -59,8 +59,8 @@ def _as_png(p: Path, side: int = 1600) -> bytes:
         import io
 
         from PIL import Image
-        with Image.open(p) as im:
-            im = im.convert("RGB")
+        with Image.open(p) as src:
+            im = src.convert("RGB")
             im.thumbnail((side, side))
             buf = io.BytesIO()
             im.save(buf, "PNG", optimize=True)

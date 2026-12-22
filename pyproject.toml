@@ -51,10 +51,24 @@ computer = [
     "pyautogui>=0.9.54; sys_platform != 'win32'",   # Windows needs nothing: apex/computer/winput.py
     "uiautomation>=2.0.18; sys_platform == 'win32'",
 ]
+# Live co-pilot (`apex live`): fast screen frames, microphone, better voice detection (all optional;
+# APEX falls back to its built-in screenshot, typing only, and its own energy VAD)
+live = [
+    "mss>=9.0",                                      # MIT: screen frames everywhere
+    "dxcam>=0.0.5; sys_platform == 'win32'",         # MIT: DXGI frames on Windows
+    "sounddevice>=0.4.6",                            # MIT: the microphone
+    "silero-vad>=5.1",                               # MIT: voice activity detection
+]
 # Better file reading and deletes that go to the bin (each optional; APEX falls back without them)
 files = [
     "markitdown[docx,pptx,xlsx]>=0.1.2,<0.2",   # MIT: Word, PowerPoint, Excel and web pages as Markdown
     "send2trash>=1.8,<3",                      # BSD-3-Clause: deletes go to the Recycle Bin / Trash
+]
+# Specialists: APEX's own photo editing (video needs the ffmpeg program). Optional extras that
+# switch on more: rembg (backgrounds), faster-whisper (offline captions), cairosvg (SVG previews),
+# pywin32 (Photoshop on Windows). See docs/specialists.md.
+media = [
+    "pillow>=10.0",
 ]
 # Eval harness scorers
 eval = [

@@ -244,6 +244,9 @@ def test_desktop_hides_the_agents_for_screenshots(tmp_path, monkeypatch):
         def up(self, button="left"):
             pass
 
+    # not the real window in front: on Windows that has its own controls, and then no grid is made
+    monkeypatch.setattr(desktop, "_window_title", lambda: "Downloads")
+    monkeypatch.setattr(desktop, "_controls", lambda: [])
     d = desktop.Desktop(slow=0, workdir=tmp_path, overlay=FakeOverlay(), mouse=winput.Mouse(Backend()))
     snap = d.observe()
     assert log[:3] == ["hide", "shot", "show"] and snap["grid"]

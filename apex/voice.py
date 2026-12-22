@@ -133,3 +133,100 @@ def transcribe(data: bytes, language: str | None = None) -> dict:
         raise VoiceError("; ".join(errors))
     raise VoiceError("no speech model is available: add GROQ_API_KEY for online voice, or start APEX "
                      "from the USB stick (or set APEX_WHISPER_URL) for offline voice")
+
+
+# ── voice activity: when you start and stop talking (for barge-in while APEX works) ──
+FRAME_MS = 30
+
+
+def _rms(pcm: bytes) -> float:
+    import array
+    import math
+    a = array.array("h")
+    a.frombytes(pcm[: len(pcm) - len(pcm) % 2])
+    if not a:
+        return 0.0
+    return math.sqrt(sum(v * v for v in a) / len(a))
+
+
+class EnergyVAD:
+    """A small loudness-based detector that needs nothing installed.
+
+    It learns the room's noise floor, calls "start" after ``start_ms`` of sound clearly above it
+    and "end" after ``end_ms`` of quiet. Feed it 16 kHz mono int16 chunks; ``feed`` returns
+    "start", "end" or None. Silero VAD is better in a noisy room; ``make_vad`` picks it when installed.
+    """
+
+    def __init__(self, rate: int = 16000, ratio: float = 3.0, floor: float = 120.0,
+                 start_ms: int = 90, end_ms: int = 450) -> None:
+        self.rate, self.ratio, self.min_floor = rate, ratio, floor
+        self.noise = floor
+        self.start_ms, self.end_ms = start_ms, end_ms
+        self.talking = False
+        self._loud_ms = 0.0
+        self._quiet_ms = 0.0
+
+    def feed(self, pcm: bytes) -> str | None:
+        ms = 1000.0 * (len(pcm) // 2) / self.rate
+        level = _rms(pcm)
+        loud = level > max(self.min_floor, self.noise) * self.ratio
+        if not loud and not self.talking:          # learn the room only while nobody talks
+            self.noise = 0.95 * self.noise + 0.05 * max(level, 1.0)
+        if self.talking:
+            self._quiet_ms = 0.0 if loud else self._quiet_ms + ms
+            if self._quiet_ms >= self.end_ms:
+                self.talking, self._loud_ms, self._quiet_ms = False, 0.0, 0.0
+                return "end"
+            return None
+        self._loud_ms = self._loud_ms + ms if loud else 0.0
+        if self._loud_ms >= self.start_ms:
+            self.talking, self._quiet_ms = True, 0.0
+            return "start"
+        return None
+
+
+class SileroVAD:  # pragma: no cover - needs the optional silero-vad package
+    """Silero VAD (MIT) through its pip package's ONNX model: under 1 ms per 30 ms chunk on CPU."""
+
+    def __init__(self, rate: int = 16000, threshold: float = 0.5, end_ms: int = 450) -> None:
+        import torch  # type: ignore[import-not-found]
+        from silero_vad import load_silero_vad  # type: ignore[import-not-found]
+        self.torch, self.model = torch, load_silero_vad(onnx=True)
+        self.rate, self.threshold, self.end_ms = rate, threshold, end_ms
+        self.talking = False
+        self._buf = b""
+        self._quiet_ms = 0.0
+
+    def feed(self, pcm: bytes) -> str | None:
+        self._buf += pcm
+        win = 512 * 2 if self.rate == 16000 else 256 * 2       # the model's fixed window
+        event = None
+        while len(self._buf) >= win:
+            chunk, self._buf = self._buf[:win], self._buf[win:]
+            t = self.torch.frombuffer(bytearray(chunk), dtype=self.torch.int16).float() / 32768.0
+            p = float(self.model(t, self.rate).item())
+            ms = 1000.0 * (win // 2) / self.rate
+            if p >= self.threshold:
+                self._quiet_ms = 0.0
+                if not self.talking:
+                    self.talking, event = True, "start"
+            elif self.talking:
+                self._quiet_ms += ms
+                if self._quiet_ms >= self.end_ms:
+                    self.talking, event = False, "end"
+        return event
+
+
+def make_vad(rate: int = 16000, prefer: str = "auto"):
+    """Silero VAD when installed (``pip install silero-vad``), else ``EnergyVAD``."""
+    if prefer in ("auto", "silero"):
+        try:
+            return SileroVAD(rate)
+        except Exception:  # noqa: BLE001 - not installed: the built-in one
+            if prefer == "silero":
+                raise
+    return EnergyVAD(rate)
+
+
+def vad_name(vad) -> str:
+    return "Silero VAD" if type(vad).__name__ == "SileroVAD" else "energy VAD (built in)"

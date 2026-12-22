@@ -59,7 +59,7 @@ Rules: Be concise. Use real values, not placeholders. No TODO sections. Include 
             f"Plan:\n{context.get('plan','')}"
         )
         try:
-            readme = self.llm.complete(msgs, max_tokens=4096)
+            readme = self._complete(msgs, max_tokens=4096)
             return AgentResult(
                 agent=self.name, output=readme,
                 files={"README.md": readme}, duration=time.time()-t0

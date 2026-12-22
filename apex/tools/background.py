@@ -151,7 +151,7 @@ def cancel(root: str | os.PathLike, jid: str) -> bool:
     if status.get("state") not in ("queued", "running") or not status.get("pid"):
         return False
     try:
-        if os.name == "nt":
+        if sys.platform == "win32":
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(status["pid"])], capture_output=True, timeout=10)
         else:
             os.killpg(int(status["pid"]), 15)

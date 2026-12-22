@@ -822,6 +822,36 @@ def cmd_job(args: argparse.Namespace):
     sys.exit(0 if out.status in ("proposed", "applied", "planned") else 1)
 
 
+def cmd_agent(args: argparse.Namespace):
+    """apex agent "<task>": the agent loop (read, grep, edit, run, test) on this repo."""
+    from apex.workspace import loop
+    task = " ".join(args.task or [])
+    if not task:
+        print(f"  {red('Say what to do,')} e.g. apex agent \"make the failing test pass\"")
+        sys.exit(2)
+    root = Path(args.repo).resolve()
+    try:
+        out = loop.run_loop(task, root, model=args.model, level=args.level, max_steps=args.steps,
+                            test_command=args.cmd, native=False if args.text else None, read_only=args.plan,
+                            confirm=lambda q: _confirm_tty(q) == "yes", say=lambda m: print(f"  {muted(m)}"))
+    except ValueError as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    if args.json:
+        print(json.dumps(out.to_dict(), indent=2))
+    else:
+        if out.diff:
+            print(out.diff)
+        if out.summary:
+            print(f"  {out.summary}")
+        if out.tests == "failed" and out.test_output:
+            print(dim(out.test_output[-1500:]))
+        good = out.status in ("done", "tests_pass")
+        print(f"  {(green if good else amber)(out.note or out.status)}")
+        print(f"  {muted(f'{out.steps} steps, ~{out.tokens:,} tokens, {out.mode} protocol' + (f', {out.model}' if out.model else ''))}")
+    sys.exit(0 if out.status in ("done", "tests_pass") else 1)
+
+
 def cmd_code(args: argparse.Namespace):
     from apex.workspace import shell
     shell.run(args.repo, args.model, edit=_edit_contents)
@@ -1076,6 +1106,121 @@ def cmd_computer(args: argparse.Namespace):
         print("  Say what to do: apex computer \"rename the PDFs in Downloads by date\"")
         sys.exit(2)
     _run_computer(args, "desktop")
+
+
+# ── live co-pilot and tutor (apex/computer/live.py, tutor.py) ────────────────
+def cmd_live(args: argparse.Namespace):
+    """apex live: a voice-and-text co-pilot that watches the screen and works any app."""
+    from apex.computer import interrupt, live
+    from apex.computer.overlay import Overlay
+    from apex.desk.tutor_overlay import TutorOverlay
+    agents = Overlay(enabled=not args.no_agents)
+    hud = TutorOverlay(enabled=not args.no_agents)
+    try:
+        session = live.LiveSession(speed=args.speed, model=args.model, agents=agents, hud=hud,
+                                   max_steps=args.max_steps)
+    except (RuntimeError, ValueError) as e:
+        agents.close()
+        hud.close()
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    watch = interrupt.TakeoverWatch(session.control, session.desktop.mouse)
+    watch.start()
+    if not args.no_voice:
+        try:
+            def heard(i: interrupt.Intent) -> None:
+                session.out(f"  {'You'.ljust(10)} {i.text}  ({i.kind.replace('_', ' ')})")
+
+            barge = interrupt.BargeIn(session.control, running=lambda: session.running, on_text=heard)
+            barge.listen()
+            from apex import voice
+            session.voice = voice.vad_name(barge.vad)
+        except Exception as e:  # noqa: BLE001 - no microphone or sounddevice: text still works
+            print(f"  {muted('Voice is off (' + (str(e).splitlines()[0][:80] or type(e).__name__) + '); typing works.')}")
+    how = (f"({session.speed} speed; type or talk: a task, a correction, stop; "
+           "move the mouse to pause, Esc twice to stop, quit to end)")
+    print(f"  {bold('APEX live')} {muted(how)}")
+    try:
+        session.loop(live.stdin_lines(), " ".join(args.task))
+    except KeyboardInterrupt:
+        session.stop()
+        print(f"\n  {muted('Stopped.')}")
+    finally:
+        session.desktop.close()
+        agents.close()
+        hud.close()
+
+
+def cmd_tutor(args: argparse.Namespace):
+    """apex tutor "how do I ...": draws the steps on screen; never clicks."""
+    import queue as _queue
+
+    from apex.computer import tutor
+    from apex.computer.capture import Watcher, best_source
+    from apex.computer.desktop import Desktop
+    from apex.desk.tutor_overlay import TutorOverlay
+    question = " ".join(args.question).strip()
+    if not question:
+        print("  Ask how to do something: apex tutor \"how do I export as PNG in GIMP?\"")
+        sys.exit(2)
+    hud = TutorOverlay()
+    try:
+        eyes = Desktop(slow=0)               # used only to look: the Tutor holds no mouse
+    except RuntimeError:
+        eyes = None
+
+    def look() -> dict:
+        if eyes is None:
+            return {}
+        if not sys.platform.startswith("win"):           # elsewhere the layer is a picture: keep it out of the look
+            hud.send({"type": "hide"})
+            import time as _t
+            _t.sleep(0.25)
+        try:
+            return eyes.observe()
+        finally:
+            if not sys.platform.startswith("win"):
+                hud.send({"type": "show"})
+
+    snap = look()
+    print(f"  {muted('Reading ' + (snap.get('window') or 'the screen') + '...')}")
+    steps = tutor.plan(question, snap, args.model)
+    if not steps:
+        print(f"  {red('The Tutor had no steps for that.')}")
+        hud.close()
+        sys.exit(1)
+    print(tutor.lesson_text(steps))
+    lines: _queue.Queue = _queue.Queue()
+    if sys.stdin.isatty() or os.environ.get("APEX_DESK") == "1":
+        import threading as _th
+
+        def _read() -> None:
+            for raw in sys.stdin:
+                w = raw.strip().lower()
+                lines.put("back" if w in ("b", "back") else "done" if w in ("q", "quit", "done") else "next")
+            lines.put("done")
+
+        _th.Thread(target=_read, daemon=True).start()
+
+    def next_event(wait: float):
+        try:
+            return hud.events.get_nowait().get("type")
+        except _queue.Empty:
+            pass
+        try:
+            return lines.get(timeout=wait)
+        except _queue.Empty:
+            return None
+
+    print(f"  {muted('Next / Back on the panel, or Enter = next, b = back, q = done.')}")
+    t = tutor.Tutor(steps, hud, look=look, watcher=Watcher(best_source()) if args.auto else None,
+                    ground=tutor.vision_ground(snap, args.model))
+    try:
+        t.run(next_event, auto=args.auto)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        hud.close()
 
 
 def cmd_tools(args: argparse.Namespace):
@@ -1492,19 +1637,24 @@ def cmd_notes(args: argparse.Namespace):
 
 
 def cmd_skills(args: argparse.Namespace):
-    """Agent Skills (SKILL.md folders): list, show, match, add, remove, run."""
+    """Agent Skills (SKILL.md folders): list, show, match, add, remove, run, catalogue, import, use."""
     from apex import skills
     root = Path(args.repo).resolve()
     words = list(args.text or [])
-    if args.action in ("add", "remove", "run"):
+    if args.action in ("add", "remove", "run", "import"):
         return _skills_change(args, words, root)
+    if args.action == "catalogue":
+        return _skills_catalogue(args)
+    if args.action == "use":
+        return _skills_use(args, words, root)
     found = skills.discover(root)
     if args.action == "list":
         for s in found.values():
             extra = f", {len(s.files)} file(s)" if s.files else ""
+            extra += "" if s.model_invocable else ", /name only"
             print(f"  {bold(s.name):<28} {muted(s.source + ', for ' + ', '.join(s.agents) + extra)}")
             print(f"      {s.description[:110]}")
-        print(f"  {muted('Add one: apex skills add https://github.com/<owner>/<repo>/tree/<branch>/<folder>  (or a folder)')}")
+        print(f"  {muted('Add one: apex skills add <name from apex skills catalogue | github link | folder>')}")
         print(f"  {muted('Yours live in ' + str(skills.personal_dir()) + '; a repo can add its own in .apex/skills')}")
     elif args.action == "show":
         one = found.get(words[0] if words else "")
@@ -1518,12 +1668,24 @@ def cmd_skills(args: argparse.Namespace):
                 print(f"  {red(str(e))}")
                 sys.exit(2)
             return
-        print(f"  {bold(one.name)} ({one.source}) {muted(str(one.path))}\n  {one.description}\n")
+        print(f"  {bold(one.name)} ({one.source}) {muted(str(one.path))}\n  {one.description}")
+        side = one.sidecar()
+        lic = side.get("licence") or one.licence
+        if lic:
+            print(f"  {muted('Licence: ' + lic)}")
+        if side.get("credit"):
+            print(f"  {muted('Credit: ' + side['credit'])}")
+        if one.allowed_tools:
+            print(f"  {muted('allowed-tools: ' + ' '.join(one.allowed_tools) + ' (APEX still asks before running anything)')}")
+        for w in one.warnings:
+            print(f"  {muted('Note: ' + w)}")
+        print()
         print(one.body)
         if one.files:
-            print(f"\n  {muted('Files, read when its instructions name them: ' + ', '.join(one.files))}")
+            shown = ", ".join(one.files[:40]) + (f", and {len(one.files) - 40} more" if len(one.files) > 40 else "")
+            print(f"\n  {muted('Files, read on demand: ' + shown)}")
         if one.scripts:
-            print(f"  {muted('Scripts run only when you run one: apex skills run ' + one.name + ' <script>')}")
+            print(f"  {muted('Scripts run only with your yes: apex skills run ' + one.name + ' <script>')}")
     else:
         task = " ".join(words)
         picked = skills.for_agents(task, root)
@@ -1553,6 +1715,25 @@ def _skills_change(args: argparse.Namespace, words: list[str], root: Path) -> No
             finally:
                 staged.cleanup()
             print(f"  {green('Added')} {staged.skill.name} to {where}. The agents use it when a task fits its description.")
+        elif args.action == "import":
+            folders = install.importable(words[0] if words else None)
+            if not folders:
+                print(f"  No skills in {words[0] if words else skills.claude_dir()}.")
+                return
+            added = 0
+            for folder in folders:
+                staged = install.stage(str(folder))
+                try:
+                    print("\n".join("  " + line for line in install.preview(staged, lines=8).splitlines()))
+                    verb = "Replace your" if staged.replaces else "Import"
+                    if not (args.yes or _yes(f"{verb} skill {staged.skill.name} into {skills.personal_dir()}?")):
+                        print("  Skipped.")
+                        continue
+                    install.install(staged)
+                    added += 1
+                finally:
+                    staged.cleanup()
+            print(f"  {green('Imported')} {added} skill(s) into {skills.personal_dir()}.")
         elif args.action == "remove":
             name = words[0] if words else ""
             if not name:
@@ -1578,6 +1759,50 @@ def _skills_change(args: argparse.Namespace, words: list[str], root: Path) -> No
     except (ValueError, OSError) as e:
         print(f"  {red(str(e))}")
         sys.exit(2)
+
+
+def _skills_catalogue(args: argparse.Namespace) -> None:
+    from apex import skills
+    from apex.skills import catalogue
+    have = skills.discover(Path(args.repo).resolve())
+    if getattr(args, "json", False):
+        print(json.dumps([dict(e.to_dict(), installed=e.name in have) for e in catalogue.entries()], indent=2))
+        return
+    for e in catalogue.entries():
+        mark = green(" (added)") if e.name in have else ""
+        print(f"  {bold(e.name):<32} {muted(e.licence + ', ' + e.repo + '/' + e.path)}{mark}")
+        print(f"      {e.purpose}")
+        if e.credit:
+            print(f"      {muted('Credit: ' + e.credit)}")
+    print(f"  {muted('Add one: apex skills add <name>. You see its SKILL.md and licence first; nothing runs.')}")
+
+
+def _skills_use(args: argparse.Namespace, words: list[str], root: Path) -> None:
+    """Activate one skill and answer with it; its files are read and its scripts run (with a yes)
+    when the model asks."""
+    from apex import skills
+    from apex.ai.provider import LLMProvider
+    from apex.skills import activate
+    if not words:
+        print(f"  {red('Use: apex skills use <name> [what you want]')}")
+        sys.exit(2)
+    known = skills.discover(root)
+    one = known.get(words[0].lstrip("/$"))
+    if not one:
+        print(f"  {red('No skill called ' + words[0] + '. See: apex skills list')}")
+        sys.exit(2)
+    request = " ".join(words[1:])
+    confirm = _yes_long            # every command and script a skill wants to run asks, --yes or not
+    system = ("You are APEX, a careful assistant. A skill is active below; follow it for the user's request. "
+              + skills.PROTOCOL + "\n\n" + activate.activation_text(one, request, confirm=confirm))
+    msgs = [{"role": "system", "content": system},
+            {"role": "user", "content": request or f"Use the {one.name} skill."}]
+    llm = LLMProvider(getattr(args, "model", None) or "auto")
+    reply = llm.complete(msgs, max_tokens=4096)
+    reply = activate.resolve(msgs, reply, lambda m: llm.complete(m, max_tokens=4096), known.get,
+                             confirm=confirm,
+                             on_request=lambda a, r: print(f"  {muted(a + ': ' + r)}"))
+    print(reply.rstrip())
 
 
 def _yes_long(question: str) -> bool:
@@ -1849,6 +2074,9 @@ Examples:
     tr.add_argument("file")
     tr.add_argument("--language", help="Language code like en or hi (default: detect)")
     tr.set_defaults(func=cmd_transcribe)
+    # specialists: apex specialists | make | media-edit (apex edit FILE "...") | assets
+    from apex.specialists import cli_commands as _specialist_cli
+    _specialist_cli.add_parsers(sub)
     so = sub.add_parser("solve", help="Solve a coding question on screen, in a picture or in text: write, test and fix")
     so.add_argument("text", nargs="*", help="the problem as text (leave out to read it off the screen)")
     so.add_argument("--file", help="a screenshot or photo of the problem, or a .txt/.md file with it")
@@ -1923,6 +2151,19 @@ Examples:
     jb.add_argument("--model", default="auto")
     jb.set_defaults(func=cmd_job)
 
+    ag = sub.add_parser("agent", help="Agent loop: reads, greps, edits, runs and tests until the task is done")
+    ag.add_argument("task", nargs="*")
+    ag.add_argument("--repo", default=".")
+    ag.add_argument("--level", choices=["ask", "edits", "auto", "full"],
+                    help="Permission level for this run (default: the repo's)")
+    ag.add_argument("--steps", type=int, help="Most actions before it stops (default 30)")
+    ag.add_argument("--cmd", help="Test command, if APEX can't find one")
+    ag.add_argument("--text", action="store_true", help="Use the text protocol even if the model takes tool calls")
+    ag.add_argument("--plan", action="store_true", help="Read-only: look around and report, change nothing")
+    ag.add_argument("--json", action="store_true")
+    ag.add_argument("--model", default="auto")
+    ag.set_defaults(func=cmd_agent)
+
     cd = sub.add_parser("code", help="Terminal mode: ask about this repo or say what to change (/help inside)")
     cd.add_argument("repo", nargs="?", default=".")
     cd.add_argument("--model", default="auto")
@@ -1955,6 +2196,22 @@ Examples:
     cu.add_argument("--model", default="auto")
     cu.add_argument("--screen", action="store_true", help="Always use the mouse and keyboard, even for file jobs")
     cu.set_defaults(func=cmd_computer)
+
+    lv = sub.add_parser("live", help="Live co-pilot: talk or type while APEX works any app (pause, correct, stop)")
+    lv.add_argument("task", nargs="*", help="Optional first task")
+    lv.add_argument("--speed", default="default", choices=["slow", "default", "fastest"],
+                    help="slow = watch the cursor glide; fastest = UI Automation actions and batches")
+    lv.add_argument("--no-voice", action="store_true", help="Typing only (no microphone)")
+    lv.add_argument("--no-agents", action="store_true", help="No agents dock or status pill")
+    lv.add_argument("--max-steps", type=int, default=40)
+    lv.add_argument("--model", default="auto")
+    lv.set_defaults(func=cmd_live)
+
+    tu = sub.add_parser("tutor", help="Show me how: circles and callouts on screen, APEX never clicks")
+    tu.add_argument("question", nargs="*")
+    tu.add_argument("--auto", action="store_true", help="Move on when the circled spot changes after your click")
+    tu.add_argument("--model", default="auto")
+    tu.set_defaults(func=cmd_tutor)
 
     tl = sub.add_parser("tools", help="MCP servers the agents can call (list, catalogue, add, remove, call, run)")
     tl.add_argument("action", choices=["list", "catalogue", "add", "remove", "call", "run"], nargs="?", default="list")
@@ -2034,11 +2291,16 @@ Examples:
 
     sk = sub.add_parser("skills", help="Agent Skills (SKILL.md folders, as in Claude Code): list, show, match, "
                                        "add, remove, run")
-    sk.add_argument("action", choices=["list", "show", "match", "add", "remove", "run"], nargs="?", default="list")
+    sk.add_argument("action", choices=["list", "show", "match", "add", "remove", "run", "catalogue", "import",
+                                       "use"], nargs="?", default="list")
     sk.add_argument("text", nargs="*", help="show: a skill's name [and one of its files]; match: a task; "
-                                            "add: a GitHub link or folder; remove: a name; run: skill script [args]")
+                                            "add: a catalogue name, GitHub link or folder; remove: a name; "
+                                            "run: skill script [args]; import: a folder of skills (default "
+                                            "~/.claude/skills); use: skill [request]")
     sk.add_argument("--repo", default=".")
-    sk.add_argument("--yes", action="store_true", help="add/remove: you've seen it; don't ask")
+    sk.add_argument("--yes", action="store_true", help="add/remove/import: you've seen it; don't ask")
+    sk.add_argument("--json", action="store_true", help="catalogue: as JSON")
+    sk.add_argument("--model", default="", help="use: the model to answer with")
     sk.set_defaults(func=cmd_skills)
 
     rm = sub.add_parser("map", help="Show the repository map: each file's classes and functions, most used first")
@@ -2124,6 +2386,8 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] in passthrough:
         sys.exit(_lazy(*passthrough[sys.argv[1]]).main(sys.argv[2:]))
     parser = _build_parser()
+    from apex.specialists.cli_commands import media_edit_argv  # `apex edit photo.jpg "..."`: a media edit
+    sys.argv = media_edit_argv(sys.argv)
     args   = parser.parse_args()
     if not args.command:
         if sys.stdin.isatty() and sys.stdout.isatty() and os.environ.get("APEX_NO_SHELL") != "1":

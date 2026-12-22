@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 import pytest
@@ -179,3 +180,36 @@ def test_no_color_turns_colour_off(monkeypatch):
     assert cli.red("x") != "x"
     monkeypatch.setenv("NO_COLOR", "1")
     assert cli.red("x") == "x" and cli.dim("y") == "y"
+
+
+def test_known_folder_follows_windows_when_it_moved_downloads(tmp_path, monkeypatch):
+    real = tmp_path / "me"
+    moved = tmp_path / "OneDrive - Company" / "Downloads"
+    stale = real / "OneDrive" / "Downloads"           # an old copy that is not the real one
+    for d in (moved, stale):
+        d.mkdir(parents=True)
+    shell = {"profile": real, "downloads": moved}
+    monkeypatch.setattr(files, "_shell_folder", lambda low: shell.get(low))
+    assert files.known_folder("downloads", home=real) == moved
+    assert files.known_folder("my downloads", home=real) == moved
+    assert files.known_folder("desktop", home=real) == real / "Desktop"     # shell has no answer: the guess
+
+
+def test_known_folder_keeps_the_guess_for_another_home(tmp_path, monkeypatch):
+    real, other = tmp_path / "me", tmp_path / "test-home"
+    (other / "OneDrive" / "Downloads").mkdir(parents=True)
+    (tmp_path / "elsewhere").mkdir()
+    shell = {"profile": real, "downloads": tmp_path / "elsewhere"}
+    monkeypatch.setattr(files, "_shell_folder", lambda low: shell.get(low))
+    assert files.known_folder("downloads", home=other) == other / "OneDrive" / "Downloads"
+    monkeypatch.setattr(files, "_shell_folder", lambda low: None)       # not Windows, or the shell failed
+    assert files.known_folder("downloads", home=real) == real / "Downloads"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="asks the Windows shell")
+def test_the_windows_shell_knows_downloads(monkeypatch):
+    real = files._shell_folder("profile")
+    assert real is not None and real.is_dir()
+    monkeypatch.setenv("USERPROFILE", str(real))       # the test run points it at a temp folder
+    got = files._shell_folder("downloads")
+    assert got is not None and got.is_dir()
