@@ -1171,6 +1171,9 @@ def _tools_flags(args: argparse.Namespace) -> None:
 
 
 def _yes(question: str) -> bool:
+    desk = _desk_question("confirm", question)       # started from the desk: its Yes and No buttons
+    if desk is not None:
+        return desk.lower() == "yes"
     if not sys.stdin.isatty():
         return False
     return _read(f"  {question} [y/N] ").strip().lower() in ("y", "yes")
@@ -1500,6 +1503,13 @@ def _skills_change(args: argparse.Namespace, words: list[str], root: Path) -> No
         sys.exit(2)
 
 
+def _yes_or_piped(question: str) -> bool:
+    """As ``_yes``, but a ``y`` piped in (``echo y | apex git push``) counts too."""
+    if sys.stdin.isatty() or os.environ.get("APEX_DESK") == "1":
+        return _yes(question)
+    return _read(f"  {question} [y/N] ").strip().lower() in ("y", "yes")
+
+
 def _yes_long(question: str) -> bool:
     """A yes for a question with a preview above it (a script to run): the preview, then [y/N]."""
     *preview, last = question.rstrip().splitlines() or [""]
@@ -1533,13 +1543,13 @@ def cmd_git(args: argparse.Namespace):
             print(f"  Committed {res['sha']}: {res['message'].splitlines()[0]}" if res["committed"] else f"  {res['note']}")
         elif args.action == "push":
             name = gitops.branch(root)
-            if _read(f"  Push {name} to origin? [y/N] ").strip().lower() not in ("y", "yes"):
+            if not _yes_or_piped(f"Push {name} to origin?"):
                 print("  Not pushed.")
                 return
             print(f"  Pushed {gitops.push(root, name)}.")
         elif args.action == "pr":
             name = gitops.branch(root)
-            if _read(f"  Open a draft pull request for {name}? [y/N] ").strip().lower() not in ("y", "yes"):
+            if not _yes_or_piped(f"Open a draft pull request for {name}?"):
                 print("  No pull request opened.")
                 return
             print(f"  {gitops.open_pr(root, args.title or name.replace('apex/', '').replace('-', ' '))}")
