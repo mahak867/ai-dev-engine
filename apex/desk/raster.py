@@ -21,6 +21,7 @@ ICONS: dict[str, tuple[Stroke, ...]] = {
     "down": ((4, 6.2, 8, 10.2), (8, 10.2, 12, 6.2)),
     "fold": ((4, 9.8, 8, 5.8), (8, 5.8, 12, 9.8)),
     "minus": ((4, 8, 12, 8),),
+    "next": ((6.2, 4, 10.2, 8), (10.2, 8, 6.2, 12)),
 }
 
 
@@ -133,6 +134,32 @@ def draw(cv: Any, x: float, y: float, rows: Sequence[Sequence[str]], tag: str = 
     held = cv.__dict__.setdefault("apex_held", {})
     held[(x, y, tag)] = img
     cv.create_image(x, y, image=img, anchor="nw", tags=tag or ())
+
+
+def bar(cv: Any, w: int, h: int, r: float, fill: str, bg: str, outline: str = "", line: int = 1) -> None:  # pragma: no cover
+    """A rounded rectangle as wide as you like on the whole canvas: two small ends and plain boxes between."""
+    end = math.ceil(r) + line + 1
+    rows = round_rect(2 * end + 1, h, r, fill, bg, outline, line)
+    draw(cv, 0, 0, tuple(row[:end] for row in rows))
+    draw(cv, w - end, 0, tuple(row[-end:] for row in rows))
+    cv.create_rectangle(end, 0, w - end, h, fill=outline or fill, width=0)
+    if outline:
+        cv.create_rectangle(end, line, w - end, h - line, fill=fill, width=0)
+
+
+def round_frame(frame: Any, fill: str, bg: str, outline: str, r: int, line: int = 1) -> None:  # pragma: no cover
+    """Give a plain Tk ``Frame`` a hairline and round corners: a small image sits in each corner, so what's
+    inside needs ``r`` px of padding there."""
+    import tkinter as tk
+    frame.configure(bg=fill, highlightthickness=line, highlightbackground=outline, highlightcolor=outline)
+    rows = round_rect(2 * r + 2, 2 * r + 2, r, fill, bg, outline, line)
+    top, low = rows[:r], rows[-r:]
+    for part, x, y, anchor in ((tuple(q[:r] for q in top), 0, 0, "nw"), (tuple(q[-r:] for q in top), 1, 0, "ne"),
+                               (tuple(q[:r] for q in low), 0, 1, "sw"), (tuple(q[-r:] for q in low), 1, 1, "se")):
+        img = image(frame, part)
+        corner = tk.Label(frame, image=img, bd=0, highlightthickness=0, padx=0, pady=0)
+        corner.image = img              # type: ignore[attr-defined]  # Tk doesn't keep images alive
+        corner.place(relx=x, rely=y, anchor=anchor, bordermode="outside")  # type: ignore[arg-type]
 
 
 def corners(widget: Any, rows: tuple[tuple[str, ...], ...], foot: tuple[tuple[str, ...], ...]) -> tuple[Any, ...]:  # pragma: no cover

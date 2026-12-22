@@ -58,6 +58,7 @@ TONE = {"muted": INK2, "bad": NEG, "good": POS}
 SUGGEST = (("Sort my Downloads folder into folders by type", "fill"),
            ("@coder write a script that renames photos by the date taken", "fill"),
            ("See everything the bar can do", route.HELP))
+IDLE, IDLE_HINT = "Ready", "When the agents work, each step they take shows up here."
 CHAT_MODES = ("research", "files", "explain", "tool")       # jobs whose output is the answer
 ONLINE_MENU = "Online version address…"                   # in More; prefs.ONLINE_HOW_TO sends people there
 
@@ -207,9 +208,8 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.net_pill.pack(side="left", padx=pad(0, 8))
         self.perm_pill = Chip(self, top, "", self._cycle_perm)
         self.perm_pill.pack(side="left")
-        self._quiet(top, "Dock only", self._to_dock).pack(side="right")
         self.more_b = self._quiet(top, "More", self._more_menu)
-        self.more_b.pack(side="right", padx=pad(0, 4))         # Dashboard and Online version are its first two
+        self.more_b.pack(side="right")         # Dashboard and Online version are its first two
         tk.Frame(pane, bg=LINE, height=1).pack(side="top", fill="x")
 
         self.banner = tk.Frame(pane, bg=CARD)
@@ -220,6 +220,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.banner_label.pack(side="left", pady=px(8))
         self._quiet(self.banner, "Not now", self._dismiss_offer).pack(side="right", padx=pad(0, 8))
         self._quiet(self.banner, "Switch to offline", lambda: self._set_mode("offline")).pack(side="right")
+        raster.round_frame(self.banner, CARD, PAGE, theme.EDGE, px(theme.R_CARD))
 
         cols = tk.Frame(pane, bg=PAGE)
         cols.pack(side="top", fill="both", expand=True, padx=pad(16, 8), pady=pad(12, 10))
@@ -227,26 +228,24 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         left = tk.Frame(cols, bg=PAGE, width=px(LEFT_W - 40))
         left.pack(side="left", fill="y")
         left.pack_propagate(False)
-        tk.Label(left, text="What APEX is doing", bg=PAGE, fg=INK2, font=self.p_meta, anchor="w").pack(
+        tk.Label(left, text="What APEX is doing", bg=PAGE, fg=INK2, font=self.p_meta, anchor="w", bd=0, padx=0).pack(
             side="top", fill="x")
-        self.now = tk.Label(left, text="Nothing yet", bg=PAGE, fg=INK, font=self.p_semi, anchor="w",
+        self.now = tk.Label(left, text=IDLE, bg=PAGE, fg=INK, font=self.p_semi, anchor="w", bd=0, padx=0,
                             justify="left", wraplength=px(LEFT_W - 48))
         self.now.pack(side="top", fill="x", pady=pad(4, 8))
         lfoot = tk.Frame(left, bg=PAGE)
         lfoot.pack(side="bottom", fill="x")
         self.undo_b = self._quiet(lfoot, "Undo file job", self._undo)
-        self.undo_b.pack(side="left", padx=pad(0, 4))
         self.folder_b = self._quiet(lfoot, "Open folder", self._open_folder)
-        self.folder_b.pack(side="left")
         self.act = tk.Text(left, bg=PAGE, fg=INK2, relief="flat", font=self.p_meta, wrap="word", highlightthickness=0,
                            bd=0, padx=0, pady=0, width=1, height=1, cursor="arrow", spacing1=px(2), spacing3=px(4),
                            selectbackground=VIOLET, selectforeground=INK, insertwidth=0)
         self.act.pack(side="top", fill="both", expand=True)
-        self.act.configure(state="disabled")
-        gutter = self.tkfont.Font(root=root, font=self.p_mono).measure("00:00:00") + px(10)
+        gutter = self.tkfont.Font(root=root, font=self.p_mono).measure("00:00") + px(10)
         self.act.tag_configure("row", lmargin2=gutter)
         self.act.tag_configure("time", font=self.p_mono, foreground=INK3)
         self.act.tag_configure("who", foreground=INK)
+        self._idle_hint()
         tk.Frame(cols, bg=LINE, width=1).pack(side="left", fill="y", padx=px(16))
 
         right = tk.Frame(cols, bg=PAGE)
@@ -260,6 +259,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.ask_label.pack(side="top", fill="x", padx=px(12), pady=pad(12, 8))
         self.ask_row = tk.Frame(self.ask, bg=CARD)
         self.ask_row.pack(side="top", fill="x", padx=px(8), pady=pad(0, 10))
+        raster.round_frame(self.ask, CARD, PAGE, theme.RAISED_HOT, px(theme.R_CARD))
         self.box = box = tk.Frame(right, bg=PAGE)
         box.pack(side="top", fill="both", expand=True)
         self.out = tk.Text(box, bg=PAGE, fg=INK, relief="flat", font=self.p_body, wrap="word", bd=0,
@@ -270,9 +270,9 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.out.configure(yscrollcommand=self.sb.set, state="disabled")
         self.out.pack(side="left", fill="both", expand=True)
         o = self.out
-        o.tag_configure("who", font=self.p_meta, foreground=INK2, spacing1=px(20), spacing3=px(4))
+        o.tag_configure("who", font=self.p_semi_meta, foreground=INK, spacing1=px(20), spacing3=px(4))
         o.tag_configure("first", spacing1=0)
-        o.tag_configure("stamp", foreground=INK3)
+        o.tag_configure("stamp", font=self.p_meta, foreground=INK3)
         o.tag_configure("you", background=CARD, lmargin1=px(12), lmargin2=px(12), rmargin=px(12), spacing1=px(8),
                         spacing3=px(8))
         try:                                    # Tk 8.6.6+: the card's colour runs into its margins too
@@ -284,9 +284,6 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             o.tag_configure(f"note_{tone}", foreground=col)
         o.tag_configure("muted", foreground=INK2)
         o.tag_configure("sep", font=(ui_f, -2), spacing1=0, spacing3=0)
-        o.tag_configure("empty", foreground=INK2, spacing1=px(8), spacing3=px(12))
-        o.tag_configure("suggest", foreground=INK, spacing1=px(8), spacing3=px(8))
-        o.tag_configure("gap", font=(ui_f, -px(6)))
         o.tag_raise("first")
         o.tag_raise("sel")
         self.mdv = md.View(o, pf, LOOK, reduce_motion=lambda: glass.reduce_motion(self.prefs))
@@ -295,10 +292,19 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         for ev in ("<MouseWheel>", "<Button-4>", "<Button-5>", "<B1-Motion>"):
             o.bind(ev, lambda e: self._scrolled(), add="+")
         o.bind("<Configure>", lambda ev: self.mdv.resize(self.mdv.width()))
+        self.empty = tk.Frame(box, bg=PAGE)
+        for text, font, ink, gap in (("What should APEX do?", (semi[0], -px(17), semi[1]), INK, 4),
+                                     ("Ask about your code, or say it in your own words. Try one of these:",
+                                      self.p_meta, INK2, 16)):
+            tk.Label(self.empty, text=text, bg=PAGE, fg=ink, font=font, anchor="w", bd=0, padx=px(4)).pack(
+                side="top", fill="x", pady=pad(0, gap))
+        for label, act in SUGGEST:
+            Row(self, self.empty, label, lambda w=label, a=act: self._suggest(w, a)).pack(
+                side="top", fill="x", padx=pad(4, 12), pady=pad(0, 8))
         self.new_b = self._quiet(box, "New messages", self._to_end, kind="raised")
         self.stop_b = self._quiet(foot, "Stop", self._stop, kind="danger")
-        for b in (self.stop_b, self._quiet(foot, "Copy", self._copy), self._quiet(foot, "New chat", self._clear)):
-            b.pack(side="left", padx=pad(0, 4))
+        self.copy_b, self.clear_b = self._quiet(foot, "Copy chat", self._copy), self._quiet(foot, "New chat", self._clear)
+        tk.Frame(foot, bg=PAGE, height=px(theme.CONTROL_H)).pack(side="left")      # the row keeps its height
         self.status = tk.Label(foot, text="", bg=PAGE, fg=INK3, font=self.p_meta)
         self.status.pack(side="right", padx=pad(0, 8))
         self.streams: dict[str, md.Stream] = {}       # messages being written, by their end mark
@@ -309,6 +315,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.chat_stopped = self.chat_failed = self.team_stopped = False
         self.n_msg = 0
         self.t0 = 0.0
+        self.act_idle = True
         self.empty_on = False
         self._set_buttons()
         self._show_prefs()
@@ -656,6 +663,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
     def _show_prefs(self) -> None:
         mode, perm = self.prefs["mode"], self.prefs["permission"]
         what = prefs.ROLE_WORD[prefs.role(self.prefs, self.net_state)]
+        what = what[:1].upper() + what[1:]
         net_note = "" if mode == "offline" or self.net_state in ("online", "checking") else f" ({NET_WORD[self.net_state]})"
         dot = theme.ACCENT_INK if mode == "offline" else {"online": POS, "weak": AMBER, "offline": NEG}.get(self.net_state, INK3)
         self.net_pill.configure(text=f"{what}{net_note}", dot=dot)
@@ -1017,9 +1025,14 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
 
     def _set_buttons(self) -> None:
         running = (self.job is not None and self.job.running) or self.chat.busy or self.team.busy
-        self.stop_b.configure(state="normal" if running else "disabled")
-        self.folder_b.configure(state="normal" if self.folder else "disabled")
-        self.undo_b.configure(state="normal" if self.undo_job else "disabled")
+        said = bool(self.log)
+        for row in (((self.stop_b, running), (self.copy_b, said), (self.clear_b, said)),
+                    ((self.undo_b, self.undo_job), (self.folder_b, self.folder))):
+            for b, _ in row:                    # a button shows when it can do something, always in this order
+                b.pack_forget()
+            for b, useful in row:
+                if useful:
+                    b.pack(side="left", padx=pad(0, 4))
         self._paint_go()
 
     def _open_folder(self) -> None:
@@ -1048,7 +1061,8 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             t.configure(state="normal")
             t.delete("1.0", "end")
             t.configure(state="disabled")
-        self.now.configure(text="Nothing yet")
+        self.now.configure(text=IDLE)
+        self._idle_hint()
         if not self._busy_now():
             self.status.configure(text="")      # "Copied as Markdown" belonged to the old chat
         self.new_b.place_forget()
@@ -1058,7 +1072,10 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
     def _activity(self, agent: str, text: str) -> None:
         a = self.act
         a.configure(state="normal")
-        a.insert("end", time.strftime("%H:%M:%S"), ("time", "row"))
+        if self.act_idle:
+            a.delete("1.0", "end")
+            self.act_idle = False
+        a.insert("end", time.strftime("%H:%M"), ("time", "row"))
         a.insert("end", "  ", ("row",))
         if agent:
             a.image_create("end", image=self._dot(AMBER if agent == "System" else AGENT_COL.get(agent, INK3)),
@@ -1068,6 +1085,18 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         a.insert("end", text + "\n", ("row",))
         a.configure(state="disabled")
         a.see("end")
+
+    def _idle_hint(self) -> None:
+        """The activity column before anything ran: what it's for, instead of a blank column."""
+        a = self.act
+        a.configure(state="normal")
+        a.delete("1.0", "end")
+        a.insert("end", IDLE_HINT, ("time",))
+        a.tag_add("hint", "1.0", "end")
+        a.tag_configure("hint", font=self.p_meta, foreground=INK3)
+        a.tag_raise("hint")
+        a.configure(state="disabled")
+        self.act_idle = True
 
     def _dot(self, colour: str, bg: str = PAGE) -> Any:
         """An 8 px anti-aliased dot in an agent's colour (an image, so it sits in a line of text)."""
@@ -1121,7 +1150,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
                 o.image_create("end", image=self._dot(colour), align="center")
                 for tag in tags:
                     o.tag_add(tag, "end-2c")
-                o.insert("end", " ", tags)
+                o.insert("end", "  ", tags)
             o.insert("end", who, tags)
             o.insert("end", "  " + time.strftime("%H:%M"), (*tags, "stamp"))
             o.insert("end", "\n", tags)
@@ -1135,6 +1164,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         """An APEX or agent message that fills in as it streams (rendered as Markdown)."""
         stream = md.Stream(self.mdv, self._author(who, colour=colour, mark=mark), extra=extra, pre_indent=pre)
         self.log.append((who, stream))
+        self._set_buttons()
         return stream
 
     def _end_stream(self, stream: md.Stream | None) -> None:
@@ -1167,6 +1197,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         with self._writing() as o:
             o.insert(end, text + "\n", ("you",))
         self.log.append(("You", text))
+        self._set_buttons()
 
     def _say_apex(self, text: str, tag: str = "") -> None:
         """A message from APEX: Markdown; ``muted``/``bad``/``good`` one-liners are status notes, ``code`` a block."""
@@ -1193,39 +1224,17 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             first = ("first",) if o.index("end-1c") == "1.0" else ()
             o.insert("end", text.strip() + "\n", ("note", f"note_{tone}", *first))
         self.log.append(("APEX", text.strip()))
+        self._set_buttons()
 
     def _empty_state(self) -> None:
-        o = self.out
-        o.configure(state="normal")
-        o.insert("end", "Ask about your code, or tell APEX what to do\n", ("empty", "first"))
-        for i, (label, act) in enumerate(SUGGEST):
-            tag = f"suggest{i}"
-            o.insert("end", label + "\n", ("suggest", tag))
-            o.insert("end", "\n", ("gap",))
-            o.tag_configure(tag, lmargin1=px(12), lmargin2=px(12), rmargin=px(12), background=CARD)
-            with contextlib.suppress(self.tk.TclError):
-                o.tag_configure(tag, lmargincolor=CARD)
-            o.tag_bind(tag, "<Button-1>", lambda ev, w=label, a=act: self._suggest(w, a))
-            o.tag_bind(tag, "<Enter>", lambda ev, t=tag: self._hover_row(t, True))
-            o.tag_bind(tag, "<Leave>", lambda ev, t=tag: self._hover_row(t, False))
-        o.configure(state="disabled")
+        """A new chat: what to do with it, and three things to try."""
+        self.empty.place(x=0, y=0, relwidth=1, relheight=1)
         self.empty_on = True
-
-    def _hover_row(self, tag: str, on: bool) -> None:
-        o = self.out
-        o.configure(cursor="hand2" if on else "arrow")
-        o.tag_configure(tag, background=RAISED if on else CARD)
-        with contextlib.suppress(self.tk.TclError):
-            o.tag_configure(tag, lmargincolor=RAISED if on else CARD)
+        self._set_buttons()
 
     def _empty_off(self) -> None:
         if self.empty_on:
-            o = self.out
-            o.configure(state="normal", cursor="arrow")
-            o.delete("1.0", "end")
-            for i in range(len(SUGGEST)):
-                o.tag_delete(f"suggest{i}")
-            o.configure(state="disabled")
+            self.empty.place_forget()
             self.empty_on = False
 
     def _suggest(self, text: str, act: str) -> None:
@@ -1724,6 +1733,42 @@ class TextButton:  # pragma: no cover - needs a display; the colours are tested 
 
     def cget(self, key: str) -> Any:
         return self.opts[key] if key in self.opts else self.c.cget(key)
+
+
+class Row(TextButton):  # pragma: no cover - needs a display
+    """A suggestion: a card as wide as the chat, the text on the left and an arrow on the right. Long text
+    is cut with an ellipsis instead of running under the arrow."""
+
+    def __init__(self, desk: Desk, parent: Any, text: str, cmd: Any) -> None:
+        super().__init__(desk, parent, text, cmd, h=44)
+        self.c.bind("<Configure>", lambda ev: self.paint())
+
+    def _size(self) -> None:
+        self.paint()
+
+    def paint(self) -> None:
+        c, w, h = self.c, self.c.winfo_width(), self.h
+        if w < px(80):                  # not laid out yet
+            return
+        c.delete("all")
+        fill = RAISED if self.pressed else glass.blend(CARD, RAISED, self.hover)
+        raster.bar(c, w, h, px(theme.R_CARD), fill, self.bg, theme.ACCENT_INK if self.focus else LINE,
+                   px(1.5) if self.focus else px(1))
+        n = px(16)
+        raster.draw(c, w - px(14) - n, (h - n) // 2, raster.icon("next", n, glass.blend(INK3, INK, self.hover),
+                                                                 raster.round_rect(n, n, 0, fill, fill)))
+        font = self.d.tkfont.Font(root=self.d.root, font=self.d.p_body)
+        c.create_text(px(14), h / 2, text=fit(str(self.opts["text"]), w - px(58), font.measure), fill=INK,
+                      font=self.d.p_body, anchor="w")
+
+
+def fit(text: str, room: int, measure: Any) -> str:
+    """``text``, cut with an ellipsis to what fits in ``room`` px."""
+    if measure(text) <= room:
+        return text
+    while text and measure(text + "…") > room:
+        text = text[:-1]
+    return text.rstrip() + "…"
 
 
 def button_colours(kind: str, bg: str, hover: float, pressed: bool, disabled: bool) -> tuple[str, str]:

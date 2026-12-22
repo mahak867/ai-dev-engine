@@ -97,3 +97,20 @@ def test_the_accent_is_only_on_the_button_that_does_something():
     assert (fill, ink) == (theme.ACCENT.lower(), "#ffffff")
     assert ui.pill_colours(ui.SLAB, 0.0, False, accent=True, off=True)[0] == theme.RAISED
     assert ui.pill_colours(ui.SLAB, 0.0, False, plain=True) == (ui.SLAB, theme.INK2)      # no box at rest
+
+
+def test_long_suggestions_are_cut_to_the_room_they_have():
+    from apex.desk.ui import fit
+    assert fit("short", 5, len) == "short"
+    assert fit("a much longer line", 7, len) == "a much…"      # no space left before the ellipsis
+    assert len(fit("x" * 500, 20, len)) == 20
+    assert fit("anything", 0, len) == "…"
+    assert fit("", 0, len) == ""
+
+
+def test_every_icon_draws_something():
+    from apex.desk import raster
+    under = raster.round_rect(16, 16, 0, "#000000", "#000000")
+    for name in raster.ICONS:
+        rows = raster.icon(name, 16, "#ffffff", under)
+        assert len(rows) == 16 and any(c != "#000000" for row in rows for c in row), name

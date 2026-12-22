@@ -6,8 +6,8 @@ of this and did not change.
 
 ## What changed
 
-- **Markdown is rendered.** Answers from APEX and from the agents show headings, bold, inline code
-  chips, lists with a hanging indent, quotes, links and tables instead of raw `#`, `**` and backticks.
+- **Markdown is rendered.** Answers from APEX and from the agents show headings, bold, tinted inline
+  code, lists with a hanging indent, quotes, links and tables instead of raw `#`, `**` and backticks.
 - **Code blocks** sit in their own dark block with the language on the left and **Copy** on the right
   ("Copied" for a moment after a click). Long lines scroll sideways instead of wrapping; a block taller
   than 18 lines scrolls inside itself. When Pygments is installed the code is coloured with five muted
@@ -22,20 +22,23 @@ of this and did not change.
   **New messages** button appears instead of the view jumping.
 - **Thinking.** One quiet line at the bottom right counts the seconds ("Thinking · 3 s",
   "Answering · 6 s"). Nothing pulses.
-- **Empty chat.** "Ask about your code, or tell APEX what to do" and three suggestion rows: two put an
-  example in the bar to edit and send, the third shows `/help`.
-- **Copy** (under the chat) copies the whole conversation as Markdown, the answers as they were written.
+- **Empty chat.** "What should APEX do?" and three suggestion cards: two put an example in the bar to
+  edit and send, the third shows `/help`. Before any agent has worked, the activity column says what
+  it is for.
+- **Copy chat** (under the chat) copies the whole conversation as Markdown, the answers as they were written.
 - **Controls.** Every button is a quiet text button that takes a raised fill on hover; Tab reaches it,
   Space or Enter presses it, and keyboard focus shows a violet ring. The connection and permission
   pills carry a real status dot instead of a `●` character. **Dashboard** and **Online version** moved
   into **More** (its first two items) to keep the top row calm. Questions that need a yes (file jobs,
   tool calls, hand-overs) show in a card above the buttons with **Yes** as the one off-white button.
-- **Activity column.** Time in mono, the agent's colour dot, the agent's name, then what it's doing,
+- **Only useful buttons.** Stop, Copy chat, New chat, Undo file job and Open folder each show only while
+  they can do something, always in the same order.
+- **Activity column.** Hours and minutes in mono, the agent's colour dot, the agent's name, then what it's doing,
   with wrapped lines lined up under the text.
 
 Everything that was there still works: Auto / Online / Offline, the connection and permission pills,
-More (Dashboard, Online version, /help, the online address, start at login, reduce motion), Dock only,
-Stop, Copy, New chat, Undo file job, Open folder, the weak-internet offer, @agent chats, hand-overs and
+More (Dashboard, Online version, /help, the online address, start at login, reduce motion), Dock (on the
+bar), Stop, Copy chat, New chat, Undo file job, Open folder, the weak-internet offer, @agent chats, hand-overs and
 tool-call questions.
 
 ## Look
@@ -44,7 +47,8 @@ tool-call questions.
 |---|---|
 | Panel surface | `#141415` |
 | Your messages, cards, menus | `#19191b` |
-| Inline code, hover, thumb | `#232325` |
+| Hover, thumb | `#232325` |
+| Inline code text | `#cfcdf8` |
 | Code blocks | `#0f0f10` |
 | Hairlines | `#252525` |
 | Text: primary / secondary / muted | `#ededed` / `#a1a1a6` / `#85858b` |
