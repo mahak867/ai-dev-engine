@@ -28,6 +28,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from apex.desk import raster, theme
 from apex.desk.theme import pad, px
 
 THIN = "\u2009"                 # Tk tags can't pad: a thin space inside each edge of an inline code chip
@@ -438,6 +439,7 @@ class Look:
     ink3: str = "#85858b"
     link: str = "#8f8cf0"           # the accent lifted to 4.5:1 on the page, for link text only
     accent: str = "#5350D1"
+    icode: str = "#cfcdf8"          # inline code: a tint, since a filled box is as tall as the line
     code: dict[str, str] = field(default_factory=lambda: {
         "kw": "#c3a6ff", "str": "#9fd4a7", "com": "#77777d", "num": "#e3b87a", "fn": "#8fbcf0"})
 
@@ -478,9 +480,9 @@ class View:  # pragma: no cover - needs a display; the parsing and layout above 
         t.tag_configure("md_rule", font=(ui, -px(6)), spacing3=px(8))
         t.tag_configure("md_strong", font=self.f_semi)
         t.tag_configure("md_em", foreground=lk.ink)
-        t.tag_configure("md_icode", font=self.f_mono, background=lk.raised)
+        t.tag_configure("md_icode", font=self.f_mono, foreground=lk.icode)
         t.tag_configure("md_link", foreground=lk.link)
-        t.tag_configure("md_codeline", lmargin1=0, lmargin2=0, spacing1=px(4), spacing3=px(8))
+        t.tag_configure("md_codeline", lmargin1=0, lmargin2=0, spacing1=px(8), spacing3=px(12))
         for tag in ("md_th", "md_tend", "md_marker", "md_icode", "md_strong", "md_em", "md_link"):
             t.tag_raise(tag)
         t.tag_bind("md_link", "<Enter>", lambda e: t.configure(cursor="hand2"))
@@ -597,8 +599,7 @@ class CodeBlock:  # pragma: no cover - needs a display
         import tkinter as tk
         lk, self.v, self.code = view.look, view, code.rstrip("\n")
         parent = view.t
-        self.frame = f = tk.Frame(parent, bg=lk.deep, highlightthickness=1, highlightbackground=lk.line,
-                                  highlightcolor=lk.line, bd=0)
+        self.frame = f = tk.Frame(parent, bg=lk.deep, bd=0)
         f.pack_propagate(False)
         head = tk.Frame(f, bg=lk.deep, height=px(28))
         head.pack(side="top", fill="x")
@@ -634,6 +635,7 @@ class CodeBlock:  # pragma: no cover - needs a display
         b.bind("<Shift-MouseWheel>", lambda e: (b.xview_scroll(int(-e.delta / 40) or -1, "units"), "break")[1])
         import tkinter.font as tkfont
         self.line_h = drawn_line_height(b, lines, tkfont.Font(root=parent, font=view.f_mono).metrics("linespace"))
+        raster.round_frame(f, lk.deep, lk.page, theme.EDGE, px(theme.R_CARD))
         self._reset: Any = None
         self.set_width(self.width)
 
