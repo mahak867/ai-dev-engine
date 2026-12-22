@@ -9,7 +9,7 @@ on:
     inputs:
       old_ref:
         description: "The APEX version on the stick before the update"
-        default: "9fd31ce"
+        default: "9fd31ce607749205e396b2d83e1d512c6c2866a3"   # full SHA: checkout cannot fetch a short one
 
 permissions:
   contents: read

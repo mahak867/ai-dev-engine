@@ -480,7 +480,12 @@ def _exhausted(errors: list[str]) -> str:
            "Ollama or the local model (APEX USB launcher / APEX_LOCAL_URL), "
            "or pin one with APEX_MODEL (e.g. openai/gpt-4o-mini with OPENAI_API_KEY).")
     if errors:
-        msg += "\nWhat each model said:\n  " + "\n  ".join(errors[-4:])
+        # Local models first: their error is the one you can fix on this laptop. Then the rest,
+        # one line each, so a long list of identical cloud refusals can't hide it.
+        local = [e for e in errors if e.startswith(("local/", "ollama/"))]
+        rest = [e for e in errors if e not in local]
+        shown = (local + rest)[:6]
+        msg += "\nWhat each model said:\n  " + "\n  ".join(e.strip().splitlines()[0][:300] for e in shown)
     return msg
 
 
