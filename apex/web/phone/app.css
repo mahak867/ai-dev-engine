@@ -1,0 +1,54 @@
+:root { --bg: #0d0d12; --panel: #17171f; --line: #2a2a36; --text: #ececf1; --muted: #9a9aab;
+        --accent: #5350D1; --ok: #3fb68b; --warn: #e0a84a; --bad: #e0645a; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-text-size-adjust: 100%; }
+body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  min-height: 100dvh; overscroll-behavior-y: contain; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; cursor: pointer; }
+.top { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.top h1 { font-size: 18px; margin: 0; letter-spacing: .04em; }
+.logo { width: 28px; height: 28px; border-radius: 50%; background: var(--accent); display: grid; place-items: center;
+  font-weight: 700; }
+.net { margin-left: auto; font-size: 13px; color: var(--warn); }
+main { padding: 16px; max-width: 640px; margin: 0 auto; }
+h2 { font-size: 20px; margin: 4px 0 12px; overflow-wrap: anywhere; }
+.muted { color: var(--muted); } .center { text-align: center; }
+code { background: var(--panel); padding: 1px 6px; border-radius: 6px; }
+label { display: block; margin: 12px 0; color: var(--muted); font-size: 14px; }
+input, textarea, select { width: 100%; margin-top: 6px; padding: 12px; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 12px; font-size: 16px; }
+textarea { resize: vertical; margin: 0; }
+input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); border-color: transparent; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin: 12px 0; }
+.row { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
+.row select { margin: 0; flex: 1; } .row input { margin: 0; flex: 1; } .end { justify-content: flex-end; }
+.primary, .ghost, .danger { min-height: 44px; padding: 0 18px; border-radius: 12px; border: 1px solid transparent; }
+.primary { background: var(--accent); color: #fff; font-weight: 600; }
+.ghost { background: transparent; border-color: var(--line); }
+.danger { background: transparent; border-color: var(--bad); color: var(--bad); width: 100%; margin-top: 16px; }
+.primary:active, .ghost:active, .danger:active { transform: scale(.98); }
+.link { background: none; border: 0; color: var(--muted); text-decoration: underline; padding: 16px; }
+.error { color: var(--bad); min-height: 1em; margin: 8px 0 0; font-size: 14px; }
+.tabs { display: flex; gap: 6px; margin-bottom: 4px; }
+.tab { flex: 1; min-height: 40px; border-radius: 10px; border: 1px solid var(--line); background: transparent; }
+.tab.on { background: var(--panel); border-color: var(--accent); }
+.jobs { list-style: none; padding: 0; margin: 0; }
+.jobs li { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin: 10px 0; }
+.jobs li.asking { border-color: var(--warn); }
+.jobs .t { font-weight: 600; overflow-wrap: anywhere; }
+.jobs .l { color: var(--muted); font-size: 14px; margin-top: 4px; overflow-wrap: anywhere; }
+.chip { display: inline-block; font-size: 12px; padding: 2px 10px; border-radius: 999px; background: var(--line); }
+.chip.running { background: var(--accent); } .chip.asking { background: var(--warn); color: #111; }
+.chip.done { background: var(--ok); color: #111; } .chip.failed, .chip.stopped { background: var(--bad); color: #111; }
+.ask { border-color: var(--warn); }
+.ask p { margin: 0; overflow-wrap: anywhere; }
+.reply { white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.5 ui-monospace, Consolas, monospace; margin: 12px 0; }
+.events { list-style: none; padding: 0; margin: 12px 0; font-size: 14px; }
+.events li { padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.events b { color: var(--accent); font-weight: 600; margin-right: 6px; }
+#brief h3 { font-size: 15px; margin: 12px 0 4px; } #brief h3:first-child { margin-top: 0; }
+#brief ul { margin: 0; padding-left: 18px; } #brief li { margin: 3px 0; overflow-wrap: anywhere; }
+.foot { text-align: center; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } .primary:active { transform: none; } }

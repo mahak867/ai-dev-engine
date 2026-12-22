@@ -1,0 +1,14 @@
+{
+  "name": "APEX remote",
+  "short_name": "APEX",
+  "description": "Send APEX a task, watch its progress and answer its questions from your phone.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0d0d12",
+  "theme_color": "#0d0d12",
+  "icons": [
+    {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}
+  ]
+}

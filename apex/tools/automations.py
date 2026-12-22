@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 TRIGGERS = ("new-file", "changed", "every", "daily", "tests-fail")
-ACTIONS = ("job", "computer", "browse", "ask")
+ACTIONS = ("job", "computer", "browse", "ask", "brief")   # brief: apex/tools/brief.py
 MIN_EVERY = 60                        # seconds; nothing runs more often than once a minute
 POLL = 5                              # how often folders are looked at
 MAX_FILES_PER_TICK = 5                # a folder full of new files doesn't start fifty runs at once
@@ -329,6 +329,10 @@ def run_rule(rule: dict[str, Any], details: dict[str, str] | None = None, *, mod
             entry.update(ok=True, result=f"started background job {status['id']}; apex bg show {status['id']}")
         elif action["kind"] == "ask":
             entry.update(_ask_about(task, details, model))
+        elif action["kind"] == "brief":                 # the morning brief: read-only, nothing to skip
+            from apex.tools import brief
+            made = brief.deliver(send=False)            # the notification below carries its headline
+            entry.update(ok=True, result=made["result"])
         else:
             entry.update(_use_computer(action, task, model, say))
     except Exception as e:  # noqa: BLE001 - one failed run never stops the watcher
@@ -338,6 +342,8 @@ def run_rule(rule: dict[str, Any], details: dict[str, str] | None = None, *, mod
     _bump(rule["id"], entry)
     from apex.tools.background import notify
     head = "APEX automation" if entry.get("ok") else "APEX automation stopped"
+    if action["kind"] == "brief" and entry.get("ok"):
+        head = "APEX morning brief"
     skipped = f" Skipped {len(entry['skipped'])} step(s) that need you." if entry.get("skipped") else ""
     notify(head, f"{rule['name'][:60]}: {str(entry.get('result', ''))[:100]}{skipped}")
     return entry
