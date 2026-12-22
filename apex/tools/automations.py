@@ -106,8 +106,11 @@ def add(trigger: dict[str, Any], action: dict[str, Any], name: str = "") -> dict
     trig = {"kind": kind}
     if kind in ("new-file", "changed"):
         from apex.workspace import folders
+        raw = str(trigger.get("folder") or "")
+        if not raw or not Path(raw).expanduser().is_dir():
+            raise ValueError(f"No folder at {raw or '(none given)'}: name a folder to watch.")
         try:
-            folder = folders.resolve_allowed(trigger.get("folder") or "", want_dir=True)
+            folder = folders.resolve_allowed(raw, want_dir=True)
         except folders.NotAllowedError as e:
             raise ValueError(f"{e}. Allow it first with apex folders add.") from e
         trig.update(folder=str(folder), pattern=trigger.get("pattern") or "*")

@@ -68,7 +68,8 @@ class FixResult:
 def detect_test_command(repo: Path) -> list[str] | None:
     """A sensible default: pytest for Python projects, npm test for Node ones."""
     if (repo / "pyproject.toml").exists() or (repo / "pytest.ini").exists() or \
-            (repo / "setup.cfg").exists() or (repo / "tests").is_dir():
+            (repo / "setup.cfg").exists() or (repo / "tests").is_dir() or \
+            any(repo.glob("test_*.py")) or any(repo.glob("*_test.py")):
         return ["python", "-m", "pytest", "-x", "-q"]
     if (repo / "package.json").exists():
         return ["npm", "test", "--silent"]

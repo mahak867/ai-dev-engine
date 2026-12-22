@@ -20,7 +20,8 @@ from typing import Any
 KEEP = 14
 MAX_FILE = 25 * 1024 * 1024           # model weights and big caches don't belong in a settings backup
 SKIP_DIRS = {"backups", "models", "cache", "caches", "__pycache__", "llama", "bin", "tmp", "logs",
-             "browser-profile", "pw-browsers", "node_modules"}
+             "browser-profile", "pw-browsers", "node_modules",
+             "connectors"}                    # sign-in tokens (plain JSON off Windows) never go in a backup
 SKIP_SUFFIXES = {".gguf", ".bin", ".safetensors", ".onnx", ".pt", ".zip", ".exe", ".dll", ".so", ".pid",
                  ".tmp", ".lock"}
 
@@ -95,7 +96,11 @@ def make(label: str = "", prune_after: bool = True) -> dict[str, Any]:
     picked = files()
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
         for p in picked:
-            zf.write(p, p.relative_to(base).as_posix())
+            rel = p.relative_to(base).as_posix()
+            if rel == "mcp.json":                # its "env" blocks hold servers' tokens: names only
+                zf.writestr(rel, _mcp_without_secrets(p))
+            else:
+                zf.write(p, rel)
         zf.writestr("apex-backup.json", json.dumps({"made": time.time(), "label": label,
                                                     "files": len(picked)}))
     if prune_after:
@@ -137,6 +142,8 @@ def restore(path: str | Path) -> dict[str, Any]:
             raise ValueError(f"No backup called {path}. Run `apex backup --list` to see them.")
         src = Path(match[0]["path"])
     base = home().resolve()
+    if not zipfile.is_zipfile(src):
+        raise ValueError(f"{src.name} isn't an APEX backup (it isn't a zip file), so nothing was restored.")
     with zipfile.ZipFile(src) as zf:
         names = [n for n in zf.namelist() if not n.endswith("/") and n != "apex-backup.json"]
         for n in names:
@@ -152,9 +159,44 @@ def restore(path: str | Path) -> dict[str, Any]:
             if not target.is_relative_to(base):
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(zf.read(n))
+            data = zf.read(n)
+            if n == "mcp.json":
+                data = _mcp_keep_secrets(data, target)
+            target.write_bytes(data)
             written.append(n)
     return {"restored": len(written), "from": src.name, "saved_first": Path(before["path"]).name}
+
+
+def _mcp_without_secrets(path: Path) -> str:
+    """mcp.json with every server's env values blanked (the names stay, so you know what to refill)."""
+    raw = path.read_text(encoding="utf-8", errors="replace")
+    try:
+        cfg = json.loads(raw)
+    except ValueError:
+        return "{}"
+    for srv in (cfg.get("mcpServers") or {}).values() if isinstance(cfg, dict) else []:
+        if isinstance(srv, dict) and isinstance(srv.get("env"), dict):
+            srv["env"] = {k: "" for k in srv["env"]}
+        if isinstance(srv, dict) and isinstance(srv.get("headers"), dict):
+            srv["headers"] = {k: "" for k in srv["headers"]}
+    return json.dumps(cfg, indent=2)
+
+
+def _mcp_keep_secrets(data: bytes, target: Path) -> bytes:
+    """A restored mcp.json keeps the env values this laptop already has for servers it still names."""
+    try:
+        new = json.loads(data)
+        old = json.loads(target.read_text(encoding="utf-8")) if target.is_file() else {}
+    except ValueError:
+        return data
+    olds = (old.get("mcpServers") or {}) if isinstance(old, dict) else {}
+    for name, srv in ((new.get("mcpServers") or {}) if isinstance(new, dict) else {}).items():
+        got = olds.get(name)
+        before: dict = got if isinstance(got, dict) else {}
+        for block in ("env", "headers"):
+            if isinstance(srv, dict) and isinstance(srv.get(block), dict) and isinstance(before.get(block), dict):
+                srv[block] = {k: (v or before[block].get(k, "")) for k, v in srv[block].items()}
+    return json.dumps(new, indent=2).encode()
 
 
 # ── nightly ─────────────────────────────────────────────────────────────────

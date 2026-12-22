@@ -63,6 +63,9 @@ def add(path: str | os.PathLike) -> str:
         raise ValueError("a whole drive is too wide; pick your home folder or a project folder")
     if rules.is_system_path(p) or rules.is_profile_path(p):
         raise ValueError(f"{p} is a system or app folder; APEX never reads those")
+    inside = next((part for part in p.parts if part.lower() in rules.SKIP_DIRS), None)
+    if inside:      # every file under it would be skipped, so allowing it would only mislead
+        raise ValueError(f"{p} is inside {inside}, a folder APEX always skips (secrets, caches or app data)")
     folders = load()
     if any(p == _norm(f) or p.is_relative_to(_norm(f)) for f in folders):
         return str(p)                                  # already covered

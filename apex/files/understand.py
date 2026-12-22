@@ -111,9 +111,10 @@ def about_folder(folder: str | Path, question: str = "", model: str = "auto", *,
             reads.append(r)
         else:
             skipped.append(f"{p.name}: {r.note}")
-    say("Planner", f"{len(reads)} files to read in {root.name}")
+    say("Planner", f"{len(reads)} files to read in {root.resolve().name or root}")
     total = sum(len(r.text) for r in reads)
     notes: dict[str, str] = {}
+    failed: set[str] = set()
     used_model = ""
 
     def rel(r: readers.Read) -> str:
@@ -138,7 +139,8 @@ def about_folder(folder: str | Path, question: str = "", model: str = "auto", *,
                     notes[name], used_model = text, used or used_model
                     say("DocWriter" if r.kind != "image" else "Reviewer", f"read {name}")
                 except Exception as e:  # noqa: BLE001 - one bad file doesn't stop the rest
-                    skipped.append(f"{rel(r)}: {str(e)[:120]}")
+                    failed.add(rel(r))
+                    skipped.append(f"{rel(r)}: {_short_reason(e)}")
     parts = []
     for r in reads:
         name = rel(r)
@@ -150,9 +152,17 @@ def about_folder(folder: str | Path, question: str = "", model: str = "auto", *,
             parts.append(f"--- {name}\n{r.text}")
     say("Architect", "writing the answer")
     text, used = _ask("Architect", FOLDER_SYSTEM,
-                      f"Folder: {root.name}\n\n" + "\n\n".join(parts)[:DIRECT_BUDGET + 20_000] +
+                      f"Folder: {root.resolve().name}\n\n" + "\n\n".join(parts)[:DIRECT_BUDGET + 20_000] +
                       f"\n\nQuestion: {question or 'default'}", model)
-    return Answer(text, used or used_model, [str(r.path) for r in reads], skipped, notes)
+    return Answer(text, used or used_model, [str(r.path) for r in reads if rel(r) not in failed], skipped, notes)
+
+
+def _short_reason(e: Exception, limit: int = 160) -> str:
+    """The first sentence or so of an error, cut at a word, never mid-word."""
+    text = " ".join(str(e).split()) or type(e).__name__
+    if len(text) <= limit:
+        return text
+    return text[:limit].rsplit(" ", 1)[0].rstrip(",;:") + " …"
 
 
 def about(path: str | Path, question: str = "", model: str = "auto",

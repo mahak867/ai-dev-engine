@@ -344,7 +344,7 @@ def test_cli_add_asks_and_no_means_nothing_is_installed(tmp_path, monkeypatch, c
     monkeypatch.setattr(cli, "_yes", lambda q: (_ for _ in ()).throw(AssertionError(q)) if "Add skill" not in q else False)
     run = lambda *words: cli.cmd_skills(cli._build_parser().parse_args(["skills", *words]))  # noqa: E731
     run("add", str(src))
-    assert "Not added." in capsys.readouterr().out and not (skills.personal_dir() / "my-notes").exists()
+    assert "Not added" in capsys.readouterr().out and not (skills.personal_dir() / "my-notes").exists()
     monkeypatch.setattr(cli, "_yes", lambda q: True)
     run("add", str(src))
     assert (skills.personal_dir() / "my-notes" / "SKILL.md").is_file()
