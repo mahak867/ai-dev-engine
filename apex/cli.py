@@ -27,6 +27,8 @@ def _c(code: str, text: str) -> str:
         return text  # plain on old Windows terminals
     return f"\033[{code}m{text}\033[0m"
 
+_RUNNER_NAME = {"npx": "Node.js", "uvx": "uv", "dsh": "DeepSeek Harness (dsh)"}
+
 def amber(t):   return _c("38;5;214", t)
 def teal(t):    return _c("38;5;43",  t)
 def red(t):     return _c("38;5;196", t)
@@ -1252,7 +1254,7 @@ def cmd_tools(args: argparse.Namespace):
             print(f"  {bold('Reference MCP servers')} {muted('(github.com/modelcontextprotocol/servers, MIT)')}")
             for r in mcp_catalogue.rows():
                 state = green("added") if r["name"] in have else \
-                    (muted("ready") if r["ready"] else red(f"needs {'Node.js' if r['runner'] == 'npx' else 'uv'}"))
+                    (muted("ready") if r["ready"] else red(f"needs {_RUNNER_NAME.get(r['runner'], r['runner'])}"))
                 need = f" <{r['needs']}>" if r["needs"] else ""
                 net = muted(" (internet)") if r["network"] else ""
                 print(f"  {bold(r['name']):<30} {state}  {r['what']}{net}")
@@ -1275,7 +1277,7 @@ def cmd_tools(args: argparse.Namespace):
                     print(f"  {muted('Every tool call asks you first.')}")
                 if entry.network:
                     print(f"  {muted('It reaches the internet, so it is left out while APEX is offline.')}")
-                if not entry.network:
+                if not entry.network and entry.runner in ("npx", "uvx"):
                     print(f"  {muted('The first start downloads it with ' + entry.runner + '; after that it works offline.')}")
                 if missing:
                     print(f"  {red(missing)}")

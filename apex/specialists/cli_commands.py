@@ -79,6 +79,9 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     asx.add_argument("--out", help="output folder (default: apex-out)")
     asx.set_defaults(func=cmd_assets)
 
+    from apex.media.timeline import cli as _video_cli  # apex video plan|render|preview|auto|export|script|undo
+    _video_cli.add_parser(sub)
+
 
 def media_edit_argv(argv: list[str]) -> list[str]:
     """``apex edit photo.jpg "..."`` means a media edit; ``apex edit --path ...`` stays the code edit."""
