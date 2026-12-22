@@ -195,6 +195,9 @@ class TestLauncher:
         (["folders", "home"], False),
         (["--help"], False),
         (["log"], False),
+        (["read", "note.txt"], True),
+        (["solve", "reverse a string", "--no-run"], True),
+        (["agent", "fix the tests"], True),
     ])
     def test_apex_command_loads_the_model_only_when_it_needs_one(self, words, needs):
         assert launch.needs_model(words) is needs
