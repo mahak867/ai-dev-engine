@@ -235,3 +235,19 @@ def test_the_dashboard_has_the_connectors_panel():
     for needle in ('id="hubPanel"', 'id="hubBtn"', 'id="hubQ"', "/api/connectors", "'disconnect'", "/api/connectors/vscode",
                    'type="password" name="token"', 'type="password" name="key"'):
         assert needle in html
+
+
+def test_every_element_the_dashboard_script_asks_for_exists():
+    import re
+    html = (Path(connectors_api.__file__).parents[1] / "web" / "dashboard.html").read_text(encoding="utf-8")
+    asked = set(re.findall(r"\$\('([A-Za-z]+)'\)", html))
+    ids = re.findall(r'\bid="([A-Za-z]+)"', html)
+    assert asked and asked <= set(ids), asked - set(ids)
+    assert len(ids) == len(set(ids))
+
+
+def test_redrawing_the_connectors_keeps_what_is_typed():
+    """The list is drawn again every 1.5 s while a sign-in runs; that used to empty a half-typed key."""
+    html = (Path(connectors_api.__file__).parents[1] / "web" / "dashboard.html").read_text(encoding="utf-8")
+    render = html[html.index("function hubRender("):html.index("async function hubPost(")]
+    assert render.index("kept=form") < render.index("grid.innerHTML=") < render.index("el.value=v")

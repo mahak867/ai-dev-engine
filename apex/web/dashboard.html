@@ -9,144 +9,188 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#0e0f1d;--panel:#16172a;--panel2:#1d1f36;--line:#2b2e4c;--text:#e8e9f6;--sub:#9ba1c6;--dim:#666c93;--green:#4ade80;--amber:#fbbf24;--red:#f87171;--violet:#8b7fe8;--pix:'Pixelify Sans',ui-monospace,monospace;--mono:'IBM Plex Mono',ui-monospace,monospace}
+/* The same tokens as the desktop overlay (apex/desk/theme.py): one accent, a 4 px grid, two type families.
+   The pixel font belongs to the office and the name; everything you read or press is the system's own font. */
+:root{color-scheme:dark;--bg:#0f0f10;--panel:#141415;--card:#19191b;--raised:#232325;--hot:#2e2e31;--line:#252525;--edge:#35353a;
+--text:#ededed;--sub:#a1a1a6;--dim:#85858b;--accent:#5350d1;--accent-hot:#6562e0;--violet:#8f8cf0;--green:#4cc38a;--amber:#c9a24a;--red:#e5686c;
+--pix:'Pixelify Sans',ui-monospace,monospace;--ui:'Segoe UI Variable Text','Segoe UI',-apple-system,'SF Pro Text',Inter,system-ui,sans-serif;
+--mono:'Cascadia Mono',Consolas,'SF Mono',Menlo,ui-monospace,monospace;--ease:cubic-bezier(.23,1,.32,1)}
 *{box-sizing:border-box}
-html,body{margin:0;background:radial-gradient(1200px 600px at 50% -10%,#1a1c3a 0%,var(--bg) 60%) fixed,var(--bg);color:var(--text);font-family:var(--mono);font-size:13px}
-.top{display:flex;align-items:center;gap:10px;padding:10px 18px;background:linear-gradient(180deg,#1c1e38,#15162a);border-bottom:1px solid var(--line);flex-wrap:wrap;box-shadow:0 1px 0 rgba(255,255,255,.04) inset}
-.brand{font-family:var(--pix);font-size:19px;letter-spacing:.5px;display:flex;align-items:center;gap:10px}
-.brand i{width:13px;height:13px;background:linear-gradient(135deg,#b3a8ff,#5350d1);transform:rotate(45deg);display:inline-block;box-shadow:0 0 12px rgba(139,127,232,.7);border-radius:2px}
-.clock{font-family:var(--pix);font-size:19px;margin-left:8px}
-.date{color:var(--sub);font-size:12px}
-.spacer{flex:1}
-.pill{display:inline-flex;gap:6px;align-items:center;background:linear-gradient(180deg,#22243f,#1a1c33);border:1px solid var(--line);border-radius:999px;padding:5px 12px;box-shadow:0 1px 0 rgba(255,255,255,.05) inset;font-size:12px;color:var(--sub);white-space:nowrap}
-.pill b{color:var(--text);font-weight:500}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--dim);display:inline-block;flex:none}
-.dot.on{background:var(--green);box-shadow:0 0 6px rgba(74,222,128,.7)}.dot.busy{background:var(--amber);box-shadow:0 0 6px rgba(251,191,36,.7)}.dot.err{background:var(--red);box-shadow:0 0 6px rgba(248,113,113,.7)}.dot.talk{background:#60a5fa;box-shadow:0 0 6px rgba(96,165,250,.7)}
-.feed{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:6px 14px;font-size:12px;color:var(--sub);background:#121325;border-bottom:1px solid var(--line)}
-.feed b{font-weight:500}
-.controls{display:flex;gap:8px;padding:10px 18px;align-items:center;flex-wrap:wrap;background:var(--panel);border-bottom:1px solid var(--line)}
-input[type=text],input[type=password],select{background:#0a0b17;border:1px solid var(--line);color:var(--text);font-family:var(--mono);font-size:12px;padding:7px 10px;border-radius:6px;outline:none}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 var(--ui)}
+.spacer{flex:1}.muted{color:var(--sub);font-size:12px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+h2{font-size:13px;font-weight:600;margin:0 0 8px}h3{font-size:14px;font-weight:600;margin:0 0 4px}
+a{color:var(--violet)}
+/* controls */
+input[type=text],input[type=password],select{height:36px;background:var(--bg);border:1px solid var(--edge);color:var(--text);font:13px var(--ui);padding:0 12px;border-radius:8px;outline:none;min-width:0}
+input::placeholder{color:var(--dim)}
 input:focus,select:focus{border-color:var(--violet)}
-#task{flex:1 1 300px}#kkey{flex:0 1 240px}
-button{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:7px 14px;font-family:var(--mono);font-size:12px;cursor:pointer}
-button:hover{border-color:var(--violet)}
-button.primary{background:linear-gradient(180deg,#6c68ee,#4a47c4);border-color:#6c68ee;box-shadow:0 4px 16px rgba(83,80,209,.45),0 1px 0 rgba(255,255,255,.2) inset;font-weight:500;padding:7px 20px}
+button,.opts>summary{height:36px;display:inline-flex;align-items:center;justify-content:center;gap:6px;background:var(--raised);color:var(--text);border:1px solid transparent;border-radius:8px;padding:0 14px;font:13px var(--ui);cursor:pointer;white-space:nowrap;transition:background-color 120ms ease-out,transform 120ms ease-out}
+button:active{transform:scale(.98)}
+button.primary{background:var(--accent);color:#fff;font-weight:600}
+button.quiet,.opts>summary{background:transparent;color:var(--sub)}
+@media (hover:hover){button:hover,.opts>summary:hover{background:var(--hot);color:var(--text)}button.primary:hover{background:var(--accent-hot);color:#fff}}
 button:disabled{opacity:.5;cursor:default}
-a.link{color:var(--sub);font-size:12px}
-label.chk{display:flex;align-items:center;gap:5px;color:var(--sub);font-size:12px;cursor:pointer}
-.stage{padding:16px 18px 6px}.wrap{position:relative;max-width:1440px;margin:0 auto}
-.zoom{position:absolute;right:14px;top:14px;display:flex;flex-direction:column;gap:6px}.zoom button{width:32px;height:32px;padding:0;font-size:16px;border-radius:8px;background:rgba(22,23,42,.85);backdrop-filter:blur(6px)}
-.hint{max-width:1440px;margin:8px auto 0;color:var(--dim);font-size:11px;text-align:center}
-canvas#world{touch-action:none}
-canvas#world{display:block;width:100%;max-width:1440px;margin:0 auto;height:auto;image-rendering:pixelated;cursor:pointer;border-radius:16px;border:1px solid #2f3260;box-shadow:0 24px 70px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.03) inset,0 0 80px rgba(83,80,209,.12)}
-.bottom{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px;padding:14px 18px;max-width:1440px;margin:0 auto}
-@media(max-width:900px){.bottom{grid-template-columns:minmax(0,1fr)}}
-h3{font-family:var(--pix);font-weight:400;font-size:16px;margin:0 0 6px}
-.legend{display:flex;gap:12px;color:var(--sub);font-size:11px;margin-bottom:8px;flex-wrap:wrap}
-.legend span{display:inline-flex;gap:5px;align-items:center}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:6px}
-.chip{background:linear-gradient(180deg,#1b1d34,#15162a);border:1px solid var(--line);border-radius:10px;transition:border-color .15s,transform .15s;padding:6px 9px;cursor:pointer;display:flex;flex-direction:column;gap:3px;min-width:0}
-.chip:hover,.chip.sel{border-color:var(--violet)}.chip:hover{transform:translateY(-1px)}
-.chip .n{display:flex;gap:7px;align-items:center;font-size:12px;font-weight:500}
-.chip .sw{width:10px;height:10px;border-radius:2px;flex:none}
-.chip .r{margin-left:auto;color:var(--dim);font-weight:400;font-size:11px}
-.chip .act{font-size:11px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.chip.pass{border-color:#2f6b45}.chip.fail{border-color:#7a3333}.chip.run{border-color:#7a6326}
-.card{background:linear-gradient(180deg,#1b1d34,#15162a);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.3);padding:10px 12px;margin-bottom:12px}
-.card .muted{color:var(--sub);font-size:12px}
-.log{margin:8px 0 0;padding:0;list-style:none;font-size:11px;color:var(--sub)}
-.log li{padding:3px 0;border-top:1px solid var(--line)}
-table.ut{width:100%;border-collapse:collapse;font-size:11px;margin-top:6px}
-table.ut td,table.ut th{padding:3px 4px;text-align:right;border-bottom:1px solid var(--line);font-weight:400}
+:focus-visible{outline:2px solid var(--violet);outline-offset:2px}
+input:focus-visible,select:focus-visible{outline-offset:-1px}
+label.chk{display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer}label.chk input{accent-color:var(--accent);width:16px;height:16px;margin:0}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--dim);display:inline-block;flex:none}
+.dot.on{background:var(--green)}.dot.busy{background:var(--amber)}.dot.err{background:var(--red)}.dot.talk{background:#60a5fa}
+/* header and composer */
+.top{display:flex;align-items:center;gap:16px;height:52px;padding:0 24px}
+.brand{font-family:var(--pix);font-size:18px;letter-spacing:.5px;display:flex;align-items:center;gap:10px;white-space:nowrap}
+.brand i{width:12px;height:12px;background:var(--accent);transform:rotate(45deg);border-radius:2px}
+.pill{display:inline-flex;gap:8px;align-items:center;font-size:12px;color:var(--sub);white-space:nowrap;min-width:0}
+.pill b{font-weight:400;overflow:hidden;text-overflow:ellipsis}
+#pStatus{display:inline-block;text-transform:lowercase}#pStatus::first-letter{text-transform:uppercase}
+.controls{display:flex;gap:8px;align-items:center;margin:0 24px;padding:8px;background:var(--card);border:1px solid var(--edge);border-radius:12px;position:relative}
+.controls:focus-within{border-color:#4a4a52}
+#task{flex:1 1 240px;border-color:transparent;background:transparent;font-size:15px;padding:0 8px}#task:focus-visible{outline:none}
+#micBtn{width:36px;padding:0}
+#micBtn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round}
+#micBtn[aria-pressed="true"]{background:#5a1f26;color:#fff;animation:micPulse 1.2s ease-out infinite}
+#micBtn.busy{opacity:.6;cursor:progress}
+@keyframes micPulse{50%{background:#7a2932}}
+.opts{position:relative}.opts>summary{list-style:none}.opts>summary::-webkit-details-marker{display:none}
+.opts[open]>summary{background:var(--raised);color:var(--text)}
+.opts.set>summary::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--violet)}
+.pop{position:absolute;right:0;top:44px;z-index:20;width:320px;max-width:calc(100vw - 48px);padding:16px;background:var(--card);border:1px solid var(--edge);border-radius:12px;box-shadow:0 16px 40px rgba(0,0,0,.5);display:flex;flex-direction:column;gap:8px;animation:pop 140ms var(--ease)}
+.pop hr{border:0;border-top:1px solid var(--line);margin:8px 0;width:100%}
+@keyframes pop{from{opacity:0;transform:translateY(-4px)}}
+/* first run: something to press */
+.try{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 24px 0;font-size:13px;color:var(--sub)}
+.try button{height:32px;border-radius:16px;background:transparent;border-color:var(--edge);color:var(--sub)}
+.try p{margin:0;flex-basis:100%;color:var(--amber)}
+/* a run: numbers, then the latest line */
+.run{display:flex;gap:16px;align-items:center;margin:12px 24px 0;font-size:12px;color:var(--sub);min-width:0}
+.run .nums{display:flex;gap:16px;flex:none}.run b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
+.feed{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1;padding-left:16px;border-left:1px solid var(--edge)}
+/* office on the left, the team on the right */
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;padding:16px 24px 32px;align-items:start}
+.wrap{position:relative;max-width:max(480px,calc((100vh - 200px)*1.832));margin:0 auto}
+canvas#world{touch-action:none;display:block;width:100%;height:auto;image-rendering:pixelated;cursor:pointer;border-radius:12px;border:1px solid var(--line)}
+.zoom{position:absolute;right:12px;top:12px;display:flex;flex-direction:column;gap:4px}.zoom button{width:32px;height:32px;padding:0;font-size:16px;background:rgba(25,25,27,.85)}
+.hint{margin-top:8px;color:var(--dim);font-size:12px;text-align:center}
+.under{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr));gap:16px;margin-top:16px;align-items:start}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+.side{display:flex;flex-direction:column;gap:16px;min-width:0}
+.team{padding:8px}.team h2{padding:4px 8px 0}
+.chip{display:block;padding:6px 8px;border-radius:8px;min-width:0;cursor:pointer}
+.chip.sel{background:var(--raised)}
+@media (hover:hover){#roster .chip:hover{background:var(--raised)}}
+.chip .n{display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600}
+.sw{width:10px;height:10px;border-radius:2px;flex:none;display:inline-block}
+.chip .r{margin-left:auto;color:var(--sub);font-weight:400;font-size:12px;display:inline-flex;gap:6px;align-items:center}
+.chip .act{font-size:12px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:18px}
+.chip .mdl{color:var(--dim)}
+.log{margin:8px 0 0;padding:0;list-style:none;font-size:12px;color:var(--sub)}
+.log li{padding:4px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.ut-x{overflow-x:auto}
+table.ut{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px;font-variant-numeric:tabular-nums}
+table.ut td,table.ut th{padding:6px 4px;text-align:right;border-bottom:1px solid var(--line);font-weight:400}
 table.ut td:first-child,table.ut th:first-child{text-align:left}
 table.ut th{color:var(--sub)}
-.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 /* Run timeline and cost bars: transform and opacity only, off for reduced motion. */
-.tl{margin-top:10px}.tl-row{display:grid;grid-template-columns:78px 1fr;gap:8px;align-items:center;height:16px;font-size:11px;color:var(--sub)}
-.tl-track{position:relative;height:8px;background:#0a0b17;border-radius:4px;overflow:hidden}
-.tl-seg{position:absolute;top:0;bottom:0;border-radius:3px;opacity:.55;transition:opacity 180ms cubic-bezier(.23,1,.32,1)}
+.tl{margin-top:12px}.tl-row{display:grid;grid-template-columns:78px 1fr;gap:8px;align-items:center;height:20px;font-size:12px;color:var(--sub)}
+.tl-track{position:relative;height:8px;background:var(--raised);border-radius:4px;overflow:hidden}
+.tl-seg{position:absolute;top:0;bottom:0;border-radius:3px;opacity:.55;transition:opacity 180ms var(--ease)}
 .tl-seg.on{opacity:1}.tl-seg.bad{outline:1px solid var(--red)}
-.tl-scrub{width:100%;margin:8px 0 4px;accent-color:var(--violet)}
-.tl-cap{font-size:12px;color:var(--text);min-height:32px}
-.tl-cap b{font-weight:600}
-.ubar{display:block;height:4px;margin-top:3px;border-radius:2px;background:var(--violet);transform-origin:left;animation:ugrow 240ms cubic-bezier(.23,1,.32,1) both}
+.tl-scrub{width:100%;margin:12px 0 4px;accent-color:var(--accent)}
+.tl-cap{font-size:13px;min-height:40px;overflow-wrap:anywhere}.tl-cap b{font-weight:600}
+.ubar{display:block;height:3px;margin-top:3px;border-radius:2px;background:var(--violet);transform-origin:left;animation:ugrow 240ms var(--ease) both}
 @keyframes ugrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
-#micBtn{padding:7px 11px;transition:transform .18s ease-out,background-color .18s ease-out}
-#micBtn[aria-pressed="true"]{background:#7a1f2b;border-color:#e0465a;animation:micPulse 1.2s ease-out infinite}
-#micBtn.busy{opacity:.6;cursor:progress}
-@keyframes micPulse{0%{transform:scale(1)}50%{transform:scale(1.06)}100%{transform:scale(1)}}
-@media (prefers-reduced-motion:reduce){.ubar{animation:none}.tl-seg{transition:none}#micBtn[aria-pressed="true"]{animation:none}}
-.comp{position:relative;margin:10px 18px 0;padding:12px 14px;background:var(--panel);border:1px solid var(--violet);border-radius:8px;box-shadow:0 6px 24px rgba(83,80,209,.25)}
-.comp h3{margin:0 0 6px;font-family:var(--pix);font-size:15px;font-weight:500;display:flex;gap:10px;align-items:center}
-.comp h3 .st{font-family:var(--mono);font-size:11px;color:var(--sub);font-weight:400}
-.comp .task{color:var(--sub);font-size:12px;margin-bottom:8px}
-.comp .log{max-height:170px;overflow:auto;font-size:12px;line-height:1.55;background:#0a0b17;border:1px solid var(--line);border-radius:6px;padding:8px 10px}
-.comp .log div b{color:var(--violet);font-weight:500;display:inline-block;min-width:84px}
-.comp .ask{margin-top:10px;padding:10px;border:1px solid var(--amber);border-radius:6px;background:rgba(251,191,36,.06)}
-.comp .ask p{margin:0 0 8px;color:var(--text)}
-.comp .ask .row{display:flex;gap:8px;flex-wrap:wrap}
-.comp .ask input{flex:1;min-width:220px}
-.comp .result{margin-top:8px;font-size:12px}
-.comp .stop{position:absolute;top:10px;right:12px}
-/* Connectors: every service and local tool server, with a Connect or Disconnect button each. */
-.hub{margin:10px 18px 0;padding:12px 14px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.3)}
-.hub-head{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.hub-head h3{margin:0}.hub-head .muted{color:var(--sub);font-size:12px}
-#hubQ{flex:1 1 220px;max-width:360px}
-.hub-tabs{display:flex;gap:6px;flex-wrap:wrap}
-.hub-tabs button{padding:5px 11px;border-radius:999px;color:var(--sub)}
-.hub-tabs button[aria-pressed="true"]{border-color:var(--violet);color:var(--text);background:#262850}
-.hub-vs{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px;padding:8px 10px;border:1px dashed var(--line);border-radius:10px;font-size:12px;color:var(--sub)}
-.hub-vs b{color:var(--text);font-weight:500}.hub-vs input{flex:1 1 220px}
-.hub-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:8px;margin-top:10px;max-height:520px;overflow:auto;padding-right:2px}
-.cc{background:linear-gradient(180deg,#1b1d34,#15162a);border:1px solid var(--line);border-radius:10px;padding:9px 11px;display:flex;flex-direction:column;gap:5px;min-width:0;transition:border-color .15s}
-.cc:hover{border-color:#3d4170}.cc.on{border-color:#2f6b45}.cc.bad{border-color:#7a3333}.cc.busy{border-color:#7a6326}
-.cc .n{display:flex;gap:7px;align-items:center;font-size:12px;font-weight:500;min-width:0}
-.cc .n span.t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cc .tag{margin-left:auto;flex:none;font-size:10px;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:1px 7px;font-weight:400}
-.cc .w{font-size:11px;color:var(--sub);line-height:1.45}
-.cc .s{font-size:11px;color:var(--sub);display:flex;gap:6px;align-items:center}
-.cc .msg{font-size:11px;color:var(--sub);overflow-wrap:anywhere}.cc .msg.err{color:var(--red)}
-.cc .row{display:flex;gap:6px;flex-wrap:wrap;margin-top:2px}
-.cc .row button{padding:5px 11px}
-.cc form{display:flex;flex-direction:column;gap:6px;margin-top:4px}
-.cc form input{width:100%}
-.hub-empty{color:var(--dim);font-size:12px;padding:16px 4px}
+/* computer use */
+.comp{position:relative;margin:12px 24px 0;padding:16px;background:var(--card);border:1px solid var(--edge);border-radius:12px}
+.comp h3{display:flex;gap:8px;align-items:baseline;padding-right:80px}
+.comp h3 .st{font-size:12px;color:var(--sub);font-weight:400}
+.comp .task{color:var(--sub);font-size:13px;overflow-wrap:anywhere;padding-right:80px}
+.comp .log{max-height:170px;overflow:auto;font-size:13px;line-height:1.6}
+.comp .log div b{color:var(--sub);font-weight:400;display:inline-block;min-width:84px}
+.comp .ask{margin-top:12px;padding-top:12px;border-top:1px solid var(--edge)}
+.comp .ask p{margin:0 0 12px;font-weight:600;overflow-wrap:anywhere}
+.comp .ask .row{display:flex;gap:8px;flex-wrap:wrap}.comp .ask input{flex:1;min-width:220px}
+.comp .result{margin-top:12px;font-size:13px;overflow-wrap:anywhere}
+.comp .stop{position:absolute;top:12px;right:12px;color:var(--red)}
+/* Connectors: a drawer over the page. One line each, what is connected first, forms open in place. */
+.scrim{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.5);animation:fade 160ms ease-out}
+.hub{position:fixed;z-index:31;top:0;right:0;bottom:0;width:min(520px,100vw);display:flex;flex-direction:column;background:var(--panel);border-left:1px solid var(--edge);animation:slide 220ms var(--ease)}
+@keyframes fade{from{opacity:0}}@keyframes slide{from{transform:translateX(24px);opacity:0}}
+.hub-head{padding:16px 24px 12px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:12px}
+.hub-head .t{display:flex;gap:12px;align-items:center}.hub-head h2{font-size:17px;margin:0}
+.hub-head .t button{margin-right:-14px}
+.hub-tabs{display:flex;gap:4px;flex-wrap:wrap}
+.hub-tabs button{height:32px;padding:0 12px;background:transparent;color:var(--sub)}
+.hub-tabs button[aria-pressed="true"]{background:var(--raised);color:var(--text)}
+.hub-body{flex:1;overflow:auto;overscroll-behavior:contain;padding:0 24px 24px}
+.hub-grid h3{position:sticky;top:0;z-index:1;margin:0;padding:16px 0 8px;background:var(--panel);font-size:12px;font-weight:400;color:var(--sub)}
+.cc{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:0 12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.cc .ic{width:32px;height:32px;border-radius:8px;background:var(--raised);display:grid;place-items:center;font-weight:600;font-size:13px;color:var(--sub);position:relative}
+.cc .ic .dot{position:absolute;right:-3px;bottom:-3px;width:12px;height:12px;border:2px solid var(--panel)}
+.cc .n{font-weight:600;font-size:14px;overflow-wrap:anywhere}
+.cc .w{font-size:12px;color:var(--sub)}
+.cc .more{grid-column:2/-1;min-width:0}
+.cc .msg{font-size:12px;color:var(--sub);overflow-wrap:anywhere;margin-top:4px}.cc .msg.err{color:var(--red)}
+.cc>button{height:32px}
+.cc form{display:flex;flex-direction:column;gap:8px;margin:8px 0}.cc form .msg{margin:0}
+.cc .row{display:flex;gap:8px}
+.hub-empty{color:var(--sub);font-size:13px;padding:32px 0;text-align:center}
+.hub-vs{margin-top:24px;padding:16px;border:1px solid var(--line);border-radius:12px;display:flex;gap:8px;flex-wrap:wrap;font-size:13px}
+.hub-vs p{margin:0 0 4px;flex-basis:100%}.hub-vs input{flex:1 1 100%}.hub-vs span{flex-basis:100%;color:var(--sub);font-size:12px;overflow-wrap:anywhere}
+@media (max-width:1100px){.layout{grid-template-columns:minmax(0,1fr)}#roster{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}}
+@media (max-width:760px){
+  .top{padding:0 16px;gap:12px}.brand{font-size:16px}#pRuntime{display:none}
+  .controls{margin:0 16px;flex-wrap:wrap}#task{flex:1 1 calc(100% - 44px)}.try,.run,.comp{margin-left:16px;margin-right:16px}
+  .run{flex-direction:column;align-items:flex-start;gap:4px}.run .nums{flex-wrap:wrap;gap:4px 16px}.feed{border:0;padding:0;max-width:100%}
+  .layout{padding:16px}.hub-head,.hub-body{padding-left:16px;padding-right:16px}
+  input[type=text],input[type=password],select,#task{font-size:16px}
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <h1 class="sr">APEX Society office: nine AI agents working as tiny characters in a pixel-art office</h1>
 
-<div class="top">
+<div id="page">
+<header class="top">
   <div class="brand"><i></i>APEX SOCIETY OFFICE</div>
-  <span class="clock" id="clk">00:00:00</span><span class="date" id="date"></span>
   <span class="spacer"></span>
-  <span class="pill"><span class="dot busy"></span><b id="pWork">0</b> working of 9</span>
-  <span class="pill"><b id="pEvents">0</b> events</span>
-  <span class="pill"><b id="pFiles">0</b> files</span>
-  <span class="pill">stage <b id="pStage">idle</b></span>
-  <span class="pill">quality <b id="pQ">—</b></span>
-  <span class="pill"><b id="pTok">—</b> tokens</span>
-  <span class="pill"><span class="dot" id="connDot"></span><b id="pStatus">IDLE</b></span>
   <span class="pill" id="pRuntime" hidden title="Where the agents' model runs"></span>
-</div>
-<div class="feed" id="feed">Feed: the team is waiting for a task</div>
+  <span class="pill"><span class="dot" id="connDot"></span><b id="pStatus">IDLE</b></span>
+  <button id="hubBtn" aria-expanded="false" aria-controls="hubPanel" title="Connect Gmail, GitHub, Notion, a browser and other tools for the agents">Connectors</button>
+</header>
 
 <div class="controls">
-  <input id="task" type="text" maxlength="500" placeholder="Describe an app to build, like: todo API with auth and tests">
-  <button id="micBtn" hidden aria-pressed="false" title="Speak the task (click again to stop)" aria-label="Speak the task">🎙</button>
-  <button class="primary" id="runBtn">Run</button>
-  <button id="compBtn" title="Let the agents do this task on this laptop with its mouse and keyboard, while you watch">Computer</button>
-  <button id="hubBtn" aria-expanded="false" aria-controls="hubPanel" title="Connect Gmail, GitHub, Notion, a browser and other tools for the agents">Connectors</button>
-  <select id="kprov" title="Provider for your key"><option value="groq">Groq</option><option value="openrouter">OpenRouter</option><option value="qwen">Qwen</option></select>
-  <input id="kkey" type="password" autocomplete="off" spellcheck="false" placeholder="Your API key (used for this run only)">
-  <label class="chk" title="Canned agent outputs through the real pipeline, no key needed"><input type="checkbox" id="kreplay"> demo replay</label>
+  <input id="task" type="text" maxlength="500" aria-label="What should the agents build?" placeholder="Describe an app to build">
+  <button id="micBtn" class="quiet" hidden aria-pressed="false" title="Speak the task (click again to stop)" aria-label="Speak the task"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.75" y="1.5" width="4.5" height="8" rx="2.25"/><path d="M3.25 7.5a4.75 4.75 0 0 0 9.5 0M8 12.25v2.25"/></svg></button>
+  <details class="opts" id="opts"><summary>Options</summary>
+    <div class="pop">
+      <h3>Use your own key</h3>
+      <select id="kprov" aria-label="Provider for your key"><option value="groq">Groq</option><option value="openrouter">OpenRouter</option><option value="qwen">Qwen</option></select>
+      <input id="kkey" type="password" autocomplete="off" spellcheck="false" placeholder="API key" aria-label="Your API key">
+      <div class="muted">Used for the next runs on this page only.</div>
+      <hr>
+      <label class="chk"><input type="checkbox" id="kreplay"> Demo replay</label>
+      <div class="muted">Ready-made agent answers through the real pipeline. No key needed.</div>
+    </div>
+  </details>
+  <button id="compBtn" title="Let the agents do this task on this laptop with its mouse and keyboard, while you watch">Use this laptop</button>
+  <button class="primary" id="runBtn">Build it</button>
+</div>
+<div class="try" id="tryRow">
+  <p id="noModel" hidden>No model yet. Add your own key under Options, or turn on Demo replay there.</p>
+  <span>Try</span><button>Todo API with auth and tests</button><button>Expense tracker that reads a CSV</button><button>Link shortener with click counts</button>
+</div>
+<div class="run" id="runRow" hidden>
+  <div class="nums"><span><b id="pWork">0</b> of 9 working</span><span>Stage <b id="pStage">idle</b></span><span><b id="pFiles">0</b> files</span>
+    <span>Quality <b id="pQ">—</b></span><span><b id="pTok">—</b> tokens</span><span><b id="pEvents">0</b> events</span></div>
+  <div class="feed" id="feed"></div>
   <button id="dlBtn" style="display:none">Download ZIP</button>
 </div>
 
 <section class="comp" id="compPanel" hidden aria-live="polite">
   <h3>APEX is using this laptop <span class="st" id="compSt">starting</span></h3>
-  <button class="stop" id="compStop" title="Stop now (pushing the mouse into a screen corner also stops it)">Stop</button>
+  <button class="stop quiet" id="compStop" title="Stop now (pushing the mouse into a screen corner also stops it)">Stop</button>
   <div class="task" id="compTask"></div>
   <div class="log" id="compLog"></div>
   <div class="ask" id="compAsk" hidden>
@@ -155,46 +199,45 @@ table.ut th{color:var(--sub)}
   </div>
   <div class="result" id="compResult" hidden></div>
 </section>
-<section class="hub" id="hubPanel" hidden aria-label="Connectors">
+
+<div class="layout">
+  <div>
+    <div class="wrap"><canvas id="world" aria-label="Isometric office with nine agents"></canvas>
+      <div class="zoom"><button id="zIn" aria-label="Zoom in">+</button><button id="zOut" aria-label="Zoom out">−</button><button id="zReset" aria-label="Reset view">⟲</button></div></div>
+    <div class="hint">Click an agent to follow them, then the floor to send them there. Double-click zooms, drag pans, 1–9 picks an agent.</div>
+    <div class="under">
+      <div class="card" id="usage" style="display:none"></div>
+      <div class="card" id="timeline" style="display:none"></div>
+      <div class="card" id="sbBox" hidden><h3>Sandbox runs: <span id="sbCount">0</span></h3><div class="muted">Network off, read-only, capped CPU and memory.</div><div id="sandbox"></div></div>
+    </div>
+  </div>
+  <aside class="side">
+    <div class="card team"><h2>Agents</h2><div id="roster"></div></div>
+    <div class="card" id="info"><h3>Inspector</h3><div class="muted">Click an agent to see what they're doing.</div></div>
+  </aside>
+</div>
+</div>
+
+<div class="scrim" id="hubScrim" hidden></div>
+<section class="hub" id="hubPanel" hidden role="dialog" aria-modal="true" aria-label="Connectors">
   <div class="hub-head">
-    <h3>Connectors</h3><span class="muted" id="hubCount"></span>
+    <div class="t"><h2>Connectors</h2><span class="muted" id="hubCount"></span><span class="spacer"></span><button class="quiet" id="hubClose" aria-label="Close connectors">Close</button></div>
     <input id="hubQ" type="text" placeholder="Search: gmail, browser, database…" aria-label="Search connectors" autocomplete="off" spellcheck="false">
     <div class="hub-tabs" role="group" aria-label="Show">
       <button data-f="all" aria-pressed="true">All</button><button data-f="on" aria-pressed="false">Connected</button>
       <button data-f="service" aria-pressed="false">Services</button><button data-f="local" aria-pressed="false">On this laptop</button>
     </div>
-    <span class="spacer"></span><button id="hubClose" aria-label="Close connectors">Close</button>
   </div>
-  <div class="hub-vs">
-    <b>VS Code</b> let VS Code's agent use APEX:
-    <input id="vsFolder" type="text" placeholder="Project folder, like E:\code\my-app" aria-label="Project folder for VS Code" spellcheck="false">
-    <button id="vsFolderBtn">This folder</button><button id="vsUserBtn" title="Your VS Code user profile: every folder">Every folder</button>
-    <span id="vsMsg" role="status"></span>
-  </div>
-  <div class="hub-grid" id="hubGrid" aria-live="polite"></div>
-</section>
-<div class="stage"><div class="wrap"><canvas id="world" aria-label="Isometric office with nine agents"></canvas>
-  <div class="zoom"><button id="zIn" aria-label="Zoom in">+</button><button id="zOut" aria-label="Zoom out">−</button><button id="zReset" aria-label="Reset view">⟲</button></div></div>
-  <div class="hint">Click a worker to inspect and follow · then click the floor to send them there · double-click to zoom · drag to pan · keys 1–9 select, Esc resets</div></div>
-
-<div class="bottom">
-  <div>
-    <h3>Agents — 9</h3>
-    <div class="legend">
-      <span><i class="dot busy"></i>working</span><span><i class="dot talk"></i>talking</span>
-      <span><i class="dot on"></i>done</span><span><i class="dot"></i>idle</span><span><i class="dot err"></i>error / rejected</span>
+  <div class="hub-body">
+    <div class="hub-grid" id="hubGrid"><div class="hub-empty">Loading…</div></div>
+    <div class="hub-vs">
+      <p><b>APEX inside VS Code</b><br><span>Lets VS Code's own agent use APEX.</span></p>
+      <input id="vsFolder" type="text" placeholder="Project folder, like E:\code\my-app" aria-label="Project folder for VS Code" spellcheck="false">
+      <button id="vsFolderBtn">Add to this folder</button><button id="vsUserBtn" class="quiet" title="Your VS Code user profile: every folder">Add to every folder</button>
+      <span id="vsMsg" role="status"></span>
     </div>
-    <div class="grid" id="roster"></div>
-    <h3 style="margin-top:14px">Sandbox runs — <span id="sbCount">0</span></h3>
-    <div class="legend"><span><i class="dot busy"></i>running</span><span><i class="dot on"></i>passed</span><span><i class="dot err"></i>failed</span><span>network off · read-only · capped CPU and memory</span></div>
-    <div class="grid" id="sandbox"></div>
   </div>
-  <div>
-    <div class="card" id="info"><h3>Inspector</h3><div class="muted">Click a worker in the office or in the list to see what they're doing.</div></div>
-    <div class="card" id="usage" style="display:none"></div>
-    <div class="card" id="timeline" style="display:none"></div>
-  </div>
-</div>
+</section>
 
 <script>
 // ── helpers ───────────────────────────────────────────────────────────────────
@@ -747,21 +790,21 @@ function shortModel(m){const i=String(m).indexOf('/');return i>0?m.slice(i+1)+' 
 function renderRoster(){
   const now=performance.now();
   $('roster').innerHTML=AG.map(a=>{const s=statusOf(a,now);const dc={working:'busy',done:'on',error:'err',talk:'talk'}[s]||'';
-    return `<div class="chip${a===selected?' sel':''}" data-id="${esc(a.id)}"><div class="n"><span class="sw" style="background:${a.shirt}"></span>${esc(a.id)}<span class="r"><i class="dot ${dc}"></i></span></div><div class="act">${esc(a.act)}</div>${a.model?`<div class="act mdl">${esc(shortModel(a.model))}${a.secs!=null?' · '+esc(a.secs)+'s':''}</div>`:''}</div>`}).join('');
+    return `<div class="chip${a===selected?' sel':''}" data-id="${esc(a.id)}"><div class="n"><span class="sw" style="background:${a.shirt}"></span>${esc(a.id)}<span class="r">${esc({talk:'talking',error:'problem'}[s]||s)}<i class="dot ${dc}"></i></span></div><div class="act">${esc(a.act)}</div>${a.model?`<div class="act mdl">${esc(shortModel(a.model))}${a.secs!=null?' · '+esc(a.secs)+'s':''}</div>`:''}</div>`}).join('');
   $('pWork').textContent=AG.filter(a=>a.status==='working'||statusOf(a,now)==='talk').length;
 }
 $('roster').addEventListener('click',e=>{const el=e.target.closest('.chip');if(el)select(AGM[el.dataset.id])});
 function renderInfo(){
   const a=selected;if(!a)return;
   const s=a.stats;
-  $('info').innerHTML=`<h3><span class="sw" style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${a.shirt};margin-right:6px"></span>${esc(a.id)}</h3>
+  $('info').innerHTML=`<h3><span class="sw" style="background:${a.shirt};margin-right:8px"></span>${esc(a.id)}</h3>
   <div class="muted">${esc(a.role)} · ${esc(ROOMS.find(r=>r.id===a.room).name.toLowerCase())}</div>
   <div style="margin-top:6px">Status: <b>${esc(statusOf(a,performance.now()))}</b></div>
   ${a.model?`<div class="muted" style="margin-top:2px">Model: ${esc(shortModel(a.model))}${a.secs!=null?' · '+esc(a.secs)+'s on models':''}</div>`:''}
   ${s?`<div class="muted" style="margin-top:4px">${(s.total_tokens||0).toLocaleString()} tokens · ${esc(s.calls||0)} calls · ${esc(s.seconds||0)}s${s.cost_usd!=null?' · $'+Number(s.cost_usd).toFixed(4):''}</div>`:''}
   <ul class="log">${a.log.slice(-7).reverse().map(l=>`<li>${new Date(l.t).toLocaleTimeString()} · ${esc(l.st)} · ${esc(l.msg.slice(0,140))}</li>`).join('')||'<li>No activity yet this run.</li>'}</ul>`;
 }
-function select(a){selected=a;renderRoster();if(a)renderInfo();else $('info').innerHTML='<h3>Inspector</h3><div class="muted">Click a worker in the office or in the list to see what they\'re doing.</div>'}
+function select(a){selected=a;renderRoster();if(a)renderInfo();else $('info').innerHTML='<h3>Inspector</h3><div class="muted">Click an agent to see what they\'re doing.</div>'}
 function toWorld(e){const r=cv.getBoundingClientRect(),cx=(e.clientX-r.left)*(cv.width/r.width),cy=(e.clientY-r.top)*(cv.height/r.height);
   return {cx,cy,mx:(cx-cam.x)/cam.z/S,my:(cy-cam.y)/cam.z/S}}
 function agentAt(mx,my){let best=null,bd=1e9;for(const a of AG){if(a.sx==null)continue;const inside=mx>a.sx-9&&mx<a.sx+9&&my>a.sy-30&&my<a.fy+3;
@@ -797,14 +840,14 @@ $('zIn').onclick=()=>zoomAt(cv.width/2,cv.height/2,cam.tz+.5);$('zOut').onclick=
 $('zReset').onclick=()=>{cam.tz=1;cam.tx=0;cam.ty=0;cam.follow=false};
 function renderSandbox(){
   $('sbCount').textContent=office.sandbox.length;
-  if(!office.sandbox.length){$('sandbox').innerHTML='<div class="muted" style="grid-column:1/-1;color:var(--sub);font-size:12px">No sandbox runs yet. Racks light up when the server runs with APEX_SANDBOX=docker.</div>';return}
+  $('sbBox').hidden=!office.sandbox.length;
   $('sandbox').innerHTML=office.sandbox.map(r=>{const cls={running:'run',pass:'pass',fail:'fail'}[r.state]||'';const dc={running:'busy',pass:'on',fail:'err'}[r.state]||'';
     return `<div class="chip ${cls}" style="cursor:default"><div class="n"><i class="dot ${dc}"></i>sandbox-run-${esc(r.n)}<span class="r">${esc(r.state)}</span></div><div class="act">${esc(r.detail||'install → compile → import → pytest')}</div></div>`}).join('');
 }
 function feed(agent,msg){
-  const a=AGM[agent];const col=a?a.shirt:'#9ba1c6';
+  const a=AGM[agent];const col=a?a.shirt:'var(--text)';$('runRow').hidden=false;$('tryRow').hidden=true;
   office.lastFeed.unshift(`<b style="color:${col}">${esc(agent)}</b> ${esc(String(msg).slice(0,110))}`);office.lastFeed=office.lastFeed.slice(0,10);
-  $('feed').innerHTML='Feed: '+office.lastFeed.join(' <span style="color:var(--dim)">│</span> ');
+  $('feed').innerHTML=office.lastFeed.join(' <span style="color:var(--dim)">·</span> ');
   office.events++;$('pEvents').textContent=office.events;
 }
 function setStatus(txt,dotCls){$('pStatus').textContent=txt}
@@ -820,7 +863,7 @@ function showUsage(u,sbx,demo){
   $('usage').innerHTML=`<h3>Cost and tokens${demo?' (offline demo)':''}</h3>
    <div class="muted">${fmt(u.total_tokens)} tokens · ${esc(u.calls)} LLM calls · ${esc(u.wall_seconds)}s · ${esc(cost)}${u.estimated_tokens?' · partly estimated':''}</div>
    ${sbx?`<div class="muted" style="margin-top:4px">Sandbox ${sbx.passed?'passed':'failed'} after ${esc(sbx.attempts)} attempt(s)</div>`:''}
-   <table class="ut"><tr><th>agent</th><th>calls</th><th>tokens</th><th>model</th><th>time</th><th>cost</th></tr>${rows}</table>`;
+   <div class="ut-x"><table class="ut"><tr><th>agent</th><th>calls</th><th>tokens</th><th>model</th><th>time</th><th>cost</th></tr>${rows}</table></div>`;
   office.tokens=u.total_tokens;$('pTok').textContent=fmt(u.total_tokens);
   renderInfo();
 }
@@ -944,8 +987,8 @@ let ws=null,wsOpen=false;
 function connect(){
   if(!/^https?:/.test(location.protocol))return;
   try{ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws'+tokenQS())}catch(e){return}
-  ws.onopen=()=>{wsOpen=true;$('connDot').className='dot on'};
-  ws.onclose=()=>{wsOpen=false;$('connDot').className='dot err';setTimeout(connect,3000)};
+  ws.onopen=()=>{wsOpen=true;$('connDot').className='dot on';$('connDot').title='Connected to APEX'};
+  ws.onclose=()=>{wsOpen=false;$('connDot').className='dot err';$('connDot').title='Not connected to APEX. Trying again.';setTimeout(connect,3000)};
   ws.onerror=()=>{};
   ws.onmessage=e=>{try{handleMsg(JSON.parse(e.data))}catch(err){console.error('handleMsg failed:',err)}};
 }
@@ -960,6 +1003,12 @@ $('runBtn').onclick=()=>{
   else offlineDemo(task);
 };
 $('task').addEventListener('keydown',e=>{if(e.key==='Enter')$('runBtn').click()});
+$('tryRow').addEventListener('click',e=>{if(e.target.tagName==='BUTTON'){$('task').value=e.target.textContent;$('task').focus()}});
+// Options: closes on a click elsewhere or Esc; a dot on the button says something in it is set.
+document.addEventListener('pointerdown',e=>{if(!$('opts').contains(e.target))$('opts').open=false});
+$('opts').addEventListener('keydown',e=>{if(e.key==='Escape'){$('opts').open=false;$('opts').firstElementChild.focus()}});
+const optsMark=()=>$('opts').classList.toggle('set',$('kreplay').checked||!!$('kkey').value.trim());
+$('opts').addEventListener('input',optsMark);
 
 // ── Computer use: the agents work on this laptop while you watch; questions are answered here ──
 const comp={id:null,next:0,q:''};
@@ -1053,12 +1102,12 @@ $('micBtn').addEventListener('click',()=>{
 if(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)
   apiFetch('/api/workspace/voice').then(r=>r.ok?r.json():{engines:[]}).then(j=>{if((j.engines||[]).length)$('micBtn').hidden=false}).catch(()=>{});
 
-fetch('/api/health').then(r=>r.json()).then(h=>{if(h.public_demo){$('kreplay').checked=true;$('compBtn').hidden=true}if(h.hosted)$('compBtn').hidden=true;if(h.hosted&&h.auth_required){if(!APEX_TOKEN)askToken();else apiFetch('/api/memory/stats').then(r=>{if(r.status===401){try{localStorage.removeItem('apexToken');sessionStorage.removeItem('apexToken')}catch(e){}askToken()}})}showRuntime(h.runtime)}).catch(()=>{});
+fetch('/api/health').then(r=>r.json()).then(h=>{if(h.public_demo){$('kreplay').checked=true;optsMark();$('compBtn').hidden=true}if(h.hosted)$('compBtn').hidden=true;if(h.hosted&&h.auth_required){if(!APEX_TOKEN)askToken();else apiFetch('/api/memory/stats').then(r=>{if(r.status===401){try{localStorage.removeItem('apexToken');sessionStorage.removeItem('apexToken')}catch(e){}askToken()}})}showRuntime(h.runtime)}).catch(()=>{});
 // Tell the user where the model runs: on this laptop (offline / USB) or in the cloud.
 function showRuntime(rt){
-  if(!rt)return;const el=$('pRuntime'),m=rt.local_model?' · '+esc(rt.local_model):'';
-  const label={offline:'offline · on this laptop'+m,local:'local model'+m,
-    online:'online · '+esc((rt.cloud||[]).join(', '))+(rt.local?' + local':''),none:'no model yet'}[rt.mode];
+  if(!rt)return;$('noModel').hidden=rt.mode!=='none';const el=$('pRuntime'),m=rt.local_model?' · '+esc(rt.local_model):'';
+  const label={offline:'Offline, on this laptop'+m,local:'Local model'+m,
+    online:'Online · '+esc((rt.cloud||[]).join(', '))+(rt.local?' + local':''),none:'No model yet'}[rt.mode];
   if(!label)return;el.innerHTML='<span class="dot'+(rt.mode==='none'?'':' on')+'"></span><b>'+label+'</b>';el.hidden=false;
 }
 
@@ -1066,10 +1115,9 @@ function showRuntime(rt){
 // Sign-ins open in this laptop's own browser; a pasted token or key goes straight to the
 // encrypted store on the laptop and is never shown again.
 const hub={items:[],f:'all',q:'',form:null,note:{},timer:null,redirect:''};
-const HUB_STATE={connected:['on','connected'],needs_sign_in:['busy','sign in on this laptop'],needs_key:['busy','key needed'],
-  not_connected:['','not connected'],runner_missing:['err','runner missing'],taken:['err','name used by your own server'],working:['busy','working…']};
+const HUB_STATE={connected:['on','Connected'],needs_sign_in:['busy','Sign in again on this laptop'],needs_key:['busy','Needs a key'],
+  not_connected:['',''],runner_missing:['',''],taken:['err','One of your own servers already uses this name'],working:['busy','Waiting for the sign-in…']};
 const RUNNER={npx:'Node.js',uvx:'uv',dsh:'DeepSeek Harness',docker:'Docker'};
-function hubTag(it){return it.kind==='service'?({open:'no sign-in',browser:'sign in',app:'your app',token:'token'}[it.how]||'service'):'via '+(RUNNER[it.how]||it.how)}
 async function hubLoad(){
   let r,j;try{r=await apiFetch('/api/connectors');j=await r.json()}catch(e){$('hubGrid').innerHTML='<div class="hub-empty">Couldn\'t reach APEX on this laptop.</div>';return}
   if(!r.ok){$('hubGrid').innerHTML='<div class="hub-empty">'+esc(j.error||('HTTP '+r.status))+'</div>';return}
@@ -1081,43 +1129,56 @@ function hubNeeds(it){
   if(it.needs)return 'folder';if(it.secret&&it.status!=='needs_key')return 'key';return '';
 }
 function hubForm(it,need){
-  const help=it.help?'<div class="msg">'+esc(it.help)+'</div>':'';
+  const help=it.help?'<div class="msg">'+esc(it.help).replace(/https:\/\/[^\s<)]+/g,u=>'<a href="'+u+'" target="_blank" rel="noopener noreferrer">'+u+'</a>')+'</div>':'';
   let f='';
   if(need==='token')f='<input type="password" name="token" autocomplete="off" spellcheck="false" placeholder="Paste the access token" aria-label="Access token" required>';
   if(need==='app')f='<div class="msg">Give the app this redirect address: '+esc(hub.redirect)+'</div><input type="text" name="client_id" autocomplete="off" spellcheck="false" placeholder="Client ID" aria-label="Client ID" required><input type="password" name="client_secret" autocomplete="off" placeholder="Client secret" aria-label="Client secret" required>';
   if(need==='folder')f='<input type="text" name="folder" spellcheck="false" placeholder="'+(it.needs==='repo'?'A git repo folder':'A project folder')+', on this laptop" aria-label="Folder" required>';
   if(need==='key')f='<input type="password" name="key" autocomplete="off" spellcheck="false" placeholder="Paste the key ('+esc(it.secret)+')" aria-label="Key" required>';
-  return '<form data-id="'+esc(it.id)+'">'+help+f+'<div class="row"><button class="primary" type="submit">'+(need==='app'||it.how==='browser'?'Sign in':'Connect')+'</button><button type="button" data-act="cancel" data-id="'+esc(it.id)+'">Cancel</button></div><div class="msg">Kept on this laptop only, encrypted. APEX never shows it again.</div></form>';
+  return '<form data-id="'+esc(it.id)+'">'+help+f+'<div class="row"><button class="primary" type="submit">'+(need==='app'||it.how==='browser'?'Sign in':'Connect')+'</button><button class="quiet" type="button" data-act="cancel" data-id="'+esc(it.id)+'">Cancel</button></div><div class="msg">Kept on this laptop only, encrypted. APEX never shows it again.</div></form>';
 }
 function hubCard(it){
   const [dot,txt]=HUB_STATE[it.status]||['',it.status];
-  const job=it.job,note=hub.note[it.id];
-  const cls={on:' on',err:' bad',busy:' busy'}[dot]||'';
-  let state=txt;if(it.status==='runner_missing')state='needs '+(RUNNER[it.how]||it.how);
-  let btns='';
-  if(it.status==='working')btns='';
-  else if(it.status==='taken')btns='';
-  else if(['connected','needs_sign_in','needs_key'].includes(it.status)){
-    if(it.status!=='connected')btns+='<button class="primary" data-act="connect" data-id="'+esc(it.id)+'">'+(it.status==='needs_key'?'Add key':'Sign in')+'</button>';
-    btns+='<button data-act="off" data-id="'+esc(it.id)+'">Disconnect</button>';
-  }else if(it.status==='runner_missing')btns='<button disabled title="Install it first">Connect</button>';
-  else btns='<button class="primary" data-act="connect" data-id="'+esc(it.id)+'"'+(hub.offline&&it.kind==='service'?' disabled title="APEX is offline"':'')+'>Connect</button>';
-  let msg='';
-  if(note)msg='<div class="msg'+(note.err?' err':'')+'">'+esc(note.text)+'</div>';
-  else if(job&&job.message)msg='<div class="msg'+(job.state==='error'?' err':'')+'">'+esc(job.message)+'</div>';
-  if(it.status==='runner_missing'&&it.hint)msg+='<div class="msg">'+esc(it.hint)+'</div>';
-  const form=hub.form&&hub.form.id===it.id?hubForm(it,hub.form.need):'';
-  return '<div class="cc'+cls+'"><div class="n"><span class="dot '+dot+'"></span><span class="t">'+esc(it.label)+'</span><span class="tag">'+esc(hubTag(it))+'</span></div>'+
-    '<div class="w">'+esc(it.what)+'</div><div class="s">'+esc(state)+(it.network===false?' · works offline':'')+'</div>'+msg+
-    (form||(btns?'<div class="row">'+btns+'</div>':''))+'</div>';
+  const job=it.job,note=hub.note[it.id],open=hub.form&&hub.form.id===it.id,id=esc(it.id),name=esc(it.label);
+  const b=(act,label,cls,more)=>'<button class="'+(cls||'')+'" data-act="'+act+'" data-id="'+id+'" aria-label="'+label+' '+name+'"'+(more||'')+'>'+label+'</button>';
+  let btn='';
+  if(open||it.status==='working'||it.status==='taken')btn='';
+  else if(it.status==='connected')btn=b('off','Disconnect','quiet');
+  else if(it.status==='needs_sign_in'||it.status==='needs_key')btn=b('connect',it.status==='needs_key'?'Add key':'Sign in','primary');
+  else if(it.status==='runner_missing')btn=b('connect','Connect','',' disabled title="Install '+esc(RUNNER[it.how]||it.how)+' first"');
+  else btn=b('connect','Connect','',hub.offline&&it.kind==='service'?' disabled title="APEX is offline"':'');
+  const line=(t,err)=>'<div class="msg'+(err?' err':'')+'">'+esc(t)+'</div>';
+  let more='';
+  if(note)more=line(note.text,note.err);
+  else if(job&&job.message)more=line(job.message,job.state==='error');
+  else if(txt&&it.status!=='connected')more=line(txt,dot==='err');
+  if(it.status==='runner_missing')more+=line('Needs '+(RUNNER[it.how]||it.how)+'. '+(it.hint||''));
+  if(it.status==='needs_sign_in'||it.status==='needs_key')more+='<div class="row">'+b('off','Disconnect','quiet')+'</div>';
+  if(open)more+=hubForm(it,hub.form.need);
+  return '<div class="cc"><div class="ic" aria-hidden="true">'+esc(String(it.label).trim().slice(0,1).toUpperCase())+(dot?'<span class="dot '+dot+'"></span>':'')+'</div>'+
+    '<div><div class="n">'+name+'</div><div class="w">'+esc(it.what)+(it.network===false?' · works offline':'')+'</div></div>'+btn+
+    (more?'<div class="more">'+more+'</div>':'')+'</div>';
 }
+const HUB_GROUPS=[['Needs you',i=>i.status==='needs_sign_in'||i.status==='needs_key'],['Connected',i=>i.status==='connected'],
+  ['Services',i=>i.kind==='service'],['On this laptop',()=>true]];
 function hubRender(){
-  const q=hub.q.trim().toLowerCase();
+  const q=hub.q.trim().toLowerCase(),grid=$('hubGrid');
   const shown=hub.items.filter(it=>(hub.f==='all'||(hub.f==='on'?it.status==='connected':it.kind===hub.f))&&
     (!q||(it.label+' '+it.id+' '+it.what).toLowerCase().includes(q)));
   const on=hub.items.filter(i=>i.status==='connected').length;
-  $('hubCount').textContent=on+' of '+hub.items.length+' connected'+(hub.offline?' · offline: services wait until you are online':'');
-  $('hubGrid').innerHTML=shown.length?shown.map(hubCard).join(''):'<div class="hub-empty">Nothing matches.</div>';
+  $('hubCount').textContent=on+' of '+hub.items.length+' connected'+(hub.offline?'. Services wait until you are online.':'');
+  // The list is drawn again while a sign-in runs: keep what is typed in an open form, and the focus.
+  const form=grid.querySelector('form'),kept=form?[form.dataset.id,[...form.querySelectorAll('input[name]')].map(el=>[el.name,el.value])]:null;
+  const at=document.activeElement&&grid.contains(document.activeElement)?document.activeElement:null;
+  const focus=at&&(at.name?'input[name="'+at.name+'"]':at.dataset.act?'button[data-act="'+at.dataset.act+'"][data-id="'+at.dataset.id+'"]':'');
+  const groups=HUB_GROUPS.map(([name])=>[name,[]]);
+  for(const it of shown)groups[HUB_GROUPS.findIndex(g=>g[1](it))][1].push(it);
+  groups[3][1].sort((a,b)=>(a.status==='runner_missing')-(b.status==='runner_missing'));
+  grid.innerHTML=shown.length?groups.filter(g=>g[1].length).map(([name,list])=>'<h3>'+name+' · '+list.length+'</h3>'+list.map(hubCard).join('')).join('')
+    :'<div class="hub-empty">'+(q?'No connector matches “'+esc(hub.q.trim())+'”.':hub.f==='on'?'Nothing connected yet.':'No connectors here.')+'</div>';
+  const now=grid.querySelector('form');
+  if(kept&&now&&now.dataset.id===kept[0])for(const [n,v] of kept[1]){const el=now.querySelector('input[name="'+n+'"]');if(el)el.value=v}
+  if(focus){const el=grid.querySelector(focus);if(el)el.focus({preventScroll:true})}
 }
 async function hubPost(id,act,body){
   hub.note[id]={text:act==='connect'?'Working…':'Disconnecting…'};hubRender();
@@ -1147,9 +1208,12 @@ $('hubQ').addEventListener('input',e=>{hub.q=e.target.value;hubRender()});
 document.querySelectorAll('.hub-tabs button').forEach(b=>b.addEventListener('click',()=>{
   hub.f=b.dataset.f;document.querySelectorAll('.hub-tabs button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));hubRender()}));
 function hubToggle(open){
-  $('hubPanel').hidden=!open;$('hubBtn').setAttribute('aria-expanded',String(open));
-  if(open){hubLoad();$('hubQ').focus()}else clearTimeout(hub.timer);
+  $('hubPanel').hidden=$('hubScrim').hidden=!open;$('page').inert=open;$('hubBtn').setAttribute('aria-expanded',String(open));
+  document.body.style.overflow=open?'hidden':'';
+  if(open){hubLoad();$('hubQ').focus()}else{clearTimeout(hub.timer);$('hubBtn').focus()}
 }
+$('hubScrim').addEventListener('click',()=>hubToggle(false));
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('hubPanel').hidden){e.stopImmediatePropagation();hubToggle(false)}},true);
 $('hubBtn').addEventListener('click',()=>hubToggle($('hubPanel').hidden));
 $('hubClose').addEventListener('click',()=>hubToggle(false));
 async function vsSetup(body){
@@ -1202,8 +1266,7 @@ function offlineDemo(task){
 
 // ── boot ──────────────────────────────────────────────────────────────────────
 drawStatic();renderSandbox();
-function tick(){const d=new Date();$('clk').textContent=d.toLocaleTimeString([], {hour12:false});
-  $('date').textContent=d.toLocaleDateString([], {weekday:'short',day:'numeric',month:'short'});renderRoster();if(selected)renderInfo()}
+function tick(){renderRoster();if(selected)renderInfo()}
 tick();setInterval(tick,1000);
 connect();
 if(!/^https?:/.test(location.protocol))setStatus('OFFLINE');
