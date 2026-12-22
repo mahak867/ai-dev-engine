@@ -23,9 +23,9 @@ PERMISSIONS = {
 ONLINE_HOW_TO = ("The online version isn't set yet. Type /online https://<you>-apex.hf.space here "
                  "(or More > Online version address…), or run: apex online https://<you>-apex.hf.space. "
                  "Setting up the Space itself: docs/online.md.")
-DEFAULTS: dict[str, Any] = {"mode": "auto", "permission": "ask", "online_url": "", "x": None, "y": None,
+DEFAULTS: dict[str, Any] = {"mode": "auto", "permission": "ask", "online_url": "", "fx": 0.5, "fy": 0.0,
                             "before_offline": "auto", "view": "bar", "reduce_motion": False}
-VIEWS = ("dock", "bar", "pane")           # just the dock, the dock and the bar, or the panel open too
+VIEWS = ("micro", "dock", "bar", "pane")  # the little pill, the dock, the dock and the bar, or the panel open too
 
 
 def path() -> Path:
@@ -47,6 +47,10 @@ def load() -> dict[str, Any]:
         out["before_offline"] = "auto"
     if out["view"] not in VIEWS:
         out["view"] = "bar"
+    for k in ("fx", "fy"):          # where on the screen: 0 is left / top, 1 is right / bottom
+        v = out[k]
+        ok = isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1
+        out[k] = float(v) if ok else DEFAULTS[k]
     out["reduce_motion"] = out["reduce_motion"] is True
     if out["permission"] not in PERMISSIONS:
         out["permission"] = "ask"

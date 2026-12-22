@@ -4,8 +4,10 @@ Collapsed it's the dock and the bar at the top of the screen. Typing and pressin
 panel downwards: what the agents are doing on the left, the conversation on the right, and along
 the top of it the connection, Online/Offline and how much APEX may do without asking.
 "Dock only" (or Esc) folds it all to just the dock; a click on the dock brings it back as it was.
+The dock's "–" (or Esc again) shrinks it to a little pill; a click on the pill brings the dock back.
+Drag any of them anywhere: it stays there, and near an edge or a corner it sits right on it.
 
-The window is only as big as what it shows, centred at the top, and drawn as Apple-style dark glass
+The window is only as big as what it shows, and drawn as Apple-style dark glass
 (see ``glass``: continuous corners, hairline, top highlight, sheen, a soft shadow; pill buttons that
 fade on hover; a spring when it opens, folds or docks, off with the ``reduce_motion`` pref): the desktop shows round it and takes every click outside APEX's own parts. On Windows
 it has no frame and the gaps are see-through and click-through; it stays on top. Elsewhere it's an
@@ -14,6 +16,7 @@ ordinary small window called APEX, see-through where the window manager allows.
 from __future__ import annotations
 
 import contextlib
+import math
 import os
 import subprocess
 import sys
@@ -88,14 +91,16 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         if self.win:
             root.overrideredirect(True)
         self.blur = False
+        self._clipped: list[tuple[int, int, int, int, int]] = []
         took = glass.apply(root, alpha=glass.ALPHA_PANE, key=KEY)
         self.bg = glass.window_bg(sys.platform, KEY, BG, took.get("transparent", False))
         root.configure(bg=self.bg)
         root.attributes("-topmost", True)
-        self.sw, self.sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        self.area = glass.work_area((root.winfo_screenwidth(), root.winfo_screenheight()))   # no taskbar
+        self.room = self.area[2], self.area[3]
         self.fold = glass.Fold(str(self.prefs.get("view") or "bar"))
-        self.pane_w = min(PANE_W, self.sw - 2 * glass.EDGE - 2 * INSET - 2 * SP)
-        self.pane_h = glass.pane_height(self.sh, PANE_H, DOCK_TOP + DOCK_H + 8 + BAR_H + 2 * INSET + 4 * SP + 2 * GAP)
+        self.pane_w = min(PANE_W, self.room[0] - 2 * glass.EDGE - 2 * INSET - 2 * SP)
+        self.pane_h = glass.pane_height(self.room[1], PANE_H, DOCK_TOP + DOCK_H + 8 + BAR_H + 2 * INSET + 4 * SP + 2 * GAP)
         self.anim = glass.Animator(root)
         self.chosen: str | None = None
         self.job: jobs.Job | None = None
@@ -132,20 +137,25 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self.cv = tk.Canvas(root, width=DOCK_W + 2 * DOCK_PAD, height=DOCK_TOP + DOCK_H + 8, bg=bg,
                             highlightthickness=0)
         self.cv.pack(side="top")
-        self.cv.bind("<Button-1>", self._drag_start)
-        self.cv.bind("<ButtonRelease-1>", self._dock_release)
+        self._draggable(self.cv, self._dock_release)
+        self.cv.bind("<Button-3>", self._dock_menu)
+        self.micro_cv = tk.Canvas(root, width=glass.MICRO_W + 2 * SP, height=glass.MICRO_H + 2 * SP, bg=bg,
+                                  highlightthickness=0, cursor="hand2")
+        self._draggable(self.micro_cv, lambda ev: self._from_micro())
+        self.micro_cv.bind("<Button-3>", self._view_menu)
         if self.dnd is not None:            # files dropped on an agent (optional tkinterdnd2)
             try:
                 self.cv.drop_target_register(self.dnd.DND_FILES)
                 self.cv.dnd_bind("<<Drop>>", self._drop)
             except Exception:  # noqa: BLE001 - drag and drop is extra; the sprite menu always works
                 self.dnd = None
-        self.cv.bind("<B1-Motion>", self._drag)
 
         # the bar: its contents sit on a rounded glass slab drawn on a canvas, sized to them
         self.bar_cv = tk.Canvas(root, bg=bg, highlightthickness=0, width=BAR_W, height=BAR_H)
         self.bar = bar = tk.Frame(self.bar_cv, bg=PANEL)
         self.bar_cv.create_window(INSET + 4 + SP, INSET - 2 + SP, window=bar, anchor="nw")
+        self._draggable(self.bar_cv)
+        self._draggable(bar)
         self.chip = Pill(self, bar, "", lambda: self._cycle(1), fg=ACCENT, font=self.small)
         self.chip.pack(side="left", padx=(8, 4), pady=8)
         self.entry = tk.Entry(bar, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat", font=self.ui,
@@ -161,7 +171,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         e.bind("<Return>", lambda ev: self._enter())
         e.bind("<Tab>", lambda ev: self._cycle(1))
         e.bind("<Shift-Tab>", lambda ev: self._cycle(-1))
-        root.bind("<Escape>", lambda ev: self._to_dock())     # anywhere in APEX: fold to the dock
+        root.bind("<Escape>", lambda ev: self._smaller())     # anywhere in APEX: one size down
         e.bind("<KeyRelease>", lambda ev: self._update_chip())
         e.bind("<FocusIn>", lambda ev: self._focus(True))
         e.bind("<FocusOut>", lambda ev: self._focus(False))
@@ -182,6 +192,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
                          outline=EDGE_LINE, fill=PAGE, top=PAGE, shine="#26262a", pad=SP)
         top = tk.Frame(pane, bg=PAGE)
         top.pack(side="top", fill="x", padx=12, pady=(6, 10))
+        self._draggable(top)
         self.mode_seg = Segmented(self, top, [("auto", "Auto"), ("online", "Online"), ("offline", "Offline")],
                                   self._pick_mode)
         self.mode_seg.pack(side="left", padx=(0, 8))
@@ -322,7 +333,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         return self.fold.open
 
     def _width(self) -> int:
-        """The dock canvas's width: the widest part showing, so the dock stays centred over it."""
+        """The dock canvas's width."""
         return int(self.cv.cget("width"))
 
     def _parts(self) -> dict[str, tuple[int, int]]:
@@ -334,41 +345,64 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             self._bar_size = (bw, bh)
             self.bar_cv.configure(width=bw, height=bh)
             self._paint_bar(FOCUS if self.root.focus_get() is self.entry else BORDER)
-        return {"dock": (DOCK_W + 2 * DOCK_PAD, DOCK_TOP + DOCK_H + 8),
+        return {"micro": (glass.MICRO_W + 2 * SP, glass.MICRO_H + 2 * SP),
+                "dock": (DOCK_W + 2 * DOCK_PAD, DOCK_TOP + DOCK_H + 8),
                 "bar": (bw, bh),
                 "pane": (self.pane_w + 2 * INSET + 2 * SP, self.pane_h + 2 * INSET + 2 * SP + GAP)}
 
     def _place(self) -> None:
-        """Size the window to what shows (never the screen) and centre it where it was."""
-        self._show_size(glass.window_size(self.fold.view, self._parts(), (self.sw, self.sh)))
+        """Size the window to what shows (never the screen) and keep it where it was put."""
+        self._show_size(glass.window_size(self.fold.view, self._parts(), self.room))
 
     def _show_size(self, size: tuple[int, int]) -> None:
-        """One frame: the window at ``size``, centred where it was, the dock kept centred in it."""
+        """One frame: the window at ``size``, in its place on the screen. The parts line up inside it by
+        the same share (``fx``), so in a corner they all sit flush and opening the bar never moves the dock."""
         w, h = size
-        if self._width() != w:
-            self.cv.configure(width=w)
-            self._paint_dock()
-        x = self.prefs.get("x")                  # saved as the left edge of a bar-wide window, as before
-        cx = None if x is None else int(x) + BAR_W / 2
-        x0, y0 = glass.position((w, h), (self.sw, self.sh), cx, self.prefs.get("y"))
+        for part in (self.cv, self.bar_cv, self.pane_cv):
+            if part.winfo_manager():
+                part.pack_configure(anchor="w", padx=(self._indent(w, int(part.cget("width"))), 0))
+        x0, y0 = glass.position((w, h), self.area, self.prefs["fx"], self.prefs["fy"])
         self.root.geometry(f"{w}x{h}+{x0}+{y0}")
         if self.blur:
-            glass.clip_region(self.root, self._slabs(w, h))
+            # Move first, then clip: Windows answers a new region with the window's current place, and Tk
+            # then forgets a move it hasn't made yet, which left APEX stuck in the top left corner.
+            self.root.update_idletasks()
+            slabs = self._slabs(w, h)
+            if slabs != self._clipped:
+                glass.clip_region(self.root, slabs)
+                self._clipped = slabs
+
+    def _indent(self, w: int, part_w: int) -> int:
+        return round(self.prefs["fx"] * max(0, w - part_w))
 
     def _slabs(self, w: int, h: int) -> list[tuple[int, int, int, int, int]]:
         """Where the glass is in the window, shadows included, cut at height ``h``: the blur's region."""
+        if self.fold.tiny:
+            return [(0, 0, w, h, h // 2)]
         dock_h = DOCK_TOP + DOCK_H + 8
-        out = [((w - DOCK_W) // 2 - SP, DOCK_TOP - SP, (w + DOCK_W) // 2 + SP, DOCK_TOP + DOCK_H + SP, 18 + SP)]
+        x = self._indent(w, self._width()) + DOCK_PAD
+        out = [(x - SP, DOCK_TOP - SP, x + DOCK_W + SP, DOCK_TOP + DOCK_H + SP, 18 + SP)]
         bw, bh = getattr(self, "_bar_size", (BAR_W, BAR_H))
         if self.bar_cv.winfo_manager():
-            out.append(((w - bw) // 2, dock_h, (w + bw) // 2, dock_h + bh, glass.RADIUS + SP))
+            x = self._indent(w, bw)
+            out.append((x, dock_h, x + bw, dock_h + bh, glass.RADIUS + SP))
         if self.pane_cv.winfo_manager():
             pw, ph = self.pane_w + 2 * INSET + 2 * SP, self.pane_h + 2 * INSET + 2 * SP
-            out.append(((w - pw) // 2, dock_h + bh + GAP, (w + pw) // 2, dock_h + bh + GAP + ph, glass.RADIUS + SP))
+            x = self._indent(w, pw)
+            out.append((x, dock_h + bh + GAP, x + pw, dock_h + bh + GAP + ph, glass.RADIUS + SP))
         return [(x0, y0, x1, min(y1, h), r) for x0, y0, x1, y1, r in out if y0 < h]
 
     def _pack_view(self, view: str, keep: bool = False) -> None:
         """Pack the parts ``view`` shows; with ``keep``, leave the others packed (they are folding away)."""
+        if view == "micro":
+            for part in (self.cv, self.bar_cv, self.pane_cv):
+                part.pack_forget()
+            self._paint_micro()
+            self.micro_cv.pack(side="top")
+            return
+        self.micro_cv.pack_forget()
+        if not self.cv.winfo_manager():
+            self.cv.pack(side="top")
         if view != "dock":
             self.bar_cv.pack(side="top", after=self.cv)
         elif not keep:
@@ -379,25 +413,27 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             self.pane_cv.pack_forget()
 
     def _apply_view(self, save: bool = True) -> None:
-        """Show the dock, the bar or the panel as ``self.fold`` says; hidden parts keep what they hold.
+        """Show the pill, the dock, the bar or the panel as ``self.fold`` says; hidden parts keep what they hold.
 
         The height springs from where it is to where it's going (the width changes at once: the
-        extra is clear desktop either side, so nothing seen jumps). Reduce motion skips the spring.
+        extra is clear desktop either side, so nothing seen jumps). Reduce motion skips the spring,
+        and so does the pill, which shares nothing with the dock to slide.
         """
         view = self.fold.view
+        pill = view == "micro" or bool(self.micro_cv.winfo_manager())
         self.anim.cancel()
         start = (self.root.winfo_width(), self.root.winfo_height())
-        moving = self.root.winfo_ismapped() and start[1] > 1 and not glass.reduce_motion(self.prefs)
+        moving = self.root.winfo_ismapped() and start[1] > 1 and not pill and not glass.reduce_motion(self.prefs)
         self._pack_view(view, keep=moving)
         self.fold_b.configure(text="▴" if view == "pane" else "▾")
-        alpha = glass.ALPHA_DOCK if view == "dock" else glass.ALPHA_PANE
+        alpha = glass.ALPHA_DOCK if view in ("micro", "dock") else glass.ALPHA_PANE
         glass.apply(self.root, alpha=min(alpha, glass.ALPHA_BLUR) if self.blur else alpha, key=KEY)
 
         def land() -> None:
             self._pack_view(view)
             self._place()
         if moving:
-            end = glass.window_size(view, self._parts(), (self.sw, self.sh))
+            end = glass.window_size(view, self._parts(), self.room)
             w = max(start[0], end[0])
             self.anim.run(glass.frames((w, start[1]), (w, end[1])), self._show_size, land)
         else:
@@ -416,19 +452,54 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             self._apply_view()
             self.entry.focus_force()
 
+    def _to_micro(self) -> None:
+        if self.fold.shrink():
+            self._apply_view()
+
+    def _from_micro(self) -> None:
+        if self.fold.grow():
+            self._apply_view()
+
+    def _smaller(self) -> None:
+        if self.fold.escape():
+            self._apply_view()
+
+    # ── dragging: any part moves the whole thing ─────────────────────────────
+    def _draggable(self, widget: Any, click: Any = None) -> None:
+        """Drag ``widget`` to move APEX; a press that didn't move is a ``click``."""
+        widget.bind("<Button-1>", self._drag_start)
+        widget.bind("<B1-Motion>", self._drag)
+        widget.bind("<ButtonRelease-1>", lambda ev: self._drag_end(ev, click))
+
     def _drag_start(self, ev: Any) -> None:
-        self._grab = (ev.x_root - self.root.winfo_x(), ev.y_root - self.root.winfo_y())
-        self._press = (ev.x_root, ev.y_root)
+        held = self.micro_cv if self.fold.tiny else self.cv       # what is placed by fx: the pill or the dock
+        self._grab = (ev.x_root - held.winfo_rootx(), ev.y_root - self.root.winfo_rooty(), held.winfo_width())
+        self._press, self._moved = (ev.x_root, ev.y_root), False
 
     def _drag(self, ev: Any) -> None:
-        left = ev.x_root - self._grab[0]
-        self.prefs["x"] = int(left + self.root.winfo_width() / 2 - BAR_W / 2)
-        self.prefs["y"] = max(0, ev.y_root - self._grab[1])
+        if not hasattr(self, "_grab"):
+            return
+        px, py = self._press
+        if not self._moved and abs(ev.x_root - px) <= 4 and abs(ev.y_root - py) <= 4:
+            return
+        self._moved = True
+        self.anim.cancel()
+        self._pack_view(self.fold.view)
+        dx, dy, wide = self._grab
+        self.prefs["fx"], self.prefs["fy"] = glass.fractions(
+            ev.x_root - dx, ev.y_root - dy, (wide, self.root.winfo_height()), self.area)
         self._place()
+
+    def _drag_end(self, ev: Any, click: Any = None) -> None:
+        if getattr(self, "_moved", False):
+            self._moved = False
+            prefs.save(self.prefs)           # stays there next time, however APEX is closed
+        elif click is not None:
+            click(ev)
 
     # ── the dock ────────────────────────────────────────────────────────────
     def _draw_dock(self) -> None:
-        self._paint_dock()
+        self._paint_micro() if self.fold.tiny else self._paint_dock()
         self.root.after(110, self._draw_dock)
 
     def _paint_dock(self) -> None:
@@ -447,6 +518,8 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         cx0, cy0, cx1, cy1 = glass.chevron_box(self._width(), DOCK_W)   # unfold / fold to the dock
         cv.create_text((cx0 + cx1) / 2, (cy0 + cy1) / 2, text="▾" if self.fold.docked else "▴",
                        fill=ACCENT if self.fold.docked else MUTED, font=self.bold)
+        mx0, my0, mx1, my1 = glass.shrink_box(self._width(), DOCK_W)     # shrink to the pill
+        cv.create_text((mx0 + mx1) / 2, (my0 + my1) / 2, text="–", fill=MUTED, font=self.bold)
         busy = self._busy_agent()
         for i, a in enumerate(AGENTS):
             fx, fy, s = x0 + 56 + SLOT / 2 + i * SLOT, y1 - 15, 2.0
@@ -457,6 +530,19 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
                 cv.create_rectangle(fx + rx * s, fy + ry * s, fx + (rx + w) * s, fy + (ry + h) * s,
                                     fill=solid(col), width=0)
             cv.create_oval(fx - 2, fy + 8, fx + 2, fy + 12, fill=STATUS_COL[status], outline="")
+
+    def _paint_micro(self) -> None:
+        """The pill: APEX's name and one light, the connection's colour, breathing while an agent works."""
+        cv = self.micro_cv
+        w, h = glass.MICRO_W + 2 * SP, glass.MICRO_H + 2 * SP
+        cv.delete("all")
+        glass.draw_glass(cv, w, h, r=glass.MICRO_H / 2, pad=SP, lower=False)
+        col, r = NET_COL.get(self.net_state, MUTED), 3.0
+        if self._busy_now():
+            col, r = ACCENT, 3.0 + (0.0 if glass.reduce_motion(self.prefs) else math.sin(time.monotonic() * 5))
+        x, y = SP + 12, h / 2
+        cv.create_oval(x - r, y - r, x + r, y + r, fill=col, outline="")
+        cv.create_text(SP + 20, y, text="APEX", anchor="w", fill=TEXT, font=(self.ui[0], 8, "bold"))
 
     def _busy_agent(self) -> str:
         if self.chat.busy:
@@ -1098,8 +1184,8 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
 
     def _dock_release(self, ev: Any) -> None:
         """A click (not a drag) on an agent in the dock opens its menu."""
-        px, py = getattr(self, "_press", (ev.x_root, ev.y_root))
-        if abs(ev.x_root - px) > 4 or abs(ev.y_root - py) > 4:
+        if glass.on_shrink(ev.x, ev.y, self._width(), DOCK_W):
+            self._to_micro()
             return
         if glass.on_chevron(ev.x, ev.y, self._width(), DOCK_W):
             self._from_dock() if self.fold.docked else self._to_dock()
@@ -1109,6 +1195,25 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             self._agent_menu(agent, ev.x_root, ev.y_root)
         elif self.fold.docked:            # a click anywhere else on the dock brings the bar back
             self._from_dock()
+
+    def _dock_menu(self, ev: Any) -> None:
+        """Right-click: the agent's menu, or the sizes when it's not on an agent."""
+        agent = ac.dock_agent_at(ev.x, ev.y, self._width(), DOCK_W)
+        self._agent_menu(agent, ev.x_root, ev.y_root) if agent else self._view_menu(ev)
+
+    def _view_menu(self, ev: Any) -> None:
+        m = self.tk.Menu(self.root, tearoff=0, bg=PANEL, fg=TEXT, activebackground=BORDER, activeforeground=TEXT)
+        if self.fold.tiny:
+            m.add_command(label="Show the dock", command=self._from_micro)
+        else:
+            m.add_command(label="Shrink to the pill", command=self._to_micro)
+        m.add_command(label="Open the chat", command=self._expand)
+        m.add_separator()
+        m.add_command(label="Quit APEX", command=self.quit)
+        try:
+            m.tk_popup(ev.x_root, ev.y_root)
+        finally:
+            m.grab_release()
 
     def _agent_menu(self, agent: str, x: int, y: int) -> None:
         m = self.tk.Menu(self.root, tearoff=0, bg=PANEL, fg=TEXT, activebackground=BORDER, activeforeground=TEXT)
@@ -1262,7 +1367,9 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         self._say_apex(msg, tag)
 
     def _toggle_panel(self) -> None:
-        if self.root.state() == "withdrawn" or self.fold.docked:
+        if self.root.state() != "withdrawn" and self.fold.tiny:
+            self._from_micro()
+        elif self.root.state() == "withdrawn" or self.fold.docked:
             self.root.deiconify()
             self._from_dock()
             self.entry.focus_force()

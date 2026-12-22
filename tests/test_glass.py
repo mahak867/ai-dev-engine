@@ -40,11 +40,43 @@ def test_even_huge_parts_leave_the_desktop_showing():
     assert (w, h) == (1366 - 2 * glass.EDGE, 768 - 2 * glass.EDGE)
 
 
-def test_centred_at_the_top_and_kept_on_screen():
-    assert glass.geometry("bar", PARTS, (1366, 768)) == f"640x144+{(1366 - 640) // 2}+0"
-    x, y = glass.position((932, 632), (1366, 768), centre_x=1360, top=500)
-    assert x == 1366 - 932 and y == 768 - 632            # dragged off the edge: pulled back on
-    assert glass.position((406, 98), (1366, 768), centre_x=-50) == (0, 0)
+AREA = (0, 0, 1536, 912)                                # a 1920x1200 laptop at 125%, taskbar at the bottom
+PILL = (glass.MICRO_W + 8, glass.MICRO_H + 8)
+
+
+def test_the_pill_is_the_only_thing_shown_and_the_smallest():
+    parts = {**PARTS, "micro": PILL}
+    assert glass.window_size("micro", parts, (1920, 1080)) == PILL
+    assert glass.window_size("dock", parts, (1920, 1080)) == DOCK       # the pill never adds to the dock
+
+
+@pytest.mark.parametrize(("fx", "fy"), [(0, 0), (1, 0), (0, 1), (1, 1)])
+def test_every_view_stays_in_the_corner_you_chose(fx, fy):
+    for size in (PILL, DOCK, (BAR[0], 144), (932, 632)):
+        x, y = glass.position(size, AREA, fx, fy)
+        assert x == (1536 - size[0] if fx else 0)
+        assert y == (912 - size[1] if fy else 0)          # above the taskbar
+
+
+def test_opening_the_panel_never_moves_the_dock_sideways():
+    for fx in (0, 0.13, 0.5, 0.8, 1):
+        dock_x = glass.position(DOCK, AREA, fx)[0]
+        wide_x = glass.position((932, 632), AREA, fx)[0]
+        assert abs(wide_x + round(fx * (932 - DOCK[0])) - dock_x) <= 1
+
+
+def test_dragging_round_trips_snaps_and_stays_on_screen():
+    assert glass.position(DOCK, AREA) == ((1536 - DOCK[0]) // 2, 0)      # the start: top middle
+    fx, fy = glass.fractions(300, 400, DOCK, AREA)
+    assert glass.position(DOCK, AREA, fx, fy) == (300, 400)
+    assert glass.fractions(-80, 5000, DOCK, AREA) == (0, 1)              # dragged off: pulled back on
+    assert glass.fractions(glass.SNAP, 912 - DOCK[1] - 5, DOCK, AREA) == (0, 1)     # near a corner: in it
+    assert glass.fractions(10, 10, (2000, 2000), AREA) == (0, 0)         # no room at all
+    assert glass.position(DOCK, (100, 40, 1000, 800), 0, 0) == (100, 40)  # a taskbar on the left or top
+
+
+def test_work_area_is_the_screen_where_it_is_not_known():
+    assert glass.work_area((800, 600), platform="linux") == (0, 0, 800, 600)
 
 
 def test_unknown_view_falls_back_to_the_bar():
@@ -104,6 +136,41 @@ def test_escape_folds_to_the_dock_from_anywhere():
         assert f.view == "dock"
         f.toggle_dock()
         assert f.view == start
+
+
+def test_down_to_the_pill_and_back_up():
+    f = glass.Fold("pane")
+    assert f.escape() and f.docked and f.escape() and f.tiny
+    assert not f.escape() and not f.shrink()               # as small as it gets
+    assert f.grow() and f.docked and not f.grow()          # a click on the pill: the dock
+    assert f.undock() and f.open                           # a click on the dock: the chat, as it was
+    assert f.shrink() and f.expand() and f.open            # a question opens it from the pill too
+    assert glass.Fold("micro").tiny
+
+
+def test_the_shrink_button_is_clear_of_the_chevron_and_the_agents():
+    from apex.desk import agents_chat as ac
+    from apex.desk.ui import DOCK_W
+    width = DOCK_W + 16
+    x0, y0, x1, y1 = glass.shrink_box(width, DOCK_W)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    assert glass.on_shrink(cx, cy, width, DOCK_W) and not glass.on_chevron(cx, cy, width, DOCK_W)
+    assert y1 <= overlay.DOCK_TOP + overlay.DOCK_H
+    for x in range(int(x0), int(x1) + 1):
+        assert ac.dock_agent_at(x, cy, width, DOCK_W) == ""
+
+
+def test_the_place_is_remembered_and_nonsense_is_not(tmp_path, monkeypatch):
+    monkeypatch.setenv("APEX_MEMORY_DIR", str(tmp_path / "memory"))
+    p = prefs.load()
+    assert (p["fx"], p["fy"]) == (0.5, 0.0)
+    p.update(fx=1.0, fy=1.0, view="micro")
+    prefs.save(p)
+    p = prefs.load()
+    assert (p["fx"], p["fy"], p["view"]) == (1.0, 1.0, "micro")
+    prefs.path().write_text('{"fx": "left", "fy": 7, "x": -137}', encoding="utf-8")
+    p = prefs.load()
+    assert (p["fx"], p["fy"]) == (0.5, 0.0) and "x" not in p
 
 
 def test_collapse_and_expand():

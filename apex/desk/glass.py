@@ -1,7 +1,7 @@
-"""The glass look, the motion and the three sizes of the desk window, kept apart from Tk so they can be tested.
+"""The glass look, the motion and the four sizes of the desk window, kept apart from Tk so they can be tested.
 
-APEX never covers the desktop. Its window is only as big as what it shows, centred at the top:
-just the dock, the dock and the bar, or the dock, the bar and the panel. Around and between them
+APEX never covers the desktop. Its window is only as big as what it shows, wherever you dragged it:
+a little pill, just the dock, the dock and the bar, or the dock, the bar and the panel. Around and between them
 the desktop shows through and takes the clicks (on Windows the see-through key colour does that).
 What is drawn is a little see-through too, like dark glass: ``-alpha`` per window where the
 platform has it. Every one of those window calls is optional: a window manager without them just
@@ -25,6 +25,7 @@ What is real and what is only drawn, per platform (``blur_behind`` and ``apply``
 
 ``Fold`` is the dock-only button: fold everything to the dock, and one click on the dock brings
 back the bar or the panel exactly as it was (the chat and the activity are only hidden, not cleared).
+From the dock it goes one smaller, to the pill; a click on the pill brings the dock back.
 """
 from __future__ import annotations
 
@@ -33,7 +34,9 @@ import sys
 from collections.abc import Callable, Sequence
 from typing import Any
 
-VIEWS = ("dock", "bar", "pane")
+VIEWS = ("micro", "dock", "bar", "pane")
+MICRO_W, MICRO_H = 58, 22    # the pill: the smallest APEX gets
+SNAP = 16                    # let go this close to a screen edge and it sits on the edge
 ALPHA_PANE = 0.92            # the bar and the panel: glass, text still easy to read
 ALPHA_DOCK = 0.95            # the dock alone is a touch more solid
 ALPHA_LAYER = 0.95           # the computer-use layer (dock and the agents)
@@ -54,7 +57,7 @@ DOCK_TOP = 12                # as apex.computer.overlay (kept here so this file 
 
 
 class Fold:
-    """Which of the three the window shows, and what the dock-only button brings back.
+    """Which of the four the window shows, and what the dock-only button brings back.
 
     ``dock`` folds to the dock and remembers whether the bar or the panel was showing; ``undock``
     (a click on the dock, its chevron, the tray) brings that back. Esc folds to the dock too.
@@ -62,7 +65,7 @@ class Fold:
 
     def __init__(self, view: str = "bar") -> None:
         self.view = view if view in VIEWS else "bar"
-        self.back = "bar" if self.view == "dock" else self.view
+        self.back = self.view if self.view in ("bar", "pane") else "bar"
 
     @property
     def open(self) -> bool:
@@ -71,6 +74,26 @@ class Fold:
     @property
     def docked(self) -> bool:
         return self.view == "dock"
+
+    @property
+    def tiny(self) -> bool:
+        return self.view == "micro"
+
+    def shrink(self) -> bool:
+        """Down to the pill. What the dock brings back later is remembered as it was."""
+        if self.view == "micro":
+            return False
+        if self.view != "dock":
+            self.back = self.view
+        self.view = "micro"
+        return True
+
+    def grow(self) -> bool:
+        """A click on the pill: the dock."""
+        if self.view != "micro":
+            return False
+        self.view = "dock"
+        return True
 
     def expand(self) -> bool:
         """Open the panel (from the dock too: something needs showing). True if anything changed."""
@@ -88,11 +111,13 @@ class Fold:
     def dock(self) -> bool:
         if self.view == "dock":
             return False
-        self.back, self.view = self.view, "dock"
+        if self.view != "micro":
+            self.back = self.view
+        self.view = "dock"
         return True
 
     def undock(self) -> bool:
-        if self.view != "dock":
+        if self.view not in ("micro", "dock"):
             return False
         self.view = self.back if self.back in ("bar", "pane") else "bar"
         return True
@@ -100,7 +125,9 @@ class Fold:
     def toggle_dock(self) -> bool:
         return self.undock() if self.docked else self.dock()
 
-    escape = dock
+    def escape(self) -> bool:
+        """One size down: the panel or the bar to the dock, the dock to the pill."""
+        return self.shrink() if self.docked else False if self.tiny else self.dock()
 
 
 def pane_height(screen_h: int, wanted: int, above: int) -> int:
@@ -114,7 +141,8 @@ def window_size(view: str, parts: dict[str, tuple[int, int]], screen: tuple[int,
     ``parts`` holds the size each part asks for ("dock", "bar", "pane"); the gap between parts is
     already in them. The result never reaches the screen's edges, so the desktop always shows round it.
     """
-    shown = VIEWS[: VIEWS.index(view if view in VIEWS else "bar") + 1]
+    view = view if view in VIEWS else "bar"
+    shown = VIEWS[:1] if view == "micro" else VIEWS[1: VIEWS.index(view) + 1]
     sizes = [parts[p] for p in shown if p in parts]
     w = max((s[0] for s in sizes), default=1)
     h = sum(s[1] for s in sizes) or 1
@@ -122,22 +150,43 @@ def window_size(view: str, parts: dict[str, tuple[int, int]], screen: tuple[int,
     return max(1, min(w, sw - 2 * EDGE)), max(1, min(h, sh - 2 * EDGE))
 
 
-def position(size: tuple[int, int], screen: tuple[int, int], centre_x: float | None = None,
-             top: float | None = None) -> tuple[int, int]:
-    """Top-left corner: centred on ``centre_x`` (the screen's middle if unset), at ``top``, kept on screen."""
-    w, h = size
-    sw, sh = screen
-    cx = sw / 2 if centre_x is None else float(centre_x)
-    x = int(round(cx - w / 2))
-    y = int(top or 0)
-    return max(0, min(x, sw - w)), max(0, min(y, sh - h))
+def position(size: tuple[int, int], area: tuple[int, int, int, int], fx: float = 0.5,
+             fy: float = 0.0) -> tuple[int, int]:
+    """Top-left corner of something ``size`` big in the screen's free ``area`` (x, y, w, h).
+
+    ``fx`` and ``fy`` say where in the room left over it sits: 0 is the left / top edge, 1 the right /
+    bottom, 0.5 the middle. So every view, from the pill to the panel, stays in the corner you chose.
+    """
+    (w, h), (ax, ay, aw, ah) = size, area
+    fx, fy = max(0.0, min(1.0, fx)), max(0.0, min(1.0, fy))
+    return ax + round(fx * max(0, aw - w)), ay + round(fy * max(0, ah - h))
 
 
-def geometry(view: str, parts: dict[str, tuple[int, int]], screen: tuple[int, int],
-             centre_x: float | None = None, top: float | None = None) -> str:
-    w, h = window_size(view, parts, screen)
-    x, y = position((w, h), screen, centre_x, top)
-    return f"{w}x{h}+{x}+{y}"
+def fractions(x: float, y: float, size: tuple[int, int], area: tuple[int, int, int, int],
+              snap: int = SNAP) -> tuple[float, float]:
+    """The other way round: the ``fx, fy`` for a top-left corner dragged to ``x, y`` (kept on screen,
+    and snapped to an edge it is let go near)."""
+    def one(pos: float, room: float) -> float:
+        if room <= 0 or pos <= snap:
+            return 0.0
+        return 1.0 if pos >= room - snap else pos / room
+    (w, h), (ax, ay, aw, ah) = size, area
+    return one(x - ax, aw - w), one(y - ay, ah - h)
+
+
+def work_area(screen: tuple[int, int], platform: str | None = None) -> tuple[int, int, int, int]:
+    """The main screen without the taskbar (x, y, w, h); the whole screen where that isn't known."""
+    if (platform or sys.platform).startswith("win"):
+        try:
+            import ctypes
+            from ctypes import wintypes
+            r = wintypes.RECT()
+            got = ctypes.windll.user32.SystemParametersInfoW(0x30, 0, ctypes.byref(r), 0)  # type: ignore[attr-defined]
+            if got and r.right > r.left and r.bottom > r.top:
+                return r.left, r.top, r.right - r.left, r.bottom - r.top
+        except Exception:  # noqa: BLE001 - the whole screen, then
+            pass
+    return 0, 0, screen[0], screen[1]
 
 
 def _attr(root: Any, name: str, value: Any) -> bool:
@@ -235,6 +284,17 @@ def chevron_box(width: float, dock_w: float) -> tuple[float, float, float, float
 
 def on_chevron(x: float, y: float, width: float, dock_w: float) -> bool:
     x0, y0, x1, y1 = chevron_box(width, dock_w)
+    return x0 <= x <= x1 and y0 <= y <= y1
+
+
+def shrink_box(width: float, dock_w: float) -> tuple[float, float, float, float]:
+    """The dock's shrink-to-a-pill button: right under the chevron, clear of the agents."""
+    x0, _, x1, y1 = chevron_box(width, dock_w)
+    return x0, y1 + 1, x1, y1 + 27
+
+
+def on_shrink(x: float, y: float, width: float, dock_w: float) -> bool:
+    x0, y0, x1, y1 = shrink_box(width, dock_w)
     return x0 <= x <= x1 and y0 <= y <= y1
 
 

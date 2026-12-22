@@ -48,12 +48,12 @@ def data_dir(tmp_path, monkeypatch):
 def test_prefs_defaults_and_round_trip(data_dir):
     p = prefs.load()
     assert p["mode"] == "auto" and p["permission"] == "ask" and p["online_url"] == ""
-    p.update(mode="offline", permission="full", online_url="https://example.hf.space", x=40)
+    p.update(mode="offline", permission="full", online_url="https://example.hf.space", fx=0.25)
     prefs.save(p)
     assert prefs.path() == data_dir / "desk.json"
     again = prefs.load()
-    assert (again["mode"], again["permission"], again["online_url"], again["x"]) == \
-        ("offline", "full", "https://example.hf.space", 40)
+    assert (again["mode"], again["permission"], again["online_url"], again["fx"]) == \
+        ("offline", "full", "https://example.hf.space", 0.25)
 
 
 def test_prefs_ignores_bad_values(data_dir):
