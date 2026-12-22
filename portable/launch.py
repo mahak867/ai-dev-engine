@@ -47,7 +47,7 @@ import usb_models  # noqa: E402  (stdlib-only; sits next to this file)
 LOCAL_PORT = 8678
 APEX_PORT = 8000
 CLOUD_KEYS = ("GROQ_API_KEY", "QWEN_API_KEY", "HF_TOKEN", "OPENROUTER_API_KEY", "OPENAI_API_KEY",
-              "GEMINI_API_KEY")
+              "GEMINI_API_KEY", "DEEPSEEK_API_KEY")
 CREATE_NO_WINDOW = 0x08000000        # Windows: start a console program without opening a console window
 # Extra arguments for every program the launcher starts; --no-console fills it in on Windows.
 HIDDEN: dict[str, int] = {}

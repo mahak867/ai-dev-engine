@@ -1,6 +1,8 @@
 """DeepSeek V4.1-Flash-1214: the screen-control model when its key is set, and DeepSeek Harness's
 computer-use MCP server in the catalogue."""
+import importlib.util
 import json
+from pathlib import Path
 
 from apex.ai import provider, router
 from apex.tools import mcp_catalogue
@@ -74,3 +76,37 @@ def test_dsh_computer_server_is_started_as_deepseek_documents(monkeypatch):
     hint = mcp_catalogue.missing_runner(mcp_catalogue.CATALOGUE["deepseek-computer"])
     assert "deepseek.com/en/harness" in hint and "dsh --version" in hint
     assert json.dumps(cfg)
+
+
+def test_short_deepseek_replies_do_not_spend_their_budget_thinking(monkeypatch):
+    _keys(monkeypatch, DEEPSEEK_API_KEY="sk-test")
+    sent = []
+
+    class Reply:
+        status_code, text = 200, ""
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"choices": [{"message": {"content": "ok"}}]}
+
+    llm = provider.LLMProvider("deepseek/deepseek-flash")
+    monkeypatch.setattr(llm._session, "post", lambda url, json, **kw: sent.append(json) or Reply())
+    for budget in (600, 8192):
+        assert llm._deepseek("deepseek/deepseek-flash", [{"role": "user", "content": "hi"}], budget, False) == "ok"
+    assert sent[0]["thinking"] == {"type": "disabled"}      # a screen step
+    assert "thinking" not in sent[1]                        # room to think: DeepSeek's default
+
+
+def test_a_deepseek_key_alone_counts_as_online(monkeypatch):
+    _keys(monkeypatch, DEEPSEEK_API_KEY="d")
+    assert provider.runtime_summary()["mode"] == "online"
+    assert provider.runtime_summary()["cloud"] == ["DeepSeek"]
+    path = Path(__file__).resolve().parents[1] / "portable" / "launch.py"
+    spec = importlib.util.spec_from_file_location("apex_usb_launch_ds", path)
+    launch = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(launch)
+    assert "DEEPSEEK_API_KEY" in launch.CLOUD_KEYS
+    example = (path.parent / "usb" / "keys.env.example").read_text(encoding="utf-8")
+    assert "\nDEEPSEEK_API_KEY=\n" in example
