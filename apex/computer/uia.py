@@ -146,6 +146,59 @@ def _load(name: str) -> Any:
         return importlib.import_module(name)
 
 
+# ── the classic Windows slider ─────────────────────────────────────────────────
+TBM_GETPOS, TBM_GETMIN, TBM_GETMAX, TBM_SETPOS, TBM_SETPOSNOTIFY = 0x400, 0x401, 0x402, 0x405, 0x422
+WM_HSCROLL, WM_VSCROLL, TB_THUMBPOSITION, TB_ENDTRACK = 0x114, 0x115, 4, 8
+
+
+def move_trackbar(send: Callable[..., Any], value: str, winforms: bool = False) -> None:
+    """Move the classic Windows slider (``msctls_trackbar32``, also WinForms' TrackBar) and tell its
+    app. UI Automation's SetValue says yes to these and does nothing, so they get their own messages.
+
+    ``send(message, wparam, lparam)`` returns the slider's answer (None: no answer), ``send("vertical")``
+    says which way it lies and ``send("scrolled", pos)`` tells the window around it that it moved."""
+    want = round(float(value))
+    low, high = send(TBM_GETMIN), send(TBM_GETMAX)
+    if low is None or high is None:
+        raise LookupError("that slider doesn't answer; drag it with the mouse")
+    if not low <= want <= high:
+        raise ValueError(f"{value} is outside {low}-{high}")
+    pos = low + high - want if winforms and send("vertical") else want     # WinForms counts up from the bottom
+    send(TBM_SETPOSNOTIFY, 1, pos)
+    if send(TBM_GETPOS) != pos:               # an app without visual styles: the older controls don't know that one
+        send(TBM_SETPOS, 1, pos)
+        send("scrolled", pos)
+    if send(TBM_GETPOS) != pos:
+        raise LookupError("the slider didn't move; drag it with the mouse")
+
+
+def _trackbar_sender(hwnd: int) -> Callable[..., Any]:  # pragma: no cover - Windows only
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.WinDLL("user32")               # type: ignore[attr-defined]  # its own copy: argtypes stay here
+    u.SendMessageTimeoutW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+                                      wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t)]
+    u.GetParent.argtypes, u.GetParent.restype = [wintypes.HWND], wintypes.HWND
+    u.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+
+    def post(to: int, msg: int, wparam: int, lparam: int) -> int | None:
+        out = ctypes.c_size_t()
+        if not u.SendMessageTimeoutW(to, msg, wparam, lparam, 2, 2000, ctypes.byref(out)):   # 2: not if it hangs
+            return None
+        return ctypes.c_int32(out.value & 0xFFFFFFFF).value
+
+    def send(msg: int | str, wparam: int = 0, lparam: int = 0) -> Any:
+        vertical = bool(u.GetWindowLongW(hwnd, -16) & 2)          # GWL_STYLE, TBS_VERT
+        if msg == "vertical":
+            return vertical
+        if msg == "scrolled":
+            for code in (TB_THUMBPOSITION | (wparam & 0xFFFF) << 16, TB_ENDTRACK):
+                post(u.GetParent(hwnd), WM_VSCROLL if vertical else WM_HSCROLL, code, hwnd)
+            return None
+        return post(hwnd, int(msg), wparam, lparam)
+    return send
+
+
 # ── backends ──────────────────────────────────────────────────────────────────
 class UIAutomationBackend:  # pragma: no cover - Windows only; exercised through fakes in tests
     """``uiautomation`` with one cached FindAll; falls back to its WalkControl."""
@@ -258,7 +311,10 @@ class UIAutomationBackend:  # pragma: no cover - Windows only; exercised through
         if pattern == "invoke":
             c.GetInvokePattern().Invoke()
         elif pattern == "value":
-            c.GetValuePattern().SetValue(value)
+            if "msctls_trackbar32" in str(c.ClassName).lower() and c.NativeWindowHandle:
+                move_trackbar(_trackbar_sender(c.NativeWindowHandle), value, "WindowsForms" in c.ClassName)
+            else:
+                c.GetValuePattern().SetValue(value)
         elif pattern == "toggle":
             c.GetTogglePattern().Toggle()
         elif pattern == "select":

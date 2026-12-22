@@ -160,6 +160,8 @@ class TestPictures:
         out = tmp_path / "it's.png"
         win = vision._screen_commands(out, "win32")[0]
         assert win[0] == "powershell" and "it''s.png" in win[-1]
+        # A scaled screen (125%) is measured in real pixels, or the picture loses its right and bottom edges.
+        assert 0 < win[-1].index("::SetProcessDPIAware()") < win[-1].index("VirtualScreen")
         assert vision._screen_commands(out, "darwin") == [["screencapture", "-x", "-t", "png", str(out)]]
         assert [c[0] for c in vision._screen_commands(out, "linux")] == ["grim", "gnome-screenshot", "import"]
 
