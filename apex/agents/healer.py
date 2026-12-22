@@ -37,7 +37,7 @@ Rules:
         prompt = f"Error encountered:\n{error}\n\nFiles:\n{code_dump}"
         msgs   = self._messages(self.SYSTEM, prompt)
         try:
-            raw   = self.llm.complete(msgs, max_tokens=8192)
+            raw   = self._complete(msgs, max_tokens=8192)
             fixed = self._parse_files(raw)
             return AgentResult(agent=self.name, output=raw, files=fixed, duration=time.time()-t0)
         except Exception as e:

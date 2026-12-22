@@ -64,7 +64,7 @@ Output ONLY this JSON:
             return result
         msgs = self._messages(self.SYSTEM, f"Review this code:\n\n{code}")
         try:
-            raw = self.llm.complete(msgs, max_tokens=4096)
+            raw = self._complete(msgs, max_tokens=4096)
             report = self.read_report(raw)
             if report is None:
                 raise ValueError("the review had no JSON report")

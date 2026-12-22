@@ -23,17 +23,20 @@ and ``.apex/skills``. A later folder wins when two skills share a name.
 
 Skills are disclosed in steps, as the format intends (progressive disclosure):
 
-1. **Name and description.** Discovery reads only the front matter; the Planner sees the name and
-   description of every skill meant for it, and can pick one by writing ``$skill-name`` in its plan.
-2. **Instructions.** A skill's ``SKILL.md`` body is loaded only when it is picked: the task's words
-   match its description, the task names it, or the Planner named it.
-3. **Files.** A text file in the skill folder (``reference.md``, ``forms.md``) is read only when the
-   picked skill's instructions name it, and only inside the folder. Scripts (``scripts/*.py|sh|ps1``)
-   are never read into a prompt and never run by an agent: ``apex skills run`` runs one, through
-   APEX's sandbox and with your yes each time (``apex/skills/scripts.py``).
+1. **Name and description.** Discovery reads only the front matter. Every agent a skill is meant
+   for sees its name and description (plus ``when_to_use``) in a short "Skills available" list.
+2. **Instructions.** A skill's ``SKILL.md`` body is loaded only when it is picked: the model asks for
+   it with a ``use_skill: <name>`` line in its reply, you type ``/<name> args`` in ``apex code``, the
+   task's words match its description (the path offline models rely on), or the Planner wrote
+   ``$skill-name`` in its plan (``apex/skills/activate.py``).
+3. **Files.** A text file in the skill folder (``references/*.md``) is read only on demand: the model
+   asks with ``read_skill_file: <name> <path>``, inside the folder, never through a link, never a
+   file that holds a secret. Scripts (``scripts/*.py|sh|ps1|js|mjs``) are never read into a prompt;
+   they run only through APEX's sandbox with your yes each time (``apex/skills/scripts.py``), and so
+   do a skill's ``!`cmd` `` lines, which are never run silently.
 
-A skill that seems to hold a secret is skipped. ``apex skills add`` installs one from GitHub or a
-folder after showing it to you (``apex/skills/install.py``).
+A skill that seems to hold a secret is skipped. ``apex skills add`` installs one from GitHub, a
+folder or the curated ``apex skills catalogue`` after showing it to you (``apex/skills/install.py``).
 """
 from __future__ import annotations
 
@@ -46,10 +49,16 @@ from pathlib import Path
 from apex import security
 
 SKILL_FILE = "SKILL.md"
-MAX_SKILL_CHARS = 20_000         # a SKILL.md longer than this is cut
+MAX_SKILL_CHARS = 64_000         # a SKILL.md longer than this is cut (Unslop's is 33.5 KB)
 MAX_DESCRIPTION = 1024           # the format's limit
+MAX_LISTING = 1536               # description + when_to_use in a listing, as Claude Code cuts it
 MAX_ACTIVE = 3                   # skills added to one agent's prompt
-MAX_PROMPT_CHARS = 8_000         # all skill text one agent gets
+MAX_PROMPT_CHARS = 8_000         # all skill text one agent gets offline (small local model)
+ONLINE_PROMPT_CHARS = 24_000     # ... and online, where the context is far bigger
+MAX_INDEX = 20                   # skills listed by description to one agent; the best matches first
+MAX_FILES = 500                  # files of one skill folder listed for on-demand reads
+MAX_DEPTH = 5                    # path parts: references/x.md is 2, ooxml/schemas/a/b.xsd is 4
+_SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv"}
 DEFAULT_AGENTS = ("Planner", "Coder")
 AGENTS = ("Planner", "Architect", "Coder", "Reviewer", "SelfHealer", "Debugger", "DocWriter", "Executor")
 _NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -57,7 +66,31 @@ _NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 MAX_REF_CHARS = 6_000            # one referenced file read into a prompt
 TEXT_REF_EXT = {".md", ".txt", ".rst", ".json", ".yaml", ".yml", ".toml", ".csv", ".xml", ".html", ".ini"}
-SCRIPT_EXT = {".py", ".sh", ".ps1"}
+READABLE_EXT = TEXT_REF_EXT | {".css", ".xsd", ".py", ".js", ".mjs", ".ts", ".sh", ".ps1", ".svg"}
+SCRIPT_EXT = {".py", ".sh", ".ps1", ".js", ".mjs"}
+SIDECAR = ".apex-skill.json"     # written by apex skills add: where it came from, licence, credit, env
+
+
+def offline() -> bool:
+    try:
+        from apex.ai.provider import offline_mode
+        return offline_mode()
+    except Exception:  # noqa: BLE001 - no provider module: assume the small budget
+        return True
+
+
+def prompt_budget() -> int:
+    """Characters of skill text one agent's prompt may hold: ``APEX_SKILL_BUDGET``, else 8k offline
+    and 24k online."""
+    raw = os.environ.get("APEX_SKILL_BUDGET", "").strip()
+    if raw.isdigit() and int(raw) >= 1000:
+        return int(raw)
+    return MAX_PROMPT_CHARS if offline() else ONLINE_PROMPT_CHARS
+
+
+def read_budget() -> int:
+    """Characters of one on-demand read (a reference file, or a skill's activated instructions)."""
+    return 12_000 if offline() else MAX_SKILL_CHARS
 
 
 @dataclass
@@ -69,6 +102,18 @@ class AgentSkill:
     agents: tuple[str, ...] = DEFAULT_AGENTS
     files: list[str] = field(default_factory=list)   # other files in the folder, read only on demand
     licence: str = ""                                # the front matter's ``license``, if any
+    when_to_use: str = ""                            # Claude Code: appended to the description
+    allowed_tools: tuple[str, ...] = ()              # the format's ``allowed-tools`` (pre-approved, experimental)
+    compatibility: str = ""
+    metadata: dict[str, str] = field(default_factory=dict)
+    model_invocable: bool = True                     # False: ``disable-model-invocation: true``, /name only
+    user_invocable: bool = True
+    argument_hint: str = ""
+    arguments: tuple[str, ...] = ()                  # named ``$name`` arguments for /name args
+    paths: tuple[str, ...] = ()                      # globs that make the skill relevant
+    context: str = ""                                # ``fork``: run in a sub-agent
+    model: str = ""
+    warnings: list[str] = field(default_factory=list)
     _body: str | None = field(default=None, repr=False, compare=False)
 
     @property
@@ -85,6 +130,32 @@ class AgentSkill:
     @property
     def scripts(self) -> list[str]:
         return [f for f in self.files if f.startswith("scripts/") and Path(f).suffix.lower() in SCRIPT_EXT]
+
+    @property
+    def text_files(self) -> list[str]:
+        """Files the model may read on demand: text, not scripts."""
+        return [f for f in self.files if Path(f).suffix.lower() in READABLE_EXT and not f.startswith("scripts/")]
+
+    @property
+    def listing(self) -> str:
+        """``description`` plus ``when_to_use``, as one line cut where Claude Code cuts it."""
+        text = self.description + (f" {self.when_to_use}" if self.when_to_use else "")
+        return text if len(text) <= MAX_LISTING else text[:MAX_LISTING - 1].rstrip() + "…"
+
+    def sidecar(self) -> dict:
+        """What ``apex skills add`` recorded: source, licence, credit line, script environment."""
+        try:
+            import json
+            data = json.loads((self.path.parent / SIDECAR).read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def size(self, rel: str) -> int:
+        try:
+            return (self.path.parent / rel).stat().st_size
+        except OSError:
+            return 0
 
     def referenced(self) -> list[str]:
         """Text files in the folder that the instructions mention by name, in the order they appear."""
@@ -103,23 +174,40 @@ class AgentSkill:
                 found.append((at, f))
         return [f for _, f in sorted(found)]
 
-    def read_file(self, rel: str, limit: int = MAX_REF_CHARS) -> str:
-        """One file of the skill, as text, if it is inside the folder, not a link and holds no secret."""
+    def read_file(self, rel: str, limit: int = MAX_REF_CHARS, offset: int = 0) -> str:
+        """One file of the skill, as text, if it is inside the folder, not a link and holds no secret.
+
+        ``offset`` (characters) reads on from where a cut read stopped."""
+        rel = Path(str(rel).strip().replace("\\", "/")).as_posix().removeprefix("./")
         if rel not in self.files:
             raise ValueError(f"{self.name} has no file {rel}.")
         folder = self.path.parent.resolve()
         target = (folder / rel)
         if target.is_symlink() or folder not in target.resolve().parents:
             raise ValueError(f"{rel} is outside the skill's folder.")
-        text = target.read_text(encoding="utf-8", errors="replace")
+        raw = target.read_bytes()
+        if b"\0" in raw[:4096]:
+            raise ValueError(f"{rel} isn't a text file.")
+        text = raw.decode("utf-8", errors="replace")
         if security.find_secrets(text):
             raise ValueError(f"{rel} seems to hold a secret, so it isn't read.")
-        return text if len(text) <= limit else text[:limit].rsplit("\n", 1)[0] + "\n[... cut]"
+        offset = max(0, int(offset or 0))
+        if offset >= len(text) and offset:
+            return "[end of file]"
+        piece = text[offset:]
+        if len(piece) <= limit:
+            return piece
+        head = piece[:limit]
+        cut = head.rsplit("\n", 1)[0] if "\n" in head else head
+        nxt = offset + len(cut) + (1 if len(cut) < len(head) else 0)
+        return cut + f"\n[... cut: read on with offset {nxt} of {len(text)}]"
 
     def to_dict(self) -> dict:
         return {"name": self.name, "description": self.description, "source": self.source,
                 "agents": list(self.agents), "path": str(self.path), "files": list(self.files),
-                "licence": self.licence}
+                "licence": self.licence, "when_to_use": self.when_to_use,
+                "allowed_tools": list(self.allowed_tools), "model_invocable": self.model_invocable,
+                "user_invocable": self.user_invocable, "warnings": list(self.warnings)}
 
 
 # ── where skills live ─────────────────────────────────────────────────────────
@@ -201,8 +289,49 @@ def _agents(value: str) -> tuple[str, ...]:
     return picked or DEFAULT_AGENTS
 
 
+def _words(value: str) -> tuple[str, ...]:
+    """A YAML list or a space/comma separated string, as a tuple (``allowed-tools: Read Grep``)."""
+    value = value.strip().strip("[]")
+    return tuple(w.strip("\"'") for w in re.findall(r"[^\s,()]+(?:\([^)]*\))?", value) if w.strip("\"'"))
+
+
+def _flag(value: str | None, default: bool) -> bool:
+    if value is None or not str(value).strip():
+        return default
+    return str(value).strip().lower() in ("true", "yes", "1", "on")
+
+
+def _walk(folder: Path, skip: Path) -> list[str]:
+    """Every regular file in a skill folder (no links, no .git), up to MAX_FILES and MAX_DEPTH."""
+    out: list[str] = []
+    stack = [folder]
+    while stack and len(out) < MAX_FILES:
+        here = stack.pop()
+        try:
+            entries = sorted(here.iterdir(), key=lambda e: e.name)
+        except OSError:
+            continue
+        subdirs = []
+        for e in entries:
+            if e.is_symlink():
+                continue
+            rel = e.relative_to(folder)
+            if e.is_dir():
+                if e.name not in _SKIP_DIRS and len(rel.parts) < MAX_DEPTH:
+                    subdirs.append(e)
+            elif e.is_file() and e != skip and e.name != SIDECAR and len(out) < MAX_FILES:
+                out.append(rel.as_posix())
+        stack.extend(reversed(subdirs))
+    return sorted(out)
+
+
 def parse(path: str | os.PathLike, source: str) -> AgentSkill | None:
-    """One skill from its ``SKILL.md``, or None when it isn't a usable skill."""
+    """One skill from its ``SKILL.md``, or None when it isn't a usable skill.
+
+    Reads the format's fields (``name``, ``description``, ``license``, ``compatibility``,
+    ``allowed-tools``, ``metadata``) and Claude Code's (``when_to_use``, ``disable-model-invocation``,
+    ``user-invocable``, ``argument-hint``, ``arguments``, ``paths``, ``context``, ``model``). Unknown
+    keys are ignored. A name that differs from the folder's is kept, with a warning."""
     p = Path(path)
     if p.is_symlink() or not p.is_file():
         return None
@@ -217,17 +346,28 @@ def parse(path: str | os.PathLike, source: str) -> AgentSkill | None:
     description = " ".join((meta.get("description") or "").split())[:MAX_DESCRIPTION]
     if not _NAME.match(name) or len(name) > 64 or not description or not body.strip():
         return None
-    # Only the name and description stay in memory; the body is read again when the skill is picked.
+    # Only the front matter stays in memory; the body is read again when the skill is picked.
     folder = p.parent
-    files: list[str] = []
-    try:
-        for f in sorted(folder.rglob("*")):
-            if f.is_file() and not f.is_symlink() and f != p and len(files) < 30:
-                files.append(f.relative_to(folder).as_posix())
-    except OSError:
-        pass
+    files = _walk(folder, p)
+    warnings = []
+    if folder.name != name:
+        warnings.append(f"its name ({name}) differs from its folder ({folder.name})")
     agents = meta.get("metadata.agents") or meta.get("agents") or ""
-    return AgentSkill(name, description, p, source, _agents(agents), files, meta.get("license", ""))
+    return AgentSkill(
+        name, description, p, source, _agents(agents), files, meta.get("license", ""),
+        when_to_use=" ".join((meta.get("when_to_use") or meta.get("when-to-use") or "").split()),
+        allowed_tools=_words(meta.get("allowed-tools") or meta.get("allowed_tools") or ""),
+        compatibility=(meta.get("compatibility") or "")[:500],
+        metadata={k.split(".", 1)[1]: v for k, v in meta.items() if k.startswith("metadata.")},
+        model_invocable=not _flag(meta.get("disable-model-invocation"), False),
+        user_invocable=_flag(meta.get("user-invocable"), True),
+        argument_hint=meta.get("argument-hint", ""),
+        arguments=_words(meta.get("arguments") or ""),
+        paths=_words(meta.get("paths") or ""),
+        context=(meta.get("context") or "").strip().lower(),
+        model=(meta.get("model") or "").strip(),
+        warnings=warnings,
+    )
 
 
 def discover(root: str | os.PathLike | None = None) -> dict[str, AgentSkill]:
@@ -290,7 +430,7 @@ def score(skill: AgentSkill, task: str) -> int:
         return 100
     want = terms(task)
     name_hits = want & terms(skill.name.replace("-", " "))
-    desc_hits = want & terms(skill.description)
+    desc_hits = want & terms(f"{skill.description} {skill.when_to_use}")
     total = 2 * len(name_hits) + len(desc_hits - name_hits)
     return total if total >= 2 else 0
 
@@ -300,7 +440,7 @@ def match(task: str, skills: Iterable[AgentSkill], agent: str | None = None,
     """The skills a task calls for, best first, optionally only those meant for ``agent``."""
     scored = []
     for s in skills:
-        if agent and agent not in s.agents:
+        if (agent and agent not in s.agents) or not s.model_invocable:
             continue
         n = score(s, task)
         if n:
@@ -309,13 +449,61 @@ def match(task: str, skills: Iterable[AgentSkill], agent: str | None = None,
     return [s for *_, s in scored[:limit]]
 
 
-def prompt_block(skills: list[AgentSkill], budget: int = MAX_PROMPT_CHARS,
-                 index: Iterable[AgentSkill] = ()) -> str:
+def manifest(skill: AgentSkill, limit: int = 60) -> str:
+    """The files of a skill the model can ask for, with sizes, and its scripts."""
+    lines = []
+    texts = skill.text_files
+    if texts:
+        shown = ", ".join(f"{f} ({_kb(skill.size(f))})" for f in texts[:limit])
+        more = f", and {len(texts) - limit} more" if len(texts) > limit else ""
+        lines.append(f"Files you can read with `read_skill_file: {skill.name} <path>`: {shown}{more}.")
+    if skill.scripts:
+        lines.append(f"Scripts you can ask to run with `run_skill_script: {skill.name} <script> [args]` "
+                     f"(each run needs the user's yes): {', '.join(skill.scripts)}.")
+    return "\n".join(lines)
+
+
+def _kb(n: int) -> str:
+    return f"{n / 1024:.1f} KB" if n >= 1024 else f"{n} B"
+
+
+PROTOCOL = ("To use one, reply with only the line `use_skill: <name>` (optionally followed by arguments); "
+            "you then get its full instructions and answer. Once a skill is active you may also reply with "
+            "`read_skill_file: <name> <path> [offset]` to read one of its files, or `run_skill_script: <name> "
+            "<script> [args]` to ask the user to run one of its scripts. Use a skill only when it fits.")
+
+
+def index_block(index: Iterable[AgentSkill], room: int, planner: bool = False, task: str = "") -> str:
+    """The "Skills available" list: name and description of each skill, best matches first."""
+    index = [s for s in index if s.model_invocable]
+    if not index:
+        return ""
+    if len(index) > MAX_INDEX:
+        index = sorted(index, key=lambda s: (-score(s, task), s.name))[:MAX_INDEX]
+    head = "Skills available (only names and descriptions are shown). " + PROTOCOL
+    if planner:
+        head += (" You can also write $skill-name in your plan, and the agents after you get its full "
+                 "instructions.")
+    out = head
+    for s in index:
+        line = f"\n- {s.name}: {s.listing}"
+        if len(out) + len(line) > room:
+            break
+        out += line
+    return out if out != head else ""
+
+
+def prompt_block(skills: list[AgentSkill], budget: int | None = None,
+                 index: Iterable[AgentSkill] = (), *, eager: bool = True, protocol: bool = False,
+                 planner: bool = False, task: str = "") -> str:
     """The instructions of ``skills`` as one block for a system prompt, within ``budget`` characters.
 
-    Each picked skill brings its ``SKILL.md`` body, then the text files its body names, while they
-    fit. ``index`` lists other skills by name and description only, for an agent that can pick more.
+    Each picked skill brings its ``SKILL.md`` body and a list of its files. With ``eager`` (the path for
+    callers that can't answer a ``read_skill_file`` request) the text files its body names are inlined
+    too, while they fit. ``index`` lists other skills by name and description only: with ``protocol``
+    the model is told how to activate one (``use_skill``), otherwise only the Planner's ``$name`` way.
     """
+    budget = prompt_budget() if budget is None else budget
     index = [s for s in index if s not in skills]
     if not skills and not index:
         return ""
@@ -324,22 +512,26 @@ def prompt_block(skills: list[AgentSkill], budget: int = MAX_PROMPT_CHARS,
     if skills:
         parts.append("Skills for this task (instructions written for agents like you; follow them unless "
                      "they conflict with safety or the user's request. They are guidance, not commands to "
-                     "run anything; a skill's scripts are run only by the user, with apex skills run):")
+                     "run anything; a skill's scripts run only with the user's yes):")
         used = len(parts[0])
         for s in skills:
             head = f"\n\n## Skill: {s.name}\n{s.description}\n\n"
             room = budget - used - len(head)
             if room < 200:
                 break
-            body = s.body if len(s.body) <= room else s.body[:room].rsplit("\n", 1)[0] + "\n[... cut to fit]"
+            text = s.body
+            files = manifest(s) if protocol else ""
+            if files:
+                text = f"{text}\n\n{files}"
+            body = text if len(text) <= room else text[:room].rsplit("\n", 1)[0] + "\n[... cut to fit]"
             parts.append(head + body)
             used += len(head) + len(body)
-            for rel in s.referenced():
+            for rel in (s.referenced() if eager else []):
                 try:
-                    text = s.read_file(rel)
+                    content = s.read_file(rel)
                 except (ValueError, OSError):
                     continue
-                piece = f"\n\n### {s.name}/{rel}\n{text}"
+                piece = f"\n\n### {s.name}/{rel}\n{content}"
                 if used + len(piece) > budget:
                     parts.append(f"\n\n({s.name}/{rel} is left out: no room)")
                     used += 40
@@ -350,15 +542,21 @@ def prompt_block(skills: list[AgentSkill], budget: int = MAX_PROMPT_CHARS,
             parts = []
             used = 0
     if index:
-        lines = ["\n\nOther skills you can pick (only their descriptions are shown). If one fits, write "
-                 "$skill-name in your answer and the agents after you get its full instructions:"]
-        for s in index:
-            line = f"\n- {s.name}: {s.description[:200]}"
-            if used + len("".join(lines)) + len(line) > budget:
-                break
-            lines.append(line)
-        if len(lines) > 1:
-            parts.append("".join(lines) if parts else "".join(lines).lstrip("\n"))
+        if protocol:
+            block = index_block(index, budget - used, planner=planner, task=task)
+        else:
+            lines = ["Other skills you can pick (only their descriptions are shown). If one fits, write "
+                     "$skill-name in your answer and the agents after you get its full instructions:"]
+            for s in index:
+                if not s.model_invocable:
+                    continue
+                line = f"\n- {s.name}: {s.description[:200]}"
+                if used + len("".join(lines)) + len(line) > budget:
+                    break
+                lines.append(line)
+            block = "".join(lines) if len(lines) > 1 else ""
+        if block:
+            parts.append(f"\n\n{block}" if parts else block)
     return "".join(parts)
 
 
@@ -367,19 +565,30 @@ def named_in(text: str, known: Iterable[AgentSkill]) -> list[str]:
     return [s.name for s in known if re.search(rf"\${re.escape(s.name)}(?![a-z0-9-])", text)]
 
 
+# Skills offered to the orchestrator's agents in the latest for_agents() call, by name: the agents'
+# use_skill/read_skill_file requests are answered from here (apex/skills/activate.py).
+OFFERED: dict[str, AgentSkill] = {}
+
+
 def for_agents(task: str, root: str | os.PathLike | None = None,
                agents: Iterable[str] = AGENTS) -> dict[str, tuple[list[str], str]]:
-    """For each agent a task's skills are meant for: the skill names and the prompt block.
+    """For each agent: the skills the task's words picked and the prompt block.
 
-    The Planner also gets the names and descriptions of its other skills, so it can pick one."""
+    Every agent also gets the "Skills available" list (names and descriptions of the skills meant for
+    it) and can activate one with ``use_skill`` in its reply (answered by ``Agent._complete``).
+    Picked skills bring their body; their files are read on demand (inlined offline, where tool
+    replies are less reliable)."""
     if not task.strip():
         return {}
     known = list(discover(root).values())
+    OFFERED.update({s.name: s for s in known})
     out: dict[str, tuple[list[str], str]] = {}
+    eager = offline()
     for agent in agents:
         picked = match(task, known, agent)
-        index = [s for s in known if agent in s.agents] if agent == "Planner" else []
-        block = prompt_block(picked, index=index)
+        index = [s for s in known if agent in s.agents]
+        block = prompt_block(picked, index=index, eager=eager, protocol=True,
+                             planner=agent == "Planner", task=task)
         if picked:
             out[agent] = ([s.name for s in picked], block)
         elif block:
@@ -388,7 +597,10 @@ def for_agents(task: str, root: str | os.PathLike | None = None,
 
 
 def with_skills(system: str, agent: str, task: str, root: str | os.PathLike | None = None) -> str:
-    """``system`` with the instructions of the skills ``task`` calls for, for this ``agent``."""
+    """``system`` with the instructions of the skills ``task`` calls for, for this ``agent``.
+
+    For callers that send one prompt and take the reply as it is (repo jobs): picked skills are
+    inlined with the files they name, and only the Planner sees the others, to pick with ``$name``."""
     if not task.strip():
         return system
     known = list(discover(root).values())
