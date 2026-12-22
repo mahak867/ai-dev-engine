@@ -174,7 +174,8 @@ def report(exc_type: type[BaseException], exc: BaseException | None, tb: Traceba
         text = scrub("\n".join(lines), values)
         d = folder()
         d.mkdir(parents=True, exist_ok=True)
-        stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
+        now = time.time()        # one reading: two could straddle a second and sort a newer report older
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now)) + f"-{int(now * 1000) % 1000:03d}"
         path = d / f"crash-{stamp}.txt"
         n = 1
         while path.exists():

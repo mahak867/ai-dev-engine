@@ -107,7 +107,10 @@ def servers(*, usable: bool = False) -> dict[str, Server]:
 def _save(data: dict[str, Any]) -> None:
     p = config_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    # Written whole, then swapped in: someone reading at the same moment never sees half a file
+    tmp = p.with_name(f".{p.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(tmp, p)
     forget_tools()
 
 
