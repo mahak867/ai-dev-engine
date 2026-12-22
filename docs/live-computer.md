@@ -131,3 +131,25 @@ its own frames, mouse takeover), opensky (MIT), Microsoft UFO² (MIT: UIA-first,
 pipecat (BSD-2: interruption handling), gInk (MIT: screen annotation). Libraries used when installed:
 uiautomation (Apache-2.0), pywinauto (BSD-3), mss (MIT), DXcam (MIT), sounddevice (MIT), silero-vad (MIT),
 Pillow (MIT-CMU).
+
+## DeepSeek V4.1-Flash for screen control
+
+DeepSeek released V4.1-Flash-1214 on Dec 14, 2026 with open weights (MIT) and computer use built
+in: text and pictures in, 1M-token context, 83.3 on OSWorld. The weights are about 763B parameters
+(the smallest 1-bit build still needs well over 100 GB of memory), so it does not run on a 32 GB
+laptop. APEX uses it two ways, both optional:
+
+- **As the screen model.** Put `DEEPSEEK_API_KEY=...` in keys.env. `apex computer`, the live
+  co-pilot and tutor mode then ask `deepseek/deepseek-flash` first (route `apex/computer`), then the
+  free vision models, then the stick's own model offline. It costs about $0.15 to $0.30 per million
+  input tokens and $0.60 to $1.20 per million output tokens (cheaper outside 01–04 and 06–10 UTC
+  on weekdays). The same model is also on OpenRouter as `or/deepseek/deepseek-v4.1-flash-1214`.
+  For other work it is only a paid fallback after the free models.
+- **As an action server.** With DeepSeek Harness installed (Windows 11 or macOS 14+, then
+  *Manage dsh Command… > Install*), `apex tools add deepseek-computer` adds its Computer Use MCP
+  server (`dsh --profile cua-mcp`). DSH asks before it touches each app, and APEX asks before every
+  action it sends.
+
+Sources: [DeepSeek's release note](https://api-docs.deepseek.com/news/news261214) and
+[computer-use guide](https://api-docs.deepseek.com/guides/computer_use/). Built from the public
+docs only; no DeepSeek code is copied into APEX.

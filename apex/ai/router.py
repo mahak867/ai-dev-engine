@@ -29,14 +29,16 @@ ALIASES: dict[str, str] = {
     "apex/reason": "reasoning",
     "apex/fast": "fast",
     "apex/vision": "vision",
+    "apex/computer": "computer",
 }
-KINDS = ("auto", "coding", "reasoning", "fast", "vision")
+KINDS = ("auto", "coding", "reasoning", "fast", "vision", "computer")
 ALIAS_INFO = {
     "apex/auto": "Best general model you can reach right now",
     "apex/code": "Best coding model you can reach right now",
     "apex/reason": "Best reasoning model you can reach right now",
     "apex/fast": "Fastest model you can reach right now",
     "apex/vision": "Best model that can read images (screenshots, diagrams) you can reach right now",
+    "apex/computer": "Best model for seeing and driving your screen you can reach right now",
 }
 
 # Ollama families in order of preference, per kind. A tag like "qwen2.5-coder:14b"
@@ -146,6 +148,8 @@ def rank_ollama(models: list[str], kind: str) -> list[str]:
     Family preference first; within a family the larger model wins for quality
     kinds and the smaller for ``fast``. ``APEX_OLLAMA_MODEL`` always goes first.
     """
+    if kind == "computer":
+        kind = "vision"
     prefs = OLLAMA_PREFERENCE.get(kind, OLLAMA_PREFERENCE["auto"])
     if kind == "vision":
         models = [m for m in models if ollama_reads_images(m)]
@@ -232,8 +236,9 @@ def cloud_candidates(kind: str) -> list[str]:
         "reasoning": provider.REASONING_CASCADE,
         "fast": provider.FAST_CASCADE,
         "vision": provider.VISION_CASCADE,
+        "computer": provider.COMPUTER_CASCADE,
     }.get(kind, provider.DEFAULT_CASCADE))
-    if hf_credit() and kind != "vision":           # paid HF credit: after the free options
+    if hf_credit() and kind not in ("vision", "computer"):           # paid HF credit: after the free options
         base += [m for m, i in provider.MODELS.items() if i.get("provider") == "hf" and m not in base]
     keep = [m for m in base if not m.startswith(("ollama/", "local/")) and _has_key(m)
             and (not provider.MODELS.get(m, {}).get("needs_credit") or hf_credit())]
@@ -252,7 +257,7 @@ def smart_cascade(kind: str = "auto") -> list[str]:
     if kind == "fast" and provider.local_fast_available():
         chain.append(provider.LOCAL_FAST_MODEL)
     # The stick's model reads images only when the launcher loaded its vision file.
-    if provider.local_available() and (kind != "vision" or provider.local_vision()):
+    if provider.local_available() and (kind not in ("vision", "computer") or provider.local_vision()):
         chain.append(provider.LOCAL_MODEL)
     # Nothing reachable yet: still end with the local model so the error says
     # how to start it, rather than "no models".
