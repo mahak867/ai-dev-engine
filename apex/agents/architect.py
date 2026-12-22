@@ -34,7 +34,7 @@ Be concise. Every decision must be immediately actionable by the Coder."""
         msgs = self._messages(self.SYSTEM,
             f"Plan:\n{context.get('plan','')}\n\nProject: {context['request']}")
         try:
-            out = self.llm.complete(msgs, max_tokens=2048)
+            out = self._complete(msgs, max_tokens=2048)
             return AgentResult(agent=self.name, output=out, duration=time.time()-t0)
         except Exception as e:
             return AgentResult(agent=self.name, output="", success=False, error=str(e))

@@ -213,6 +213,9 @@ def fix_tests(repo: str | os.PathLike = ".", command: str | list[str] | None = N
     if first.timed_out:
         return FixResult("error", cmd, before=_tail(log, 1500), note=f"The tests ran past {TEST_TIMEOUT:.0f}s and were stopped.")
 
+    if apply and _loop_mode() == "primary":
+        return _loop_fix(root, cmd, log)
+
     paths = files_in_log(log, root)
     for p in list(paths):
         paths += [i for i in local_imports(p, root) if i not in paths]
@@ -226,10 +229,16 @@ def fix_tests(repo: str | os.PathLike = ".", command: str | list[str] | None = N
     code = "\n\n".join(f"```\n# file: {k}\n{v}\n```" for k, v in originals.items())
     past = longterm.recall_context(log, root)
     result = debugger.run({"error": "These tests fail. Fix the code (or the test, only if the test is "
-                                    "clearly wrong). Change as little as possible." + ("\n\n" + past if past else ""),
+                                    "clearly wrong). Change as little as possible. For a long file you may "
+                                    "write only the change as SEARCH/REPLACE blocks (the path on its own "
+                                    "line, <<<<<<< SEARCH, the exact current lines, =======, the new lines, "
+                                    ">>>>>>> REPLACE) instead of the whole file."
+                                    + ("\n\n" + past if past else ""),
                            "file": ", ".join(originals), "code": code, "traceback": _tail(log)})
     used = debugger.llm.last_model or roles.model_for("Debugger", model)
-    patch = _accept(result.files, originals)
+    from apex.workspace import edits
+    replied, _ = edits.patch_from_reply(result.output or "", originals, False, debugger)
+    patch = _accept(replied or result.files, originals)
     if not patch:
         return FixResult("no_patch", cmd, before=_tail(log, 3000), model=used,
                          note=result.error or "The Debugger did not produce a change to these files.")
@@ -261,6 +270,20 @@ def fix_tests(repo: str | os.PathLike = ".", command: str | list[str] | None = N
             second = _run(cmd, root)
             after_log = security.redact(second.stdout or second.error)
             used = healer.llm.last_model or used
+    rescue = None
+    if second.returncode != 0 and not second.timed_out and _loop_mode() != "0":
+        rescue = _rescue(root, cmd, after_log)
+        if rescue is not None and rescue.files:
+            for rel in rescue.files:
+                target = security.safe_join(root, rel)
+                if rel not in originals and rescue.before.get(rel) is not None:
+                    originals[rel] = rescue.before[rel].decode("utf-8", errors="replace")
+                    raw[rel] = rescue.before[rel]
+                if target.is_file() and rel in originals:
+                    patch[rel] = target.read_text(encoding="utf-8", errors="replace")
+            second = _run(cmd, root)
+            after_log = security.redact(second.stdout or second.error)
+            used = rescue.model or used
     diff = unified_diff(originals, patch)
     if second.returncode == 0 and not second.timed_out:
         said = re.sub(r"```.*?```", "", result.output or "", flags=re.DOTALL).strip().splitlines()
@@ -272,9 +295,61 @@ def fix_tests(repo: str | os.PathLike = ".", command: str | list[str] | None = N
                          note=f"Patch written and the tests now pass. `apex undo {cid}` puts it back.")
     _restore(root, originals, raw)
     project.drop_checkpoint(root, cid)
+    if rescue is not None:
+        for rel in rescue.created:
+            try:
+                security.safe_join(root, rel).unlink()
+            except OSError:
+                pass
+        for c in rescue.checkpoints:
+            project.drop_checkpoint(root, c)
     return FixResult("reverted", cmd, before=_tail(log, 1500), after=_tail(after_log, 3000), diff=diff,
                      files=sorted(patch), model=used,
                      note="The tests still failed with the patch, so your files were put back as they were.")
+
+
+def _loop_mode() -> str:
+    from apex.workspace import loop
+    return loop.enabled()
+
+
+def _rescue(root: Path, cmd: list[str], log: str):
+    """The agent loop's turn when the Debugger's and the SelfHealer's patches still leave tests red."""
+    from apex.workspace import jobs, loop
+    try:
+        steps = int(os.getenv("APEX_LOOP_RESCUE_STEPS", str(jobs.RESCUE_STEPS)))
+    except ValueError:
+        steps = jobs.RESCUE_STEPS
+    try:
+        return loop.run_loop("Make the failing tests pass. Fix the code (or a test only if it is clearly wrong); "
+                             "change as little as possible.", root, level="edits", test_command=cmd,
+                             stop_on_pass=True, max_steps=steps,
+                             context="A first fix was written but the tests still fail. The end of the test "
+                                     "output:\n" + _tail(log, 4000))
+    except Exception:
+        return None
+
+
+def _loop_fix(root: Path, cmd: list[str], log: str) -> FixResult:
+    """``APEX_LOOP=primary``: the agent loop fixes the failing tests from the start."""
+    from apex.workspace import loop
+    out = loop.run_loop("Make the failing tests pass. Fix the code (or a test only if it is clearly wrong); "
+                        "change as little as possible.", root, level="edits", test_command=cmd, stop_on_pass=True,
+                        context="The end of the test output:\n" + _tail(log, 4000))
+    if not out.files:
+        return FixResult("no_patch", cmd, before=_tail(log, 3000), model=out.model,
+                         note=out.summary or out.note or "The agent loop made no change.")
+    second = _run(cmd, root)
+    after = security.redact(second.stdout or second.error)
+    if second.returncode == 0 and not second.timed_out:
+        return FixResult("fixed", cmd, before=_tail(log, 1500), after=_tail(after, 1500), diff=out.diff,
+                         files=sorted(out.files), model=out.model,
+                         checkpoint=out.checkpoints[0] if out.checkpoints else "",
+                         note="Fixed by the agent loop, and the tests now pass. `apex undo` puts back each step.")
+    loop.revert(root, out)
+    return FixResult("reverted", cmd, before=_tail(log, 1500), after=_tail(after, 3000), diff=out.diff,
+                     files=sorted(out.files), model=out.model,
+                     note="The tests still failed after the agent loop, so your files were put back as they were.")
 
 
 def _source(path: str | os.PathLike, check_allowed: bool) -> Path:

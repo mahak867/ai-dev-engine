@@ -7,8 +7,16 @@ repo's zip from codeload.github.com when the API refuses (rate limit). Nothing i
 you have seen its ``SKILL.md`` and its licence and said yes; then it is copied into
 ``~/.apex/skills/<name>``. Nothing in it is run.
 
-Skills whose terms don't allow passing them on are refused here: Anthropic's document skills
-(docx, pdf, pptx, xlsx in anthropics/skills) are source-available, not open source.
+``apex skills add <name>`` also takes a name from the curated catalogue (``apex/skills/catalogue.py``,
+``apex skills catalogue``), which is only a list of where each skill lives: no third-party skill text
+is kept in APEX's repo. ``apex skills import`` copies a folder of skills (``~/.claude/skills`` by
+default) into yours, each after the same preview.
+
+Skills from GitHub whose licence doesn't allow use and sharing (proprietary, "all rights reserved",
+source-available, non-commercial or no-derivatives terms) are refused. Anthropic's docx, pdf, pptx
+and xlsx skills are Apache-2.0 now (their LICENSE.txt files and the anthropics/skills README, read
+21 Dec 2026), so they install like any other. A credit line a licence asks for (CC-BY) is kept in
+the installed folder's ``.apex-skill.json`` and shown with the skill.
 """
 from __future__ import annotations
 
@@ -25,17 +33,27 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from apex import security
-from apex.skills import SKILL_FILE, AgentSkill, parse, personal_dir
+from apex.skills import SIDECAR, SKILL_FILE, AgentSkill, claude_dir, parse, personal_dir
 
-MAX_FILES = 60
-MAX_BYTES = 2 * 1024 * 1024          # a whole skill folder
+MAX_FILES = 800                      # Anthropic's docx skill carries its OOXML schemas
+MAX_BYTES = 16 * 1024 * 1024         # a whole skill folder
 MAX_ZIP = 30 * 1024 * 1024           # a repo zip we are willing to download for one folder
 UA = {"User-Agent": "apex-skills", "Accept": "application/vnd.github+json"}
 
-# Source-available skills: readable on GitHub, but their terms don't allow copying them elsewhere.
-NOT_OPEN = {("anthropics", "skills", name) for name in ("docx", "pdf", "pptx", "xlsx")}
 OPEN_LICENCES = ("MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "CC0-1.0", "CC-BY-4.0",
-                 "MPL-2.0", "Unlicense", "0BSD", "Zlib")
+                 "CC-BY-SA-4.0", "MPL-2.0", "Unlicense", "0BSD", "Zlib")
+# Terms that don't allow use and sharing: refused when the skill comes from GitHub.
+NOT_OPEN = re.compile(r"all rights reserved|proprietary|source.available|non.?commercial|\bNC\b|"
+                      r"no.?deriv|\bND\b|commercial licen[cs]e|business source|\bBUSL\b|\bSSPL\b|\bElastic",
+                      re.I)
+_SPDX = (("Apache-2.0", r"^apache(?:[\s-]*license)?[\s,-]*(?:v(?:ersion)?\.?\s*)?2(?:\.0)?$"),
+         ("MIT", r"^(?:the\s+)?mit(?:\s+license)?$"),
+         ("BSD-3-Clause", r"^bsd[\s-]*3(?:[\s-]*clause)?$"),
+         ("BSD-2-Clause", r"^bsd[\s-]*2(?:[\s-]*clause)?$"),
+         ("CC-BY-4.0", r"^cc[\s-]*by[\s-]*4(?:\.0)?(?:\s+international)?$"),
+         ("CC-BY-SA-4.0", r"^cc[\s-]*by[\s-]*sa[\s-]*4(?:\.0)?$"),
+         ("CC0-1.0", r"^cc0(?:[\s-]*1(?:\.0)?)?$"),
+         ("ISC", r"^isc(?:\s+license)?$"))
 
 Getter = Callable[[str], bytes]
 
@@ -70,6 +88,7 @@ class Staged:
     licence: str              # SPDX id, a name, or "" when none was found
     licence_note: str         # one line on what the licence means for you
     replaces: Path | None     # a personal skill of the same name that this would replace
+    entry: object = None      # the catalogue entry it came from, if any
 
     def cleanup(self) -> None:
         shutil.rmtree(self.folder.parent, ignore_errors=True)
@@ -102,14 +121,26 @@ def parse_source(text: str) -> Source:
     return Source("folder", folder=folder.resolve())
 
 
+def spdx_id(name: str) -> str:
+    """A licence name as its SPDX id where it is a common one ("Apache 2.0" -> "Apache-2.0")."""
+    clean = " ".join(name.strip().split())
+    for ident, rx in _SPDX:
+        if re.match(rx, clean, re.I):
+            return ident
+    return clean
+
+
 def refused(src: Source) -> str:
-    """Why this source must not be installed, or ""."""
-    if src.kind == "github" and src.path:
-        name = src.path.rstrip("/").split("/")[-1]
-        if (src.owner.lower(), src.repo.lower(), name.lower()) in NOT_OPEN:
-            return (f"{name} in anthropics/skills is source-available, not open source: its terms don't allow "
-                    "copying it into another tool. Use it where Anthropic provides it.")
+    """Why this source must not be installed before anything is fetched, or "".
+
+    Nothing is refused by name any more: Anthropic's document skills were source-available and are
+    Apache-2.0 now. A skill is refused for its licence once it is fetched (see :func:`stage`)."""
     return ""
+
+
+def not_open(licence: str, note: str) -> bool:
+    """True when a licence's terms don't allow use and sharing."""
+    return bool(licence) and note.startswith("Not an open")
 
 
 def _get(url: str) -> bytes:
@@ -201,6 +232,9 @@ def _licence(folder: Path, skill: AgentSkill, fallback: str) -> tuple[str, str]:
         if f.is_file() and re.match(r"^(licen[cs]e|copying)(\.(md|txt))?$", f.name, re.I):
             text = f.read_text(encoding="utf-8", errors="replace")[:4000]
             break
+    if text and re.search(r"licen[cs]e(\.(txt|md))?\b.*$|terms in|see .*licen[cs]e", name, re.I) and \
+            not re.match(r"^(mit|apache|bsd|cc|isc|mpl)", name, re.I):
+        name = ""            # "Complete terms in LICENSE.txt": read the file instead
     if not name and text:
         for spdx, rx in (("MIT", r"\bMIT License\b|Permission is hereby granted, free of charge"),
                          ("Apache-2.0", r"Apache License,?\s+Version 2\.0"),
@@ -211,19 +245,26 @@ def _licence(folder: Path, skill: AgentSkill, fallback: str) -> tuple[str, str]:
                 break
         else:
             name = text.strip().splitlines()[0][:80] if text.strip() else ""
-    name = name or fallback
+    name = spdx_id(name or fallback)
     if not name or name == "NOASSERTION":
         return "", "No licence found: the author keeps all rights unless they say otherwise. For your own use only."
-    if re.search(r"all rights reserved|proprietary|source.available", (text or name), re.I) and \
-            not any(o.lower() in name.lower() for o in OPEN_LICENCES):
-        return name, "Not an open-source licence: check its terms before you use it."
+    if not any(name.lower() == o.lower() for o in OPEN_LICENCES) and \
+            (NOT_OPEN.search(name) or NOT_OPEN.search(text[:1500])):
+        return name, "Not an open licence: its terms don't allow using and sharing it freely."
     if any(name.lower().startswith(o.lower()) for o in OPEN_LICENCES):
         return name, "An open-source licence: fine to use."
     return name, "Read its terms before you use it."
 
 
 def stage(text: str, *, get: Getter | None = None) -> Staged:
-    """Fetch a skill into a throwaway folder and read it. Nothing is installed yet."""
+    """Fetch a skill into a throwaway folder and read it. Nothing is installed yet.
+
+    ``text`` is a github.com link, a folder, or a name from the catalogue."""
+    from apex.skills import catalogue
+    entry = catalogue.find(text) if not re.match(r"^https?://", text.strip()) and \
+        not Path(text.strip()).expanduser().is_dir() else None
+    if entry:
+        text = entry.url
     src = parse_source(text)
     why = refused(src)
     if why:
@@ -257,9 +298,16 @@ def stage(text: str, *, get: Getter | None = None) -> Staged:
         if skill is None:
             raise ValueError(f"{src.label()} isn't a usable skill: its SKILL.md needs a name (lowercase-with-"
                              "dashes), a description and instructions.")
-        licence, note = _licence(dest, skill, repo_licence)
+        # Installing puts it in a folder named after the skill, so the staging folder's name doesn't matter.
+        skill.warnings = [w for w in skill.warnings if "differs from its folder" not in w]
+        licence, note = _licence(dest, skill, entry.licence if entry else repo_licence)
+        if src.kind == "github" and not_open(licence, note):
+            raise ValueError(f"{skill.name} from {src.label()} is under {licence}: {note} APEX only adds "
+                             "skills from GitHub whose licence allows it.")
         existing = personal_dir() / skill.name
-        return Staged(src, dest, skill, md, licence, note, existing if existing.exists() else None)
+        staged = Staged(src, dest, skill, md, licence, note, existing if existing.exists() else None)
+        staged.entry = entry
+        return staged
     except BaseException:
         shutil.rmtree(work, ignore_errors=True)
         raise
@@ -278,8 +326,18 @@ def install(staged: Staged, *, confirm: Callable[[str], bool] | None = None) -> 
             raise ValueError(f"Your skill {staged.skill.name} can't go to the Recycle Bin and wasn't deleted, "
                              "so nothing was replaced.")
     shutil.copytree(staged.folder, target)
+    (target / SIDECAR).write_text(json.dumps(sidecar(staged), indent=2), encoding="utf-8")
     staged.cleanup()
     return target
+
+
+def sidecar(staged: Staged) -> dict:
+    """What APEX records next to an installed skill: where it came from, its licence and credit line,
+    and the environment its scripts get (from the catalogue only)."""
+    e = staged.entry
+    return {"source": staged.source.label(), "licence": staged.licence,
+            "credit": getattr(e, "credit", "") or "", "env": dict(getattr(e, "env", {}) or {}),
+            "catalogue": getattr(e, "name", "") or ""}
 
 
 def preview(staged: Staged, lines: int = 40) -> str:
@@ -288,11 +346,21 @@ def preview(staged: Staged, lines: int = 40) -> str:
     body = staged.skill_md.splitlines()
     shown = "\n".join(body[:lines]) + (f"\n… ({len(body) - lines} more lines)" if len(body) > lines else "")
     scripts = s.scripts
+    files = [SKILL_FILE, *s.files]
+    listed = ", ".join(files[:25]) + (f", and {len(files) - 25} more" if len(files) > 25 else "")
     out = [f"Skill:    {s.name}", f"From:     {staged.source.label()}",
            f"Licence:  {staged.licence or 'none found'} ({staged.licence_note})",
-           f"Files:    {', '.join([SKILL_FILE, *s.files])}"]
+           f"Files:    {listed}"]
+    credit = getattr(staged.entry, "credit", "")
+    if credit:
+        out.append(f"Credit:   {credit} (kept with the skill)")
+    env = getattr(staged.entry, "env", {}) or {}
+    if env:
+        out.append("Env:      " + " ".join(f"{k}={v}" for k, v in env.items()) + " (set for its scripts)")
+    for w in s.warnings:
+        out.append(f"Note:     {w}")
     if scripts:
-        out.append(f"Scripts:  {', '.join(scripts)} (never run unless you run one: apex skills run, with a yes)")
+        out.append(f"Scripts:  {', '.join(scripts)} (each run needs your yes: apex skills run, or when a model asks)")
     if staged.replaces:
         out.append(f"Replaces: {staged.replaces}")
     return "\n".join(out) + "\n\n" + shown
@@ -306,3 +374,13 @@ def remove(name: str, *, confirm: Callable[[str], bool] | None = None) -> str:
                          "aren't removed by APEX.")
     from apex.files.trash import to_trash
     return to_trash(folder, confirm=confirm)
+
+
+def importable(folder: str | Path | None = None) -> list[Path]:
+    """The skill folders in ``folder`` (default ``~/.claude/skills``), or ``folder`` itself if it is one."""
+    base = Path(folder).expanduser() if folder else claude_dir()
+    if (base / SKILL_FILE).is_file():
+        return [base]
+    if not base.is_dir():
+        return []
+    return [d for d in sorted(base.iterdir()) if d.is_dir() and not d.is_symlink() and (d / SKILL_FILE).is_file()]
