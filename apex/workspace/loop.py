@@ -952,6 +952,13 @@ class AgentLoop:
             target = security.safe_join(self.root, rel)
             news[rel] = target.read_text(encoding="utf-8", errors="replace") if target.is_file() else ""
         self.result.diff = security.redact(fixer.unified_diff(olds, news)) if news else ""
+        if not self.result.note and self.result.status == "done" and self.result.tests == "failed" \
+                and not self.result.files and not self.read_only:
+            # "Finished." would read as success when nothing changed and the tests still fail.
+            self.result.note = "Stopped with no fix: the tests still fail and no file was changed."
+            if any("said no to this edit" in t for t in self.result.trace):
+                self.result.note += (" Edits need a yes at the ask level: answer y when asked, or run "
+                                     "with --level edits.")
         if not self.result.note:
             self.result.note = {
                 "done": "Finished." + (" The tests pass." if self.result.tests == "passed" else ""),

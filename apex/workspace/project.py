@@ -112,6 +112,8 @@ def level(root: str | os.PathLike) -> str:
 def set_level(root: str | os.PathLike, lv: str) -> str:
     if lv not in LEVELS:
         raise ValueError(f"Pick one of: {', '.join(LEVELS)}.")
+    if not Path(root).is_dir():          # never make a folder (and its .apex) for a mistyped path
+        raise ValueError(f"No folder at {root}.")
     data = _settings(root)
     data["permission"] = lv
     p = state_dir(root, create=True) / "settings.json"
@@ -245,6 +247,7 @@ def undo(root: str | os.PathLike, cid: str | None = None, *,
     restored: list[str] = []
     removed: list[str] = []
     kept: list[str] = []
+    saved = _keep_current(root, pick["id"], d, manifest.get("files", {}))
     for rel, existed in manifest.get("files", {}).items():
         target = security.safe_join(root, rel)
         if existed:
@@ -257,7 +260,24 @@ def undo(root: str | os.PathLike, cid: str | None = None, *,
             (kept if to_trash(target, confirm=confirm) == "kept" else removed).append(rel)
     shutil.rmtree(d, ignore_errors=True)
     return {"id": pick["id"], "label": pick["label"], "restored": sorted(restored), "removed": sorted(removed),
-            "kept": sorted(kept)}
+            "kept": sorted(kept), "saved": saved}
+
+
+def _keep_current(root: Path, cid: str, cp: Path, files: dict[str, bool]) -> str:
+    """Copy the files an undo is about to overwrite, when they differ from the checkpoint, to
+    .apex/undone/<id>: edits made after the agent run (yours) are never lost. "" if none differ."""
+    import filecmp
+    dest = state_dir(root, create=True) / "undone" / cid
+    n = 0
+    for rel, existed in files.items():
+        target = security.safe_join(root, rel)
+        if not target.is_file() or (existed and filecmp.cmp(target, cp / "files" / rel, shallow=False)):
+            continue
+        out = dest / rel
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(target, out)
+        n += 1
+    return str(dest) if n else ""
 
 
 # ── run log and token meter ───────────────────────────────────────────────────
