@@ -75,6 +75,11 @@ media = [
 eval = [
     "ruff>=0.5",
     "bandit>=1.7",
+    "pytest>=8.0",
+]
+quickbar = [
+    "pynput>=1.7,<2",
+    "pillow>=10.0",
 ]
 dev = [
     "pytest>=8.0",

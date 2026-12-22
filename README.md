@@ -313,17 +313,23 @@ apex computer check                      # try every computer-use ability here: 
 apex computer check --list               # what each check does
 apex live                                # live co-pilot: talk or type while APEX works any app
 apex tutor "how do I add a page number in Word?"   # circles and callouts on screen, you do the clicks
-apex voice listen                        # push-to-talk on a global hotkey (default ctrl+alt+space), optional --wake word
+apex voice listen                        # push-to-talk on a global hotkey (default ctrl+alt+v), optional --wake word
 apex teach record rename-invoices        # do a task once while APEX watches (Esc twice to finish)
 apex teach run rename-invoices --set month=March   # run it again with new inputs
 apex phone on                            # phone remote over your own Wi-Fi: pairing code and QR code
 apex brief --at 08:00                    # a morning brief every day (--now for one now, --off to stop)
+apex quickbar                            # Ctrl+Alt+Space anywhere: ask, or summarize/translate/explain/rewrite/OCR what you selected
+apex clips on                            # clipboard history (off by default; passwords and keys are never kept)
+apex find "invoice march"                # one search over files, apps, past chats and clips
+apex usage                               # which features you use, counted on this laptop only (--startup times the cold start)
 ```
 
 - **`apex computer check`** opens only things APEX makes itself (a small test window, local test pages, a scratch folder), does one thing to each, reads the result back and cleans up.
 - **Voice**: Groq's Whisper online, a whisper.cpp server offline (audio never leaves the laptop).
 - **Teach by demo** notes the control under each click through Windows UI Automation, never records typing in a password box or anything in a window you excluded, and saves the routine as an Agent Skill (`SKILL.md` plus `steps.json`) that replays through the Executor's desktop driver.
 - **Phone remote** is off until you run `apex phone on`, listens on one private Wi-Fi address only, and every request needs a paired device token. From the phone you can send a task, watch jobs, answer Yes or No when a job asks, and stop it.
+- **Built-in tools:** presets, taught routines, the brief, connectors, key names and the computer self-check are tools the agents call in chat and on `apex-mcp`; anything that changes something asks first (`APEX_BUILTIN_TOOLS=0` turns them off).
+- **Dependable:** low-RAM mode switches to the small offline model when memory runs short (`apex resilience low-ram on|off|auto`); timeouts and rate limits are retried, then the next model answers.
 - **Morning brief**: today's automations, jobs that finished or failed, what waits for your yes, and today's calendar and unread mail from connectors already signed in (read-only tools only).
 
 More: [docs/live-computer.md](docs/live-computer.md), [docs/chat.md](docs/chat.md), [docs/skills.md](docs/skills.md).

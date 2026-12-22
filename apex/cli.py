@@ -1343,12 +1343,12 @@ def cmd_tools(args: argparse.Namespace):
                 payload = _json.loads(args.rest[1]) if len(args.rest) > 1 else {}
             except _json.JSONDecodeError:
                 raise ValueError("The tool's arguments must be JSON in quotes, e.g. '{\"path\": \"notes.txt\"}'") from None
-            got = mcp_client.call(args.name, args.rest[0], payload, confirm=_yes)
+            got = mcp_turns.call_tool(args.name, args.rest[0], payload, confirm=_yes)
             print(f"  Not called{_NO_TTY_HINT}" if got == "Not called: you said no." and _nobody_to_ask() else got)
         elif args.action == "run":
             task = " ".join(([args.name] if args.name else []) + args.rest)
-            out = mcp_client.run_with_tools(task, model=args.model, confirm=_yes,
-                                            say=lambda m: print(f"  {muted(m)}"))
+            out = mcp_turns.run_task(task, model=args.model, confirm=_yes,
+                                     say=lambda m: print(f"  {muted(m)}"))
             print(out["answer"] or out["note"])
     except (ValueError, OSError) as e:
         print(f"  {red(str(e))}")
@@ -2206,6 +2206,12 @@ Examples:
     from apex.tools import brief as _brief  # apex brief [--now] [--at HH:MM]
     _phone.register(sub)
     _brief.register(sub)
+    from apex.quickbar import register as _quickbar_register  # apex quickbar [start|actions|run ACTION|check]
+    _quickbar_register(sub)
+    from apex.everyday.cli import register as _everyday_register  # apex clips, apex find
+    _everyday_register(sub)
+    from apex.resilience import cli as _resilience_cli  # apex usage, apex resilience low-ram
+    _resilience_cli.register(sub)
     # specialists: apex specialists | make | media-edit (apex edit FILE "...") | assets
     from apex.specialists import cli_commands as _specialist_cli
     _specialist_cli.add_parsers(sub)
@@ -2553,6 +2559,8 @@ def main():
         print(BANNER)
         parser.print_help()
         sys.exit(0)
+    from apex.resilience import usage as _usage  # local only: which command, and when
+    _usage.record(args.command)
     code = run_command(args)
     if code:            # a plain return on success, so main() can be called from Python too
         sys.exit(code)

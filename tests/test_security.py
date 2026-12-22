@@ -409,6 +409,6 @@ class TestMcpStandalone:
         c = TestClient(mcp_server.create_mcp_app(), base_url="http://127.0.0.1:8001")
         assert c.get("/mcp/tools").status_code == 401
         r = c.get("/mcp/tools", headers={"authorization": f"Bearer {tok}"})
-        assert r.status_code == 200 and r.json()["count"] == 7
+        assert r.status_code == 200 and r.json()["count"] == 9  # 7 code tools + find_anything, clipboard_history
         r = c.get("/mcp/health", headers={"origin": "https://evil.example"})
         assert r.status_code == 403

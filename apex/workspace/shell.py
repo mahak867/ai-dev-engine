@@ -368,7 +368,8 @@ class Session:
             from apex.tools import mcp_client
             if rest:
                 yes = lambda q: self.ask(q + " [y/N] ").strip().lower() in ("y", "yes")  # noqa: E731
-                out = mcp_client.run_with_tools(rest, model=self.model, confirm=yes, say=self.say)
+                from apex.tools import mcp_turns
+                out = mcp_turns.run_task(rest, model=self.model, confirm=yes, say=self.say)
                 self.say(out["answer"] or out["note"])
             else:
                 srv = mcp_client.servers()
