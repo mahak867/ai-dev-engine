@@ -17,6 +17,7 @@ import re
 import shlex
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Iterable, Mapping, Sequence
@@ -193,7 +194,7 @@ def to_argv(cmd: str | Sequence[str]) -> list[str]:
 
 def _kill_tree(proc: subprocess.Popen) -> None:
     try:
-        if os.name == "nt":
+        if sys.platform == "win32":
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
                            capture_output=True, timeout=10)
         else:
@@ -247,7 +248,7 @@ def run_argv(
         timed_out = True
     finally:
         # Reap anything the child left behind in its group.
-        if os.name != "nt":
+        if sys.platform != "win32":
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError, OSError):

@@ -24,7 +24,7 @@ def repo(tmp_path, monkeypatch):
     monkeypatch.setenv("APEX_REPO_MAP_TOKENS", "0")
     r = tmp_path / "proj"
     r.mkdir()
-    (r / "calc.py").write_text(CALC)
+    (r / "calc.py").write_text(CALC, newline="\n")
     (r / "test_calc.py").write_text(TEST)
     (r / "pyproject.toml").write_text("[project]\nname='p'\n")
     return r

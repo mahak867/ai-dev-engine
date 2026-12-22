@@ -141,9 +141,10 @@ class DockerSandbox:
 
     # ── low level ─────────────────────────────────────────────────────────────
     def _user(self, workdir: Path) -> str:
-        uid = os.getuid() if hasattr(os, "getuid") else 0
-        if uid != 0:
-            return f"{uid}:{os.getgid()}"
+        if sys.platform != "win32":     # Windows has no uids: it goes the root way below, as before
+            uid = os.getuid()
+            if uid != 0:
+                return f"{uid}:{os.getgid()}"
         # Running as root on the host: drop to nobody inside and make the
         # (throwaway) workdir writable for it.
         for p in [workdir, *workdir.rglob("*")]:

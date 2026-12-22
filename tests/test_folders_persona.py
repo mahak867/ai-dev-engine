@@ -44,6 +44,8 @@ def test_other_drives_skip_the_system_drive_and_the_stick(monkeypatch, tmp_path)
 
     monkeypatch.setattr(folders, "Path", FakePath)
     monkeypatch.setenv("SYSTEMDRIVE", "C:")
+    # APEX also skips the drive its own files are on; keep that out of the way of a checkout on D:
+    monkeypatch.setattr(folders, "__file__", "C:\\apex\\apex\\workspace\\folders.py")
     drives = folders.other_drives("win32")
     assert [str(d)[0] for d in drives] == ["D"]
     assert not any(s.startswith("C") for s in seen)
