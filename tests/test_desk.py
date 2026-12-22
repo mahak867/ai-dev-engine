@@ -94,6 +94,26 @@ def test_cli_asks_the_bar_when_the_bar_started_it(monkeypatch, capsys):
     assert out[1] == f"{cli.DESK_ASK} confirm 0\tDelete 3 files?"
 
 
+def test_every_yes_goes_to_the_bar(monkeypatch, capsys):
+    """Tool calls, skills, git push: these used to be a silent no from the desk, or wait for ever."""
+    monkeypatch.setenv("APEX_DESK", "1")
+    monkeypatch.setattr(sys, "stdin", io.StringIO("yes\nno\nyes\n\n"))
+    assert cli._yes("Remove your skill notes?") is True
+    assert cli._yes("Remove your skill notes?") is False
+    assert cli._yes_or_piped("Push main to origin?") is True
+    assert cli._yes_or_piped("Push main to origin?") is False
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == f"{cli.DESK_ASK} confirm 0\tRemove your skill notes?"
+    assert out[2] == f"{cli.DESK_ASK} confirm 0\tPush main to origin?"
+
+
+def test_a_piped_y_still_pushes_but_never_removes(monkeypatch):
+    monkeypatch.delenv("APEX_DESK", raising=False)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
+    assert cli._yes("Remove your skill notes?") is False
+    assert cli._yes_or_piped("Push main to origin?") is True
+
+
 def test_risky_steps_never_get_always(monkeypatch):
     monkeypatch.setenv("APEX_DESK", "1")
     monkeypatch.setattr(sys, "stdin", io.StringIO("always\n"))
