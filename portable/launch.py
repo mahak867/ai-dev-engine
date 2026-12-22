@@ -751,7 +751,9 @@ def main(argv: list[str] | None = None) -> int:
         have_keys = any(env.get(k) for k in CLOUD_KEYS)
         online = (not args.offline) and have_keys and internet_ok()
         mode = choose_mode(have_local, have_keys, online, args.offline)
-        if mode == "offline":
+        if mode == "offline" or args.offline:
+            # --offline means no cloud at all, even when the local model failed to start:
+            # a clear "start the local model" error beats a quiet call to a cloud key.
             env["APEX_OFFLINE"] = "1"
         say({"offline": "Mode: offline, everything runs on this laptop.",
              "online": "Mode: online, cloud models first, local model as backup.",
