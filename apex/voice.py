@@ -230,3 +230,33 @@ def make_vad(rate: int = 16000, prefer: str = "auto"):
 
 def vad_name(vad) -> str:
     return "Silero VAD" if type(vad).__name__ == "SileroVAD" else "energy VAD (built in)"
+
+
+# ── local-only speech to text and raw microphone audio (for apex voice listen) ──
+def pcm_to_wav(pcm: bytes, rate: int = 16000) -> bytes:
+    """16-bit mono samples from the microphone as a WAV file every engine reads."""
+    import io
+    import wave
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm)
+    return buf.getvalue()
+
+
+def transcribe_local(data: bytes, language: str | None = None) -> dict:
+    """Like ``transcribe`` but only with the whisper server on this computer, so the audio never
+    leaves the laptop. Used for the always-on wake word check."""
+    if not data:
+        raise VoiceError("no audio")
+    ext = audio_type(data)
+    if not ext:
+        raise VoiceError("not a WAV, WebM, Ogg, MP3, FLAC or M4A recording")
+    if not local_available():
+        raise VoiceError("no local speech model is running: start APEX from the USB stick or set APEX_WHISPER_URL")
+    try:
+        return {"text": _local(data, ext, language).strip(), "engine": "local"}
+    except requests.RequestException as e:
+        raise VoiceError(f"local: {e}") from e
