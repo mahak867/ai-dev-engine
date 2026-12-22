@@ -302,7 +302,7 @@ def test_model_plan_is_validated_against_the_menu(monkeypatch):
         got, how = ops.plan("channel the mood of a rainy noir film")
         assert how == "model" and [o["op"] for o in got] == ["vibrance", "clarity"]
         provider.set_fake_responder(lambda m: '{"ops": [{"op": "delete_files"}]}')
-        with pytest.raises(planmod.PlanError, match="unknown op"):
+        with pytest.raises(planmod.PlanError, match=r"isn.t an edit APEX can make .*\(delete_files\)"):
             ops.plan("channel the mood of a rainy noir film")
     finally:
         provider.set_fake_responder(None)

@@ -90,18 +90,32 @@ def media_info(path: str) -> dict[str, Any]:
     data = json.loads(r.stdout or "{}")
     streams = data.get("streams", [])
     v = next((s for s in streams if s.get("codec_type") == "video"), None)
-    fps = 30.0
-    if v and v.get("avg_frame_rate", "0/0") not in ("0/0", ""):
-        n, _, d = v["avg_frame_rate"].partition("/")
-        try:
-            fps = float(n) / float(d or 1)
-        except (ValueError, ZeroDivisionError):
-            pass
+    avg, base = _rate(v, "avg_frame_rate"), _rate(v, "r_frame_rate")
+    fps = avg or base or 30.0
+    if avg and base and abs(avg - base) / base > 0.01:
+        # Variable frame rate (phones, screen recorders): the average is an odd number like 20.4 or
+        # 29.83. Edit at the standard rate nearest the stream's own rate so the result plays smoothly.
+        want = base if 1 <= base <= 120 else avg
+        fps = min(STANDARD_FPS, key=lambda r: abs(r - want))
     still = ext in IMAGE_EXT
     return {"duration": 0.0 if still else float(data.get("format", {}).get("duration") or 0),
             "width": int(v["width"]) if v else 0, "height": int(v["height"]) if v else 0,
             "fps": round(fps, 3) if 1 <= fps <= 240 else 30.0, "video": v is not None, "still": still,
             "audio": any(s.get("codec_type") == "audio" for s in streams)}
+
+
+STANDARD_FPS = (23.976, 24.0, 25.0, 29.97, 30.0, 48.0, 50.0, 59.94, 60.0, 90.0, 120.0)
+
+
+def _rate(stream: dict[str, Any] | None, key: str) -> float:
+    """A stream's frame rate from ffprobe's "30000/1001" form; 0 when it has none."""
+    raw = str((stream or {}).get(key) or "0/0")
+    n, _, d = raw.partition("/")
+    try:
+        r = float(n) / float(d or 1)
+    except (ValueError, ZeroDivisionError):
+        return 0.0
+    return r if 1 <= r <= 240 else 0.0
 
 
 def _even(n: float) -> int:
@@ -382,7 +396,8 @@ def _rule(c: str) -> dict[str, Any] | None:  # noqa: C901 - a flat list of patte
 
 def parse_rules(instruction: str) -> list[dict[str, Any]] | None:
     """Every clause read by the rules, or None (then the model reads the whole request)."""
-    text = re.sub(r"\bteal and orange\b|\borange and teal\b", "teal-orange", instruction, flags=re.I)
+    text = re.sub(r"\bteal and orange\b|\borange and teal\b", "teal-orange", planmod.fix_typos(instruction),
+                  flags=re.I)
     text = re.sub(r"\bfade in and out\b", "fade in-out", text, flags=re.I)
     text = re.sub(r"\bums and uhs\b|\buhs and ums\b", "fillers", text, flags=re.I)
     text = re.sub(r"\bbright and airy\b", "bright-and-airy airy", text, flags=re.I)
