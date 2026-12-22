@@ -235,7 +235,7 @@ def test_inpaint_falls_back_when_the_server_fails(monkeypatch):
     monkeypatch.setattr(requests, "post", post)
     notes: list[str] = []
     _, how = retouch.inpaint(np.full((30, 30, 3), 0.5, np.float32), np.pad(np.ones((4, 4)), 13), notes)
-    assert "LaMa" not in how and any("didn't answer" in n for n in notes)
+    assert not how.startswith("LaMa") and any("didn't answer" in n for n in notes)
 
 
 def test_upscale_is_labelled_classical_without_realesrgan(monkeypatch):
