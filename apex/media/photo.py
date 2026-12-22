@@ -6,6 +6,11 @@ the result to an output folder. The original is never touched. A folder or a glo
 picture in it (batch). Background removal uses rembg (MIT) when it is installed and is skipped,
 with a note, when it isn't.
 
+Instructions that need layers ("cut out the subject and put it on a gradient", "add a vignette",
+"smooth the skin", "export PSD") go to APEX's layered editor (``apex/media/layers``) when the
+simple rules here don't cover them: the result is the same kind of copy, plus an editable
+``.apexdoc`` document, a before/after preview and, when asked, a PSD.
+
 Pillow is MIT-CMU licensed; rembg is MIT.
 """
 from __future__ import annotations
@@ -299,6 +304,10 @@ def edit(target: str, instruction: str = "", out: str | None = None, ops: list[d
     from PIL import Image
     pics = [check_input(p) for p in gather(target)]
     how = "given"
+    if ops is None and len(pics) == 1 and parse_rules(instruction) is None:
+        layered = _layered(pics[0], instruction, out, model, dry_run)
+        if layered is not None:
+            return layered
     if ops is None:
         ops, how = planmod.plan(instruction, SPEC, parse_rules, "a photo", model=model)
     else:
@@ -336,3 +345,25 @@ def edit(target: str, instruction: str = "", out: str | None = None, ops: list[d
         results.append(res)
     return {"ops": ops, "how": how, "out_dir": str(folder), "checkpoint": cid,
             "results": [r.__dict__ for r in results]}
+
+
+def _layered(pic: Path, instruction: str, out: str | None, model: str | None, dry_run: bool) -> dict[str, Any] | None:
+    """The layered editor's answer when its rules read the instruction (no model call), else None."""
+    from apex.media import layers
+    if not layers.available():
+        return None
+    from apex.media.layers import edit as ledit
+    from apex.media.layers import ops as lops
+    lops_list = lops.parse_rules(instruction)
+    if lops_list is None:
+        return None
+    res = ledit.run(str(pic), instruction, out=out, ops=lops_list, model=model, dry_run=dry_run)
+    if dry_run:
+        return {"ops": res["ops"], "how": "rules (layers)", "out_dir": res["out_dir"], "checkpoint": None,
+                "results": [EditResult(str(pic), "", res["ops"]).__dict__]}
+    extra = [f"layers: {res['document']}", f"before/after: {res['preview']}"] + (
+        [f"PSD: {res['psd']}"] if res.get("psd") else [])
+    return {"ops": res["ops"], "how": "rules (layers)", "out_dir": res["out_dir"], "checkpoint": res["checkpoint"],
+            "results": [EditResult(str(pic), res["output"], res["ops"], res["notes"] + extra).__dict__],
+            "layered": res}
+

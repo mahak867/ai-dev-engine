@@ -469,6 +469,11 @@ def cmd_solve(args: argparse.Namespace):
     sys.exit(0 if last.ok is not False else 1)
 
 
+def cmd_photo(args: argparse.Namespace):
+    from apex.media.photo_cli import run as photo_run
+    photo_run(args, ask=_yes)
+
+
 def cmd_pictures(args: argparse.Namespace):
     from apex.files import pictures
     try:
@@ -2113,6 +2118,9 @@ Examples:
     pc.add_argument("--limit", type=int, default=15, help="groups and pictures to list (default 15)")
     pc.add_argument("--model", default="auto")
     pc.set_defaults(func=cmd_pictures)
+    # apex photo ...: layered photo editing (apex/media/photo_cli.py)
+    from apex.media.photo_cli import add_parser as _photo_parser
+    _photo_parser(sub).set_defaults(func=cmd_photo)
     rd = sub.add_parser("read", help="Ask about any file or folder: documents, PDFs, sheets, slides, code, pictures")
     rd.add_argument("path")
     rd.add_argument("question", nargs="*", help="what you want to know (default: what it is and what it says)")
