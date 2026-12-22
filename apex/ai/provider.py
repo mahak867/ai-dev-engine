@@ -268,6 +268,7 @@ LOCAL_MODEL = "local/auto"
 HF_ROUTER_URL = "https://router.huggingface.co/v1/chat/completions"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 DEEPSEEK_URL = "https://api.deepseek.com/chat/completions"
+DEEPSEEK_THINK_MIN = 4096        # reply budgets under this are too small to think in
 DEFAULT_LOCAL_URL = "http://127.0.0.1:8678/v1"
 _local_probe: dict[str, tuple[float, bool]] = {}
 
@@ -358,7 +359,8 @@ def local_budget(messages: list[dict], max_tokens: int, n_ctx: int) -> int:
 def runtime_summary() -> dict[str, Any]:
     """What this process can talk to right now — shown in the dashboard and `apex doctor`."""
     cloud = [name for name, var in (("Qwen", "QWEN_API_KEY"), ("Groq", "GROQ_API_KEY"),
-                                    ("Hugging Face", "HF_TOKEN"), ("OpenRouter", "OPENROUTER_API_KEY"))
+                                    ("Hugging Face", "HF_TOKEN"), ("OpenRouter", "OPENROUTER_API_KEY"),
+                                    ("Gemini", "GEMINI_API_KEY"), ("DeepSeek", "DEEPSEEK_API_KEY"))
              if _key(var)]
     local = local_available() if (os.getenv("APEX_LOCAL_URL") or offline_mode()) else False
     if offline_mode():
@@ -813,7 +815,10 @@ class LLMProvider:
         if not key:
             raise RuntimeError("DEEPSEEK_API_KEY not set — key at platform.deepseek.com")
         model_id = MODELS.get(model, {}).get("id") or model.split("/", 1)[1]
-        return self._openai_compat(DEEPSEEK_URL, key, model_id, messages, max_tokens, stream)
+        # DeepSeek thinks at high effort unless told not to, and its thinking counts against
+        # max_tokens. A short reply (a screen step asks for 600) would be all thought, no answer.
+        body = {"thinking": {"type": "disabled"}} if max_tokens < DEEPSEEK_THINK_MIN else None
+        return self._openai_compat(DEEPSEEK_URL, key, model_id, messages, max_tokens, stream, extra_body=body)
 
     # ── Google AI Studio (Gemini's OpenAI-compatible endpoint) ─────────────────
     def _gemini(self, model, messages, max_tokens, stream):
