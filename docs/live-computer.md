@@ -81,6 +81,22 @@ UIA rectangles line up on scaled displays. **Elsewhere** it's plain Tk: the scre
 drawing composed over it. It looks the same but is a still picture; clicking it hides it for 4 s so you can
 reach the app. True click-through and capture exclusion are Windows-only.
 
+## What APEX can work on Windows
+
+Any control Windows describes, whatever its kind: buttons, boxes, check boxes, sliders, number boxes,
+drop-down lists, tabs, trees, lists, menus (also the pop-up ones, which are windows of their own) and
+custom-drawn controls that have an action. The model sees each one's state (on, open, selected,
+40 of 0-100), but not what is typed in a text box. Besides clicking, typing, dragging and keys:
+
+- `set` moves a slider, fills a number box or picks from a drop-down list
+- `expand` and `collapse` open and close lists, menus and tree branches
+- `reach` scrolls to something by name, even in a long list that hasn't drawn it yet
+- `window` switches, minimizes, maximizes, restores or closes (closing asks first)
+
+What stays yours: windows running as administrator (Task Manager, permission prompts), because Windows
+ignores APEX there; password boxes; and windows showing secrets. Games and canvases describe nothing to
+Windows, so there APEX still works from a picture.
+
 ## Honest speed
 
 Nothing here was timed on the owner's laptop yet; these are estimates from the research notes
