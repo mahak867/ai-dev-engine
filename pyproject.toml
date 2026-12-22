@@ -55,6 +55,12 @@ files = [
     "markitdown[docx,pptx,xlsx]>=0.1.2,<0.2",   # MIT: Word, PowerPoint, Excel and web pages as Markdown
     "send2trash>=1.8,<3",                      # BSD-3-Clause: deletes go to the Recycle Bin / Trash
 ]
+# Specialists: APEX's own photo editing (video needs the ffmpeg program). Optional extras that
+# switch on more: rembg (backgrounds), faster-whisper (offline captions), cairosvg (SVG previews),
+# pywin32 (Photoshop on Windows). See docs/specialists.md.
+media = [
+    "pillow>=10.0",
+]
 # Eval harness scorers
 eval = [
     "ruff>=0.5",
