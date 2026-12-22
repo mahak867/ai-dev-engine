@@ -37,11 +37,16 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
                        help="Free open-source apps APEX drives in place of Photoshop, Premiere, After Effects, "
                             "Illustrator, InDesign, Lightroom and Audition")
     o.add_argument("--json", action="store_true")
+    pr = sub.add_parser("presets", help="Named looks, delivery formats, develop recipes, mastering chains")
+    pr.add_argument("kind", nargs="?", choices=("photo", "video", "raw", "audio", "vector", "layout"))
+    pr.add_argument("--json", action="store_true")
+    pr.set_defaults(func=cmd_presets)
     o.set_defaults(func=cmd_oss)
 
     v = sub.add_parser("vector", help="Inkscape (open-source Illustrator): export, outline text, crop, resize")
     v.add_argument("target", help="an .svg/.pdf/.ai/.eps file or a folder of them")
     v.add_argument("instruction", nargs="*", help='e.g. "pdf with text outlined" or "png 2000px wide"')
+    v.add_argument("--preset", default="", help="a named vector preset (apex presets vector)")
     v.add_argument("--out", help="output folder (default: apex-out beside the file)")
     v.add_argument("--run", action="store_true", help="run it after your yes")
     v.set_defaults(func=cmd_vector)
@@ -54,6 +59,7 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     la.add_argument("--columns", type=int, default=1)
     la.add_argument("--font-size", type=float, default=11)
     la.add_argument("--landscape", action="store_true")
+    la.add_argument("--preset", default="", help="a page set-up by name (apex presets layout)")
     la.add_argument("--out", help="output folder (default: apex-out beside the text)")
     la.add_argument("--run", action="store_true", help="run it after your yes")
     la.set_defaults(func=cmd_layout)
@@ -64,6 +70,7 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     r.add_argument("--app", choices=("rawtherapee", "darktable"), default="rawtherapee")
     r.add_argument("--style", default="", help="darktable: a style you saved in darktable")
     r.add_argument("--quality", type=int, default=92, help="JPEG quality")
+    r.add_argument("--preset", default="", help="a named raw preset (apex presets raw)")
     r.add_argument("--out", help="output folder (default: apex-out beside the files)")
     r.add_argument("--run", action="store_true", help="run it after your yes")
     r.set_defaults(func=cmd_raw)
@@ -72,6 +79,7 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     a.add_argument("target", help="an audio (or video) file")
     a.add_argument("instruction", nargs="*", help='e.g. "denoise, cut long pauses, podcast loudness, fade out 3s"')
     a.add_argument("--app", choices=("ffmpeg", "audacity"), default="ffmpeg")
+    a.add_argument("--preset", default="", help="a named audio preset (apex presets audio)")
     a.add_argument("--out", help="output folder (default: apex-out beside the file)")
     a.add_argument("--dry-run", action="store_true", help="ffmpeg: show the steps, write nothing")
     a.add_argument("--run", action="store_true", help="audacity: send the commands after your yes")
@@ -122,6 +130,32 @@ def _go(args: argparse.Namespace, prep: dict[str, Any], what: str, batch: bool =
             _p(f"  {o}")
 
 
+def with_preset(kind: str, args: argparse.Namespace) -> str:
+    """The instruction, led by "<preset> preset" when --preset names one (checked here, so a typo stops early)."""
+    words = " ".join(getattr(args, "instruction", None) or [])
+    name = getattr(args, "preset", "")
+    if not name:
+        return words
+    from apex.media import presets
+    try:
+        pre = presets.get(name, kind)
+    except ValueError as e:
+        raise SystemExit(f"  {e}") from None
+    return f"{pre.name} preset {words}".strip()
+
+
+def cmd_presets(args: argparse.Namespace) -> None:
+    from apex.media import presets
+    if args.json:
+        import json
+        print(json.dumps([{"name": p.name, "kind": p.kind, "what": p.what, "engine": p.engine,
+                           "aliases": list(p.aliases), "data": p.data} for p in presets.list_presets(args.kind)],
+                         indent=2))
+        return
+    print(presets.describe(args.kind))
+    print("\n  Say a name in your words (\"make it cinematic\", \"podcast preset, fade out 3s\") or pass --preset.")
+
+
 def cmd_oss(args: argparse.Namespace) -> None:
     from apex.media import oss_apps
     rows = oss_apps.catalogue()
@@ -144,7 +178,7 @@ def cmd_vector(args: argparse.Namespace) -> None:
     from apex.media import oss_apps
     src = _input(args.target)
     try:
-        prep = oss_apps.prepare_vector(src, " ".join(args.instruction), _out(args, src))
+        prep = oss_apps.prepare_vector(src, with_preset("vector", args), _out(args, src))
     except ValueError as e:
         _fail(str(e))
         return
@@ -159,7 +193,8 @@ def cmd_layout(args: argparse.Namespace) -> None:
     imgs = [str(_input(i)) for i in args.image]
     try:
         prep = oss_apps.prepare_layout(src, _out(args, src), images=imgs, title=args.title, paper=args.paper,
-                                       columns=args.columns, font_size=args.font_size, landscape=args.landscape)
+                                       columns=args.columns, font_size=args.font_size, landscape=args.landscape,
+                                       preset=args.preset)
     except (ValueError, FileNotFoundError) as e:
         _fail(str(e))
         return
@@ -172,7 +207,7 @@ def cmd_raw(args: argparse.Namespace) -> None:
     from apex.media import oss_apps
     src = _input(args.target)
     try:
-        prep = oss_apps.prepare_raw(src, " ".join(args.instruction), _out(args, src), app=args.app,
+        prep = oss_apps.prepare_raw(src, with_preset("raw", args), _out(args, src), app=args.app,
                                     style=args.style, quality=args.quality)
     except ValueError as e:
         _fail(str(e))
@@ -190,7 +225,7 @@ def cmd_raw(args: argparse.Namespace) -> None:
 def cmd_audio(args: argparse.Namespace) -> None:
     from apex.media import oss_apps, video
     src = _input(args.target)
-    instruction = " ".join(args.instruction)
+    instruction = with_preset("audio", args)
     folder = _out(args, src)
     if args.app == "audacity":
         prep = oss_apps.prepare_audacity(src, instruction, folder)

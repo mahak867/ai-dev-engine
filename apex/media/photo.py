@@ -339,6 +339,20 @@ def edit(target: str, instruction: str = "", out: str | None = None, ops: list[d
     from PIL import Image
     pics = [check_input(p) for p in gather(target)]
     how = "given"
+    if ops is None:
+        from apex.media import presets
+        pre, rest = presets.split("photo", instruction)
+        if pre is not None:
+            extra = (_preset_rest(pre, rest) if rest else [])
+            if pre.engine == "layers":
+                if len(pics) != 1:
+                    raise planmod.PlanError(f"the {pre.name} look is layered: give one picture at a time")
+                from apex.media.layers import edit as ledit
+                done = ledit.run(str(pics[0]), instruction, out=out, ops=list(pre.data) + extra, model=model,
+                                 dry_run=dry_run)
+                done["how"] = f"preset {pre.name}"
+                return done
+            ops, how = list(pre.data) + extra, f"preset {pre.name}"
     if ops is None and len(pics) == 1 and parse_rules(instruction) is None:
         layered = _layered(pics[0], instruction, out, model, dry_run)
         if layered is not None:
@@ -380,6 +394,18 @@ def edit(target: str, instruction: str = "", out: str | None = None, ops: list[d
         results.append(res)
     return {"ops": ops, "how": how, "out_dir": str(folder), "checkpoint": cid,
             "results": [r.__dict__ for r in results]}
+
+
+def _preset_rest(pre: Any, rest: str) -> list[dict[str, Any]]:
+    """Ops for the words after a preset's name, read by the same rules as the preset's editor."""
+    if pre.engine == "layers":
+        from apex.media.layers import ops as lops
+        got = lops.parse_rules(rest)
+    else:
+        got = parse_rules(rest)
+    if got is None:
+        raise planmod.PlanError(f"after the {pre.name} preset, I couldn't read: {rest!r}")
+    return got
 
 
 def _layered(pic: Path, instruction: str, out: str | None, model: str | None, dry_run: bool) -> dict[str, Any] | None:
