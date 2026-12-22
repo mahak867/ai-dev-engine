@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -778,10 +779,13 @@ def find_gimp(version: int = 3) -> str:
     env = os.getenv("APEX_GIMP_EXE")
     if env and Path(env).is_file():
         return env
-    names = (("gimp-console-3.0", "gimp-console-3", "gimp-console") if version >= 3 else ("gimp-console-2.10",))
+    names = (("gimp-console-3.0", "gimp-console-3", "gimp-console") if version >= 3 else
+             ("gimp-console-2.10", "gimp-console"))
     for n in names:
         hit = shutil.which(n)
-        if hit:
+        # A plain "gimp-console" is whichever GIMP the system has (2.10 on many Linux distros): its
+        # Python 3 script and options differ, so it counts only when its own version matches.
+        if hit and (n != "gimp-console" or gimp_major(hit) == version):
             return hit
     if sys.platform == "win32":
         import glob
@@ -792,6 +796,21 @@ def find_gimp(version: int = 3) -> str:
             if hits:
                 return hits[-1]
     return ""
+
+
+_MAJOR: dict[str, int] = {}
+
+
+def gimp_major(exe: str) -> int:
+    """GIMP's major version from ``exe --version`` (0 when it can't tell)."""
+    if exe not in _MAJOR:
+        try:
+            r = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=30)
+            m = re.search(r"version\s+(\d+)\.", r.stdout + r.stderr)
+            _MAJOR[exe] = int(m.group(1)) if m else 0
+        except (OSError, subprocess.SubprocessError):
+            _MAJOR[exe] = 0
+    return _MAJOR[exe]
 
 
 def find_kritarunner() -> str:
@@ -827,6 +846,8 @@ def run(res: AppScript, input_path: str, out_dir: str, confirmed: bool, timeout:
     if res.app in ("gimp", "gimp2"):
         exe = find_gimp(3 if res.app == "gimp" else 2)
         if not exe:
+            if res.app == "gimp" and find_gimp(2):
+                raise RuntimeError("GIMP 3 isn't installed here, but GIMP 2.10 is: use --app gimp2")
             raise RuntimeError("GIMP isn't installed here (or set APEX_GIMP_EXE to gimp-console)")
         if res.app == "gimp":
             cmd = [exe, "-i", "--batch-interpreter=python-fu-eval", "-b", res.script, "--quit"]

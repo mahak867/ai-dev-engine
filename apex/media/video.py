@@ -97,7 +97,7 @@ _T = r"(\d+(?:\.\d+)?|\d+:\d{2}(?::\d{2})?(?:\.\d+)?)"
 
 def parse_rules(instruction: str) -> list[dict[str, Any]] | None:
     ops: list[dict[str, Any]] = []
-    for c in planmod.split_clauses(instruction):
+    for c in planmod.split_clauses(planmod.fix_typos(instruction)):
         low = c.lower()
         m = re.search(rf"\b(?:cut|remove|delete|drop)\b.*?\bfrom\s+{_T}\s*s?\s*(?:to|-|until)\s*{_T}", low)
         if m:
@@ -126,6 +126,10 @@ def parse_rules(instruction: str) -> list[dict[str, Any]] | None:
         m = re.search(r"\b(?:resize|scale)\b.*?(\d+)\s*[x×]\s*(\d+)", low)
         if m:
             ops.append({"op": "resize", "width": int(m.group(1)), "height": int(m.group(2))})
+            continue
+        m = re.search(r"\b(?:resize|scale|shrink|downscale)\b.*?(\d+)\s*(?:px)?\s*(wide|width|tall|high|height)\b", low)
+        if m:
+            ops.append({"op": "resize", ("width" if m.group(2) in ("wide", "width") else "height"): int(m.group(1))})
             continue
         m = re.search(r"\b(\d{3,4})p\b", low)
         if m and re.search(r"\b(resize|scale|make|to|downscale|export)\b", low):
@@ -161,6 +165,19 @@ def parse_rules(instruction: str) -> list[dict[str, Any]] | None:
 # ── each op as one ffmpeg run ────────────────────────────────────────────────
 _ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
 _AENC = ["-c:a", "aac", "-b:a", "160k"]
+_WEBM_ENC = ["-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "33", "-deadline", "realtime", "-pix_fmt", "yuv420p"]
+_WEBM_AENC = ["-c:a", "libopus", "-b:a", "128k"]
+# H.264 in 4:2:0 needs even sizes; phones and screen recorders sometimes make odd ones (333x187).
+EVEN = "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+
+
+def _enc(dst: Path) -> list[str]:
+    """The video encoder the output's container can hold (WebM takes VP9, the rest H.264)."""
+    return _WEBM_ENC if dst.suffix.lower() == ".webm" else _ENC
+
+
+def _aenc(dst: Path) -> list[str]:
+    return _WEBM_AENC if dst.suffix.lower() == ".webm" else _AENC
 
 
 def _atempo(f: float) -> str:
@@ -190,15 +207,20 @@ def _step(op: dict[str, Any], src: Path, dst: Path, base: Path, work: Path, note
         end = op.get("end") or (start + op["duration"] if op.get("duration") else None)
         if end is not None and end <= start:
             raise VideoError("trim: the end comes before the start")
-        run_ffmpeg(["-i", str(src), "-ss", f"{start:.3f}", *(["-to", f"{end:.3f}"] if end else []),
-                    *_ENC, *(_AENC if a else ["-an"]), str(dst)])
+        if info["duration"] and start >= info["duration"]:
+            raise VideoError(f"the video is only {info['duration']:.2f}s long, so nothing is left after "
+                             f"{start:g}s; pick a smaller cut")
+        run_ffmpeg(["-i", str(src), "-ss", f"{start:.3f}", *(["-to", f"{end:.3f}"] if end else []), "-vf", EVEN,
+                    *_enc(dst), *(_aenc(dst) if a else ["-an"]), str(dst)])
     elif name == "cut":
         s, e = op["start"], op["end"]
         if e <= s:
             raise VideoError("cut: the end comes before the start")
         if s <= 0:
             return _step({"op": "trim", "start": e}, src, dst, base, work, notes, model)
-        fc = (f"[0:v]trim=0:{s},setpts=PTS-STARTPTS[v0];[0:v]trim=start={e},setpts=PTS-STARTPTS[v1];")
+        if info["duration"] and s >= info["duration"]:
+            raise VideoError(f"the video is only {info['duration']:.2f}s long; nothing starts at {s:g}s")
+        fc = (f"[0:v]trim=0:{s},setpts=PTS-STARTPTS,{EVEN}[v0];[0:v]trim=start={e},setpts=PTS-STARTPTS,{EVEN}[v1];")
         if a:
             fc += (f"[0:a]atrim=0:{s},asetpts=PTS-STARTPTS[a0];[0:a]atrim=start={e},asetpts=PTS-STARTPTS[a1];"
                    "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]")
@@ -206,11 +228,11 @@ def _step(op: dict[str, Any], src: Path, dst: Path, base: Path, work: Path, note
         else:
             fc += "[v0][v1]concat=n=2:v=1:a=0[v]"
             maps = ["-map", "[v]"]
-        run_ffmpeg(["-i", str(src), "-filter_complex", fc, *maps, *_ENC, *(_AENC if a else []), str(dst)])
+        run_ffmpeg(["-i", str(src), "-filter_complex", fc, *maps, *_enc(dst), *(_aenc(dst) if a else []), str(dst)])
     elif name == "concat":
         files = [src] + [_resolve(f, base) for f in op["files"]]
         infos = [info] + [probe(f) for f in files[1:]]
-        w, h = info["width"] or 1280, info["height"] or 720
+        w, h = (info["width"] or 1280) // 2 * 2, (info["height"] or 720) // 2 * 2
         with_audio = all(i["audio"] for i in infos)
         if not with_audio and any(i["audio"] for i in infos):
             notes.append("concat: some clips have no sound, so the joined video is silent")
@@ -222,19 +244,20 @@ def _step(op: dict[str, Any], src: Path, dst: Path, base: Path, work: Path, note
         fc += "".join(f"[v{i}]" + (f"[{i}:a]" if with_audio else "") for i in range(len(files)))
         fc += f"concat=n={len(files)}:v=1:a={1 if with_audio else 0}[v]" + ("[a]" if with_audio else "")
         maps = ["-map", "[v]"] + (["-map", "[a]"] if with_audio else [])
-        run_ffmpeg([*args, "-filter_complex", fc, *maps, *_ENC, *(_AENC if with_audio else []), str(dst)])
+        run_ffmpeg([*args, "-filter_complex", fc, *maps, *_enc(dst), *(_aenc(dst) if with_audio else []), str(dst)])
     elif name == "speed":
         f = op["factor"]
-        args = ["-i", str(src), "-filter:v", f"setpts=PTS/{f:.4f}"]
-        args += ["-filter:a", _atempo(f), *_AENC] if a else ["-an"]
-        run_ffmpeg([*args, *_ENC, str(dst)])
+        args = ["-i", str(src), "-filter:v", f"setpts=PTS/{f:.4f},{EVEN}"]
+        args += ["-filter:a", _atempo(f), *_aenc(dst)] if a else ["-an"]
+        run_ffmpeg([*args, *_enc(dst), str(dst)])
     elif name == "resize":
         w, h = op.get("width"), op.get("height")
         if not w and not h:
             raise VideoError("resize needs a width or a height")
         vf = (f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad=ceil(iw/2)*2:ceil(ih/2)*2" if w and h
               else f"scale={w}:-2" if w else f"scale=-2:{h}")
-        run_ffmpeg(["-i", str(src), "-vf", vf, *_ENC, *(["-c:a", "copy"] if a else ["-an"]), str(dst)])
+        acodec = (_aenc(dst) if dst.suffix.lower() == ".webm" and src.suffix.lower() != ".webm" else ["-c:a", "copy"])
+        run_ffmpeg(["-i", str(src), "-vf", vf, *_enc(dst), *(acodec if a else ["-an"]), str(dst)])
     elif name == "mute":
         run_ffmpeg(["-i", str(src), "-c:v", "copy", "-an", str(dst)])
     elif name == "extract_audio":
@@ -249,10 +272,10 @@ def _step(op: dict[str, Any], src: Path, dst: Path, base: Path, work: Path, note
         if a and not op.get("replace"):
             fc = f"[1:a]volume={vol:.3f}[m];[0:a][m]amix=inputs=2:duration=first:dropout_transition=2[a]"
             run_ffmpeg(["-i", str(src), "-i", str(music), "-filter_complex", fc, "-map", "0:v", "-map", "[a]",
-                        "-c:v", "copy", *_AENC, str(dst)])
+                        "-c:v", "copy", *_aenc(dst), str(dst)])
         else:
             run_ffmpeg(["-i", str(src), "-stream_loop", "-1", "-i", str(music), "-filter_complex",
-                        f"[1:a]volume={vol:.3f}[a]", "-map", "0:v", "-map", "[a]", "-c:v", "copy", *_AENC,
+                        f"[1:a]volume={vol:.3f}[a]", "-map", "0:v", "-map", "[a]", "-c:v", "copy", *_aenc(dst),
                         "-shortest", str(dst)])
     elif name == "burn_captions":
         if op.get("file"):
@@ -268,11 +291,13 @@ def _step(op: dict[str, Any], src: Path, dst: Path, base: Path, work: Path, note
         # Run from the work folder so the subtitles path needs no escaping (Windows drive colons).
         style = "FontSize=22,Outline=2,BorderStyle=1,MarginV=28"
         filt = f"subtitles={local.name}:force_style='{style}'" if local.suffix != ".ass" else f"subtitles={local.name}"
-        run_ffmpeg(["-i", str(src), "-vf", filt, *_ENC, *(["-c:a", "copy"] if a else ["-an"]), str(dst)],
-                   cwd=str(work))
+        run_ffmpeg(["-i", str(src), "-vf", f"{filt},{EVEN}", *_enc(dst), *(["-c:a", "copy"] if a else ["-an"]),
+                    str(dst)], cwd=str(work))
     elif name == "gif":
         fps, width = op.get("fps", 12), op.get("width", 480)
-        fc = (f"[0:v]fps={fps},scale={width}:-1:flags=lanczos,split[x][y];[x]palettegen=max_colors=128[p];"
+        # round=up keeps a clip shorter than one GIF frame (a single frame) from coming out empty
+        fc = (f"[0:v]fps={fps}:round=up,scale='min({width},iw)':-2:flags=lanczos,split[x][y];"
+              "[x]palettegen=max_colors=128[p];"
               "[y][p]paletteuse=dither=bayer")
         run_ffmpeg(["-i", str(src), "-filter_complex", fc, "-loop", "0", str(dst)])
     elif name == "convert":

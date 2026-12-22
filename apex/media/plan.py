@@ -8,6 +8,7 @@ off the menu ever runs.
 """
 from __future__ import annotations
 
+import difflib
 import json
 import re
 from typing import Any
@@ -151,6 +152,42 @@ def split_clauses(text: str) -> list[str]:
     return [c.strip(" .") for c in out if c.strip(" .")]
 
 
+# Words the rule parsers know, so a typo ("brightr", "contrsty", "titel") still reads offline.
+VOCAB = frozenset("""
+resize scale shrink enlarge crop square rotate clockwise counter flip mirror vertical horizontal upside
+brighter brighten brightness lighter darker darken contrast saturation saturated saturate vivid vibrant
+colorful colourful sharpen sharper sharpness grayscale greyscale black white monochrome blur remove
+background transparent caption overlay write convert export quality width wide height tall percent
+degrees seconds minutes speed faster slower motion trim keep first last delete mute audio sound extract
+music track subtitle subtitles captions burn title titles lower third fade transition dissolve wipe
+grade warm warmer cooler cinematic vintage vignette smooth skin cutout subject silence silences filler
+fillers loudness volume duck ducking highlight portrait landscape vertical square watermark text bottom
+center centre right left little slightly please picture photo image video clip everything layers
+bright light dark color colour colors colours sharp crisp blurry smaller bigger larger louder quieter
+voice could would should there their about after before again photos images videos pictures colder
+subtle strong gentle heavy softer stronger""".split())
+
+
+def fix_typos(text: str, vocab: frozenset[str] = VOCAB) -> str:
+    """Correct misspelt edit words outside quotes ("brightr" -> "brighter"); other words stay."""
+    def one(m: re.Match[str]) -> str:
+        w = m.group(0)
+        low = w.lower()
+        if len(low) < 5 or low in vocab:
+            return w
+        hits = [h for h in difflib.get_close_matches(low, vocab, n=3, cutoff=0.8)
+                if h[0] == low[0] and abs(len(h) - len(low)) <= 1]
+        return hits[0] if hits else w
+    parts = re.split(r"(\"[^\"]*\"|(?<![\w])'[^']*'(?![\w]))", text or "")
+    return "".join(p if i % 2 else re.sub(r"[A-Za-z]+", one, p) for i, p in enumerate(parts))
+
+
+def _cant(what: str, spec: Spec, dropped: list[str]) -> PlanError:
+    asked = f" ({', '.join(dropped[:4])})" if dropped else ""
+    return PlanError(f"that isn't an edit APEX can make to {what}{asked}. It can: {', '.join(spec)}. "
+                     "Ask for one of those in plain words")
+
+
 def plan(instruction: str, spec: Spec, rule_parser, what: str, model: str | None = None,
          context: str = "") -> tuple[list[dict[str, Any]], str]:
     """(ops, how) where how is "rules" (no model call) or "model"."""
@@ -175,5 +212,16 @@ def plan(instruction: str, spec: Spec, rule_parser, what: str, model: str | None
         try:
             obj = {"ops": json.loads(raw)}
         except ValueError as e:
-            raise PlanError("the model's answer had no operations") from e
-    return validate(obj, spec), "model"
+            raise _cant(what, spec, []) from e
+    got = (obj.get("ops") or obj.get("operations") or []) if isinstance(obj, dict) else obj
+    if not isinstance(got, list):
+        raise _cant(what, spec, [])
+    # The model was told to leave out what the menu can't do; anything it invented anyway is
+    # dropped here (and named), and the rest still runs.
+    known = [o for o in got if isinstance(o, dict) and str(o.get("op") or o.get("type") or "").strip().lower() in spec]
+    dropped = [str(o.get("op") or o.get("type") or "?") if isinstance(o, dict) else "?" for o in got
+               if not (isinstance(o, dict) and o in known)]
+    if not known:
+        raise _cant(what, spec, dropped)
+    how = "model" + (f"; left out what it can't do: {', '.join(dropped[:4])}" if dropped else "")
+    return validate(known, spec), how
