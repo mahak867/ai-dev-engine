@@ -240,7 +240,9 @@ def photo_filter(rgb: np.ndarray, color: str | tuple[float, float, float] = "war
 # ── 3D LUTs (.cube) and built-in looks ───────────────────────────────────────
 def read_cube(path: str | Path) -> np.ndarray:
     """A .cube file (Adobe/Resolve format) as an (N, N, N, 3) table indexed [b][g][r]."""
-    size, dmin, dmax, rows = 0, np.zeros(3), np.ones(3), []
+    size, rows = 0, []
+    dmin: np.ndarray = np.zeros(3)
+    dmax: np.ndarray = np.ones(3)
     for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
         s = line.strip()
         if not s or s.startswith("#"):
