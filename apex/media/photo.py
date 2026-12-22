@@ -348,10 +348,10 @@ def edit(target: str, instruction: str = "", out: str | None = None, ops: list[d
                 if len(pics) != 1:
                     raise planmod.PlanError(f"the {pre.name} look is layered: give one picture at a time")
                 from apex.media.layers import edit as ledit
-                res = ledit.run(str(pics[0]), instruction, out=out, ops=list(pre.data) + extra, model=model,
-                                dry_run=dry_run)
-                res["how"] = f"preset {pre.name}"
-                return res
+                done = ledit.run(str(pics[0]), instruction, out=out, ops=list(pre.data) + extra, model=model,
+                                 dry_run=dry_run)
+                done["how"] = f"preset {pre.name}"
+                return done
             ops, how = list(pre.data) + extra, f"preset {pre.name}"
     if ops is None and len(pics) == 1 and parse_rules(instruction) is None:
         layered = _layered(pics[0], instruction, out, model, dry_run)

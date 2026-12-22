@@ -212,11 +212,12 @@ def _with_preset(kind: str, instruction: str, given: Any, parse: Any) -> tuple[A
     if pre is None:
         return parse(instruction), []
     data = copy.deepcopy(pre.data)
-    extra = parse(rest) if rest else ([] if isinstance(data, list) else {})
+    extra: Any = parse(rest) if rest else ([] if isinstance(data, list) else {})
     if isinstance(data, list):
         data += [st for st in extra if st["op"] not in {d["op"] for d in data}]
     else:
-        extra.pop("format", None) if "format" not in rest.lower() else None
+        if "format" not in rest.lower():
+            extra.pop("format", None)
         data.update(extra)
     return data, [f"preset {pre.name}: {pre.what}" + (f", plus: {rest}" if rest else "")]
 
