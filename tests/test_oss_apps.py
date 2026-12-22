@@ -289,3 +289,7 @@ def test_scribus_for_real(tmp_path):
     status = oss_apps.run(prep, confirmed=True)
     assert status.startswith("ok:") and int(status.split()[1]) >= 2
     assert Path(prep["outputs"][0]).read_bytes()[:4] == b"%PDF" and Path(prep["outputs"][1]).exists()
+
+
+def test_audacity_paths_use_forward_slashes():
+    assert oss_apps._q(r"C:\Users\me\a b.wav") == '"C:/Users/me/a b.wav"'

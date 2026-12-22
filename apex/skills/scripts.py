@@ -125,6 +125,19 @@ def run(skill: AgentSkill, rel: str, args: list[str] | None = None, *,
         shutil.rmtree(work, ignore_errors=True)
 
 
+def shell_argv(command: str) -> list[str]:
+    """A ``!`cmd` `` line runs in a shell, as Claude Code runs it, so built-ins like ``echo`` work.
+
+    On Windows that is Git for Windows' ``sh`` when it's on PATH (skills are written for a POSIX
+    shell), and otherwise ``cmd``. Never WSL's ``bash``, which would run it in another system."""
+    if sys.platform != "win32":
+        return ["sh", "-c", command]
+    sh = shutil.which("sh")
+    if sh:
+        return [sh, "-c", command]
+    return [os.environ.get("COMSPEC") or "cmd.exe", "/d", "/s", "/c", command]
+
+
 def run_command(skill: AgentSkill, command: str, *, confirm: Callable[[str], bool] | None = None,
                 runner=None) -> ScriptRun:
     """A skill's ``!`cmd` `` line, run like a script: shown, asked, in a throwaway copy of its folder.
@@ -132,7 +145,6 @@ def run_command(skill: AgentSkill, command: str, *, confirm: Callable[[str], boo
     No ``confirm`` (nobody to ask) means it does not run. Full access is not enough on its own here,
     because a repo's skill can write anything into such a line: it still needs ``confirm``."""
     from apex.execution.sandbox import DockerSandbox, LocalRunner, sandbox_mode
-    from apex.security import to_argv
     command = command.strip()
     if not command:
         return ScriptRun(False, note="empty command")
@@ -143,7 +155,7 @@ def run_command(skill: AgentSkill, command: str, *, confirm: Callable[[str], boo
                 f"output in the instructions:\n\n    {command}\n\nRun it?")
     if confirm is None or not confirm(question):
         return ScriptRun(False, note="Not run.")
-    argv = to_argv(command) if sys.platform == "win32" else ["sh", "-c", command]
+    argv = shell_argv(command)
     work = Path(tempfile.mkdtemp(prefix="apex-skillcmd-"))
     try:
         copy = work / "skill"

@@ -147,7 +147,8 @@ def test_photoshop_script_runs_end_to_end_against_a_mock_photoshop(tmp_path):
     got = json.loads(out.stdout.strip().splitlines()[-1])
     assert got["result"].startswith("ok: rebuilt"), got["result"]
     saved = [x for x in got["log"] if x.startswith("saved ")]
-    assert len(saved) == 2 and all(str(tmp_path) in s for s in saved)
+    # ExtendScript paths use forward slashes on every system (see apps._js_str)
+    assert len(saved) == 2 and all(tmp_path.as_posix() in s for s in saved)
 
 
 def test_run_needs_a_yes_and_uses_the_photoshop_com_path(monkeypatch, tmp_path):
