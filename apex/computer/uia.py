@@ -5,8 +5,8 @@ Qt (with accessibility) and Chrome/Edge/Electron, with exact rectangles. APEX re
 only falls back to pixels when a window has nothing to read (a canvas, a game, a timeline).
 
 * **One cross-process call per look.** ``uiautomation``'s raw ``IUIAutomation`` is asked for the
-  whole subtree with a ``CacheRequest`` (``FindAllBuildCache``), about 20-100 ms, instead of a
-  walk that asks each element separately (200-1500 ms). If that call isn't available the old
+  whole subtree with a ``CacheRequest`` (``FindAllBuildCache``), about 200 ms for File Explorer,
+  instead of a walk that asks each element separately (about 500 ms). If that call isn't available the old
   ``WalkControl`` walk is used, so nothing gets worse.
 * **Snapshots are cached** for a short time and dropped after every action, so two looks in a
   row cost one.
@@ -122,20 +122,27 @@ class UIAutomationBackend:  # pragma: no cover - Windows only; exercised through
         return self._walk(top)
 
     def _cached(self, top: Any) -> list[dict[str, Any]]:
-        ia = self.auto._AutomationClient.instance().IUIAutomation
+        # The client class lives in the package's inner module; the package itself doesn't export it.
+        inner = getattr(self.auto, "uiautomation", self.auto)
+        ia = inner._AutomationClient.instance().IUIAutomation
         req = ia.CreateCacheRequest()
+        req.TreeFilter = ia.RawViewCondition       # the same view WalkControl reads
         for pid in (P_NAME, P_TYPE, P_RECT, P_AUTOID, P_OFFSCREEN, P_PASSWORD, P_ENABLED, *PATTERN_PROPS.values()):
             req.AddProperty(pid)
-        found = top.Element.FindAllBuildCache(4, ia.CreateTrueCondition(), req)   # TreeScope_Descendants
+        # Only what's on screen: a browser window can hold 10,000 controls, nearly all scrolled away,
+        # and the first few hundred of those would crowd out the ones you can see.
+        shown = ia.CreatePropertyCondition(P_OFFSCREEN, False)
+        found = top.Element.FindAllBuildCache(4, shown, req)   # TreeScope_Descendants
         rows = []
         for i in range(found.Length):
             el = found.GetElement(i)
             rc = el.CachedBoundingRectangle
-            ctl = self.auto.Control.CreateControlFromElement(el)
-            rows.append({"kind": ctl.ControlTypeName if ctl else "", "name": el.CachedName,
-                         "rect": (rc.left, rc.top, rc.right, rc.bottom), "auto_id": el.CachedAutomationId,
+            # Everything here is read from the one cached answer; asking a control anything live is
+            # another call into the window, and hundreds of those take seconds.
+            rows.append({"kind": self.auto.ControlTypeNames.get(el.CachedControlType, ""), "name": el.CachedName or "",
+                         "rect": (rc.left, rc.top, rc.right, rc.bottom), "auto_id": el.CachedAutomationId or "",
                          "offscreen": bool(el.CachedIsOffscreen), "password": bool(el.CachedIsPassword),
-                         "enabled": bool(el.CachedIsEnabled), "handle": ctl,
+                         "enabled": bool(el.CachedIsEnabled), "handle": el,
                          "patterns": [n for n, pid in PATTERN_PROPS.items() if el.GetCachedPropertyValue(pid)]})
             if len(rows) >= MAX_CONTROLS * 4:
                 break
@@ -162,6 +169,8 @@ class UIAutomationBackend:  # pragma: no cover - Windows only; exercised through
 
     def act(self, el: Element, pattern: str, value: str = "") -> None:
         c = el.handle
+        if not hasattr(c, "GetInvokePattern"):      # a raw element from the cached look
+            c = self.auto.Control.CreateControlFromElement(c)
         if pattern == "invoke":
             c.GetInvokePattern().Invoke()
         elif pattern == "value":

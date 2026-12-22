@@ -739,3 +739,35 @@ def test_cli_has_live_and_tutor():
     assert a.speed == "fastest" and a.task == ["open", "notepad"] and a.func is cli.cmd_live
     t = parser.parse_args(["tutor", "how", "do", "I", "export?", "--auto"])
     assert t.auto and t.func is cli.cmd_tutor
+
+
+def test_the_one_call_window_read_uses_only_cached_answers():
+    """uiautomation keeps its client in an inner module; the read asks for on-screen controls once."""
+    from types import SimpleNamespace as NS
+
+    from apex.computer import uia
+
+    asked = {}
+    el = NS(CachedBoundingRectangle=NS(left=10, top=20, right=90, bottom=50), CachedControlType=50000,
+            CachedName="Save", CachedAutomationId="save", CachedIsOffscreen=0, CachedIsPassword=0, CachedIsEnabled=1,
+            GetCachedPropertyValue=lambda pid: pid == uia.PATTERN_PROPS["invoke"])
+    request = NS(AddProperty=lambda pid: None, TreeFilter=None)
+    ia = NS(CreateCacheRequest=lambda: request, RawViewCondition="raw",
+            CreatePropertyCondition=lambda pid, value: (pid, value))
+
+    def find(scope, condition, req):
+        asked.update(condition=condition, view=req.TreeFilter)
+        return NS(Length=1, GetElement=lambda i: el)
+
+    pressed = []
+    control = NS(GetInvokePattern=lambda: NS(Invoke=lambda: pressed.append("Save")))
+    auto = NS(uiautomation=NS(_AutomationClient=NS(instance=lambda: NS(IUIAutomation=ia))),
+              ControlTypeNames={50000: "ButtonControl"},
+              Control=NS(CreateControlFromElement=lambda raw: control if raw is el else None))
+    backend = uia.UIAutomationBackend.__new__(uia.UIAutomationBackend)
+    backend.auto = auto
+    kept = uia.number(backend._cached(NS(Element=NS(FindAllBuildCache=find))))
+    assert [(e.kind, e.name, e.patterns) for e in kept] == [("Button", "Save", ["invoke"])]
+    assert asked == {"condition": (uia.P_OFFSCREEN, False), "view": "raw"}
+    backend.act(kept[0], "invoke")
+    assert pressed == ["Save"]
