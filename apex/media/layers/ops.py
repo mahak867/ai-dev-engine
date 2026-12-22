@@ -299,7 +299,7 @@ def parse_rules(instruction: str) -> list[dict[str, Any]] | None:
     ops: list[dict[str, Any]] = []
     # phrases whose "and" is not a new step
     text = re.sub(r"\b(teal|orange|dodge|black|salt)\s+and\s+(orange|teal|burn|white|pepper)\b", r"\1-and-\2",
-                  instruction, flags=re.I)
+                  planmod.fix_typos(instruction), flags=re.I)
     # coordinates ("at 188,158" or "box 10,20,200,300") are one thing, not new steps
     text = re.sub(r"(\b(?:at|box|in|around|radius)\s+)(\d+(?:\s*,\s*\d+){1,3})",
                   lambda m: m.group(1) + re.sub(r"\s*,\s*", " ", m.group(2)), text, flags=re.I)
