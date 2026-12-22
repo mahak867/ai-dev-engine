@@ -46,6 +46,7 @@ TOOLS: dict[str, tuple[list[str], str]] = {
     "/sessions": (["list"], "Past builds"),
     "/tools": (["tools", "list", "--detail"], "Your MCP servers and their tools, and the catalogue to add from"),
     "/connectors": (["connectors"], "Services the agents can use: Gmail, Drive, Notion, GitHub and more"),
+    "/brief": (["brief", "--now"], "Your morning brief"),
     "/skills": (["skills", "list"], "Agent Skills the agents use when a task fits"),
 }
 DASHBOARD = "/dashboard"

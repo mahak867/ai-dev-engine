@@ -1105,6 +1105,9 @@ def cmd_browse(args: argparse.Namespace):
 def cmd_computer(args: argparse.Namespace):
     from apex.computer import safety
     words = args.task
+    if words[:1] == ["check"]:          # apex computer check [names]: try every computer-use ability safely
+        from apex.computer import selfcheck
+        sys.exit(selfcheck.main(words[1:] + ["--json"] * args.json + ["--list"] * args.list))
     if words and words[0] in ("sites", "apps"):
         kind, rest = words[0], words[1:]
         try:
@@ -1381,6 +1384,9 @@ def cmd_network(args: argparse.Namespace):
 
 
 def cmd_connectors(args: argparse.Namespace):
+    if args.name == "vscode":
+        from apex.tools import vscode
+        sys.exit(vscode.cmd(args))
     from apex.tools import connect, mcp_client
     if not args.name:
         print("\n".join("  " + line for line in connect.describe().splitlines()))
@@ -2192,6 +2198,14 @@ Examples:
     tr.add_argument("file")
     tr.add_argument("--language", help="Language code like en or hi (default: detect)")
     tr.set_defaults(func=cmd_transcribe)
+    from apex import voice_live as _voice_live  # apex voice listen: push-to-talk, optional wake word
+    _voice_live.register(sub)
+    from apex.teach.cli import register as _teach_register  # apex teach record|list|show|run|exclude
+    _teach_register(sub)
+    from apex import phone as _phone  # apex phone on|off|pair|devices
+    from apex.tools import brief as _brief  # apex brief [--now] [--at HH:MM]
+    _phone.register(sub)
+    _brief.register(sub)
     # specialists: apex specialists | make | media-edit (apex edit FILE "...") | assets
     from apex.specialists import cli_commands as _specialist_cli
     _specialist_cli.add_parsers(sub)
@@ -2316,6 +2330,8 @@ Examples:
     cu.add_argument("--no-agents", action="store_true", help="Don't show the nine agents on the desktop")
     cu.add_argument("--model", default="auto")
     cu.add_argument("--screen", action="store_true", help="Always use the mouse and keyboard, even for file jobs")
+    cu.add_argument("--json", action="store_true", help="With check: print the results as JSON")
+    cu.add_argument("--list", action="store_true", help="With check: list the checks without running them")
     cu.set_defaults(func=cmd_computer)
 
     lv = sub.add_parser("live", help="Live co-pilot: talk or type while APEX works any app (pause, correct, stop)")
@@ -2360,6 +2376,8 @@ Examples:
     cn.add_argument("--off", action="store_true", help="Disconnect it and forget the sign-in")
     cn.add_argument("--token", action="store_true", help="Paste an access token instead of signing in")
     cn.add_argument("--new-app", action="store_true", help="Type a new client id and secret for it")
+    from apex.tools import vscode as _vscode
+    _vscode.add_arguments(cn)          # apex connectors vscode [--folder PATH | --user | --as NAME]
     cn.set_defaults(func=cmd_connectors)
 
     bg = sub.add_parser("bg", help="Background jobs: apex bg \"task\" | list | show ID | apply ID | cancel ID")
@@ -2401,6 +2419,10 @@ Examples:
     bk.add_argument("--nightly", choices=["on", "off"], help="Make one every night while APEX is open")
     bk.add_argument("--at", default="02:00", help="Time for the nightly backup, like 02:00 or 11pm")
     bk.set_defaults(func=cmd_backup)
+    from apex import crashlog, updater, vault
+    vault.register(sub, confirm=_yes)      # apex keys set NAME | list | delete NAME
+    updater.register(sub, confirm=_yes)    # apex update [--check | --rollback]
+    crashlog.register(sub)                 # apex crashes [--open N]
 
     md = sub.add_parser("mode", help="Permission level for this repo: ask, edits or auto")
     md.add_argument("level", nargs="?", choices=["ask", "edits", "auto"])
@@ -2511,6 +2533,9 @@ Examples:
 def main():
     # Provider fallbacks and other warnings read as plain notes, not "WARNING:apex.provider:".
     logging.basicConfig(level=logging.WARNING, format="  note: %(message)s")
+    from apex import crashlog, vault
+    crashlog.install()          # a report for an uncaught error, with keys scrubbed
+    vault.load_into_environ()   # keys kept with `apex keys` become env vars where not already set
     # Pass-through commands own their arguments (including --help).
     passthrough = {"mcp": ("apex.mcp_sdk", "mcp"), "eval": ("apex.evals.run_eval", "eval")}
     if len(sys.argv) > 1 and sys.argv[1] in passthrough:
@@ -2543,6 +2568,9 @@ def run_command(args: argparse.Namespace) -> int:
     except Exception as e:
         if os.environ.get("APEX_DEBUG"):
             raise
+        if not isinstance(e, (ValueError, OSError)):    # not a plain user error: keep a crash report
+            from apex import crashlog
+            crashlog.report_current()
         exhausted = "All providers exhausted" in str(e)
         print(f"  {red('✗')} {_plain_error(e) if exhausted else (str(e).strip() or type(e).__name__)}",
               file=sys.stderr)

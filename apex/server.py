@@ -188,6 +188,9 @@ async def _nightly_backup():
 async def lifespan(_app: FastAPI):
     global _loop
     _loop = asyncio.get_running_loop()
+    from apex import crashlog, vault
+    crashlog.install()
+    vault.load_into_environ()
     _install_replay_llm()
     tasks = [asyncio.create_task(_cleanup_sessions())]
     if not (get_settings().public_demo or get_settings().hosted):   # online: no laptop to back up
@@ -203,10 +206,14 @@ app = FastAPI(title="APEX Society", version="1.1.0", lifespan=lifespan)
 web_security.install(app)
 
 from apex.openai_api import router as _openai_router  # noqa: E402  (needs app's settings first)
+from apex.phone import admin_router as _phone_router  # noqa: E402
+from apex.tools.connectors_api import router as _connectors_router  # noqa: E402
 from apex.workspace.api import router as _workspace_router  # noqa: E402
 
 app.include_router(_openai_router)
 app.include_router(_workspace_router)
+app.include_router(_connectors_router)
+app.include_router(_phone_router)
 
 
 # ── event emitter (called by orchestrator agents) ──────────────────────────────

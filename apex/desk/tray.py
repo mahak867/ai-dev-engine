@@ -32,6 +32,7 @@ class Actions:
     autostart_on: Callable[[], bool]
     autostart_label: str
     quit: Callable[[], object]
+    show_brief: Callable[[], object] | None = None
 
 
 def icon_image(size: int = 64) -> Any:
@@ -59,6 +60,7 @@ def menu(pystray: Any, a: Actions) -> Any:
         *(mode_item(k, t) for k, t in MODE_ITEMS),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem(a.autostart_label, lambda *_: a.toggle_autostart(), checked=lambda _item: a.autostart_on()),
+        *((pystray.MenuItem("Today's brief", lambda *_: a.show_brief()),) if a.show_brief else ()),
         pystray.MenuItem("Quit APEX", lambda *_: a.quit()),
     )
 
@@ -66,6 +68,13 @@ def menu(pystray: Any, a: Actions) -> Any:
 class Tray:
     def __init__(self, icon: Any) -> None:
         self.icon = icon
+
+    def notify(self, title: str, message: str) -> None:
+        """A desktop notification from the tray icon (the morning brief, a finished job)."""
+        try:
+            self.icon.notify(message, title)
+        except Exception:  # noqa: BLE001 - a notification never breaks the panel
+            log.debug("tray notify failed", exc_info=True)
 
     def stop(self) -> None:
         try:
