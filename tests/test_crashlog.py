@@ -149,3 +149,11 @@ def test_apex_crashes_lists_and_opens(capsys):
     assert _cli(["crashes", "--open", "2"]) == 0
     assert "RuntimeError: first" in capsys.readouterr().out
     assert _cli(["crashes", "--open", "9"]) == 1
+
+
+def test_reports_in_the_same_millisecond_keep_their_order():
+    from pathlib import Path
+    names = ["crash-20261222-105628-995.txt", "crash-20261222-105628-995-2.txt", "crash-20261222-105628-995-10.txt",
+             "crash-20261222-105629-001.txt"]
+    got = sorted((Path(n) for n in names), key=crashlog._order)
+    assert [p.name for p in got] == [names[0], names[1], names[2], names[3]]

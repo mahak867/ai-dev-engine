@@ -132,8 +132,19 @@ def _version() -> str:
         return "unknown"
 
 
+def _order(p: Path) -> tuple[str, int]:
+    """Newest last: the time stamp, then the -2, -3 ... added when two reports land in the same millisecond."""
+    parts = p.stem.split("-")
+    return "-".join(parts[1:4]), int(parts[4]) if len(parts) > 4 and parts[4].isdigit() else 1
+
+
+def _reports() -> list[Path]:
+    """Crash reports, newest first."""
+    return sorted(folder().glob("crash-*.txt"), key=_order, reverse=True)
+
+
 def _prune(keep: int = KEEP) -> None:
-    for old in sorted(folder().glob("crash-*.txt"), reverse=True)[keep:]:
+    for old in _reports()[keep:]:
         old.unlink(missing_ok=True)
 
 
@@ -233,7 +244,7 @@ def uninstall() -> None:
 def crashes() -> list[dict[str, Any]]:
     """The kept reports, newest first: name, path, when, and the error's last line."""
     out: list[dict[str, Any]] = []
-    for p in sorted(folder().glob("crash-*.txt"), reverse=True):
+    for p in _reports():
         try:
             text = p.read_text(encoding="utf-8", errors="replace")
         except OSError:
