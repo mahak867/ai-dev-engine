@@ -81,7 +81,7 @@ for name, args, want in checks:
     print(f"{'PASS' if ok else 'FAIL'}  {name}")
     if not ok:
         lines = out.strip().splitlines()
-        said = [x for x in lines if x.startswith("  ") and not x.startswith("   ")][:12]  # the launcher's own lines
+        said = [x for x in lines if any(w in x for w in ("Mode:", "model", "Model", "port"))][:10]
         print("      exit", code, "\n      launcher: " + "\n      launcher: ".join(said))
         print("      " + "\n      ".join(lines[-8:]))
         log = stick / "data" / "logs" / "llama-server.log"
