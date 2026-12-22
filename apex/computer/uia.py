@@ -25,6 +25,7 @@ marked and never typed into; windows showing secrets are never read (``safety.se
 """
 from __future__ import annotations
 
+import importlib
 import sys
 import time
 from collections.abc import Callable
@@ -135,13 +136,22 @@ def state_of(get: Callable[[int], Any], patterns: list[str], kind: str = "") -> 
     return ", ".join(said)
 
 
+def _load(name: str) -> Any:
+    """Import ``name``, looking again once. comtypes makes a folder the first time it loads and imports
+    it straight away; a USB stick keeps times to two seconds, so Python can miss that the folder is new."""
+    try:
+        return importlib.import_module(name)
+    except ImportError:
+        importlib.invalidate_caches()
+        return importlib.import_module(name)
+
+
 # ── backends ──────────────────────────────────────────────────────────────────
 class UIAutomationBackend:  # pragma: no cover - Windows only; exercised through fakes in tests
     """``uiautomation`` with one cached FindAll; falls back to its WalkControl."""
 
     def __init__(self) -> None:
-        import uiautomation as auto  # type: ignore[import-not-found]
-        self.auto = auto
+        self.auto: Any = _load("uiautomation")
         self._cache_ok = True
 
     def _top(self) -> Any:

@@ -139,3 +139,17 @@ def test_a_window_run_as_administrator_is_handed_to_you(make, monkeypatch):
     d, _ = make(row("Button", "End task", "invoke"))
     monkeypatch.setattr(uia, "admin_window", lambda: True)
     assert "runs as administrator" in desktop.describe(d.observe())
+
+
+def test_the_first_load_from_a_usb_stick_looks_again(monkeypatch):
+    tries, refreshed = [], []
+
+    def load(name):
+        tries.append(name)
+        if not refreshed:
+            raise ImportError("cannot import name 'gen' from 'comtypes'")
+        return "loaded"
+
+    monkeypatch.setattr(uia.importlib, "import_module", load)
+    monkeypatch.setattr(uia.importlib, "invalidate_caches", lambda: refreshed.append(True))
+    assert uia._load("uiautomation") == "loaded" and len(tries) == 2
