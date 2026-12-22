@@ -83,6 +83,8 @@ def ask(question: str, k: int = 8, model: str = "auto") -> dict:
 
 def explain(path: str, model: str = "auto", *, check_allowed: bool = True) -> dict:
     p = folder_list.resolve_allowed(path) if check_allowed else Path(path).resolve()
+    if not p.is_file():
+        raise ValueError(f"No file {path} here" + (" (it is a folder: apex read it instead)" if p.is_dir() else ""))
     why = rules.blocked(p)
     if why:
         raise folder_list.NotAllowedError(f"APEX does not read {p.name}: {why}")

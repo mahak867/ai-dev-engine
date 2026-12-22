@@ -175,6 +175,8 @@ def why(e: BaseException) -> str:
     while getattr(e, "exceptions", None):          # ExceptionGroup (3.11+, or the backport)
         e = e.exceptions[0]  # type: ignore[attr-defined]
     text = str(e).strip()
+    if isinstance(e, FileNotFoundError) and e.filename:
+        return f"the command {e.filename} isn't installed (or isn't on PATH)"
     if "401 Unauthorized" in text:
         text = "it wants you to sign in (see: apex connectors)"
     if isinstance(e, (EOFError, BrokenPipeError)) or "Connection closed" in text:

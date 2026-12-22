@@ -825,17 +825,26 @@ class Orchestrator:
         return rejected
 
     def _read_project(self, base: Path) -> dict[str, str]:
-        files = {}
-        skip = {".git", ".apex", "node_modules", "__pycache__", ".next", "dist", "build"}
-        for p in base.rglob("*"):
-            if p.is_symlink():
-                continue  # don't follow links out of the project into the prompt
-            if p.is_file() and not any(s in p.parts for s in skip):
-                try:
-                    files[str(p.relative_to(base))] = p.read_text(encoding="utf-8")
-                except Exception:
-                    pass
-        return files
+        return read_project_files(base)
+
+
+def read_project_files(base: Path) -> dict[str, str]:
+    """Every text file under ``base`` the agents may see: no secrets (.env, keys), no
+    virtualenvs, caches or VCS folders, no binaries, and no links out of the project."""
+    from apex.workspace import rules
+    files = {}
+    for p in base.rglob("*"):
+        if p.is_symlink():
+            continue  # don't follow links out of the project into the prompt
+        rel = p.relative_to(base)
+        if any(rules.skip_dir(part) for part in rel.parts[:-1]):
+            continue
+        if p.is_file() and not rules.skip_file(p.name):
+            try:
+                files[str(rel)] = p.read_text(encoding="utf-8")
+            except Exception:
+                pass
+    return files
 
 
 _TOP_NAME = re.compile(r"^(?:async\s+)?(?:def|class|function|const|let|var|func|fn|pub\s+fn)\s+([A-Za-z_]\w*)", re.M)

@@ -54,6 +54,8 @@ AGENT_ICONS = {
     "Debugger":  red  ("🐛 Debugger "),
     "DocWriter": muted("📝 DocWriter"),
     "System":    bold ("⚙  System   "),
+    "Executor":  _c("38;5;208", "▶  Executor "),
+    "Memory":    muted("🧠 Memory   "),
 }
 
 STATUS_ICONS = {
@@ -66,7 +68,7 @@ STATUS_ICONS = {
 
 
 def _event(agent: str, status: str, msg: str):
-    icon   = AGENT_ICONS.get(agent, agent)
+    icon   = AGENT_ICONS.get(agent) or f"•  {agent:<9}"   # unknown agents still line up
     s_icon = STATUS_ICONS.get(status, " ")
     ts     = dim(time.strftime("%H:%M:%S"))
     print(f"  {ts}  {icon}  {s_icon}  {msg}")
@@ -115,6 +117,9 @@ def _stream_generate(args: argparse.Namespace):
 def cmd_edit(args: argparse.Namespace):
     print(BANNER)
     from apex.orchestrator import Orchestrator
+    if not Path(args.path).exists():
+        print(red(f"  ✗ Path not found: {args.path}") + muted("  (apex generate makes a new project)"))
+        sys.exit(1)
     orch = Orchestrator(model=args.model, on_event=_event)
     if args.edit:
         changed = orch.edit_app(args.path, args.edit)
@@ -159,6 +164,11 @@ def _models_tryout(args: argparse.Namespace) -> None:
             print(f"    {kind:10} {teal(p['model'])}  {p['score']} right, {p['seconds']}s each "
                   f"{muted('(beat ' + p['beat'] + ')')}")
         return
+    pinned = os.environ.get("APEX_MODEL", "").strip()
+    if pinned:   # every call would go to the pinned model, so the scores would all be its own
+        print(f"  {amber('APEX_MODEL pins every call to ' + pinned + ',')} so a tryout would only test that "
+              "model. Unset APEX_MODEL to compare the models APEX can reach.")
+        sys.exit(2)
     kinds = args.kind or list(tryout.KINDS)
     print(f"\n  {bold('Trying the models APEX can reach')} for {', '.join(kinds)}. Cloud answers use your free allowance.\n")
     report = tryout.tryout(kinds, extra=args.add or None, switch=not args.dry, pause=args.pause,
@@ -171,6 +181,9 @@ def _models_tryout(args: argparse.Namespace) -> None:
                 line = red("failed: " + sc["error"][:80])
             mark = green("●") if sc["model"] == r["winner"] else muted("○")
             print(f"    {mark} {teal(sc['model']):45} {line}")
+        if all(sc["error"] for sc in r["scores"]):
+            print(f"    {red('No model answered.')} {muted('apex doctor shows what is set up; a key or a running local model fixes it.')}")
+            continue
         if r["switched"]:
             print(f"    {green('Switched:')} {r['winner']} now goes first for {kind} (it beat {r['holder']}).")
         elif args.dry and r["winner"] != r["holder"]:
@@ -213,15 +226,15 @@ def cmd_audit(args: argparse.Namespace):
         print(red(f"  ✗ Path not found: {path}"))
         sys.exit(1)
 
-    files = {}
-    skip  = {".git", "node_modules", "__pycache__", ".next", "dist", "build"}
-    for p in path.rglob("*"):
-        if p.is_file() and not any(s in p.parts for s in skip):
-            try:
-                files[str(p.relative_to(path))] = p.read_text(encoding="utf-8")
-            except Exception:
-                pass
-
+    from apex.orchestrator import read_project_files
+    if path.is_file():
+        files = read_project_files(path.parent)
+        files = {path.name: files[path.name]} if path.name in files else {}
+    else:
+        files = read_project_files(path)
+    if not files:
+        print(f"  {amber('Nothing to audit:')} no readable code files in {path} (secrets and binaries are skipped).")
+        sys.exit(1)
     print(f"  Found {amber(str(len(files)))} files to audit...\n")
 
     from apex.agents.base import ReviewerAgent
@@ -232,6 +245,10 @@ def cmd_audit(args: argparse.Namespace):
         f"// {p}\n{c[:500]}" for p, c in list(files.items())[:8]
     )
     result = agent.run({"code": sample})
+    if not result.success:     # no score rather than a made-up one when no model answered
+        print(f"  {red('✗ The Reviewer could not run:')} {_plain_error(result.error)}")
+        print(f"  {muted('apex doctor shows which models are ready.')}")
+        sys.exit(1)
 
     try:
         report = json.loads(result.output)
@@ -249,6 +266,16 @@ def cmd_audit(args: argparse.Namespace):
     except Exception:
         print(result.output)
     print()
+
+
+def _plain_error(err: object) -> str:
+    """A readable model error: the provider's first line (what to set up), then what the first
+    few models said, so the real reason (a context too small, a refused key) isn't hidden."""
+    lines = [ln.strip() for ln in str(err).splitlines() if ln.strip()]
+    if not lines:
+        return "unknown error"
+    said = [ln for ln in lines[1:] if ln != "What each model said:"][:3]
+    return lines[0][:400] + "".join(f"\n      {ln[:300]}" for ln in said)
 
 
 def _lazy(module: str, extra: str):
@@ -414,10 +441,20 @@ def cmd_read(args: argparse.Namespace):
         sys.exit(2)
     print()
     print(out.answer)
+    if target.is_dir() and out.files:
+        names = [_rel_name(f, target) for f in out.files]
+        print("\n  " + dim(f"Read ({len(names)}): " + ", ".join(names[:8]) + (" …" if len(names) > 8 else "")))
     if out.skipped:
         print("\n  " + dim(f"Not read ({len(out.skipped)}): " + "; ".join(out.skipped[:6]) +
                            (" …" if len(out.skipped) > 6 else "")))
     _print_model(out.model)
+
+
+def _rel_name(path: str, root: Path) -> str:
+    try:
+        return str(Path(path).resolve().relative_to(root.resolve()))
+    except ValueError:
+        return Path(path).name
 
 
 def cmd_solve(args: argparse.Namespace):
@@ -443,7 +480,10 @@ def cmd_solve(args: argparse.Namespace):
     if not problem:
         print(f"  {red('No coding question found.')} Put it on screen, or pass a picture, a .txt file or the text.")
         sys.exit(2)
-    print(f"\n  {bold('The problem')}\n" + "\n".join("    " + line for line in problem.splitlines()[:30]))
+    import textwrap
+    shown = [w for line in problem.splitlines()[:30] for w in (textwrap.wrap(line, 96) or [""])]
+    print(f"\n  {bold('The problem')}\n" + "\n".join("    " + line for line in shown[:30])
+          + ("\n    ..." if len(shown) > 30 else ""))
     sol = solve.solve(problem, args.model, do_run=not args.no_run,
                       out_dir=Path(args.output).expanduser() if args.output else None,
                       on_progress=lambda agent, msg: _event(agent, "running", msg))
@@ -853,7 +893,7 @@ def cmd_agent(args: argparse.Namespace):
             print(f"  {out.summary}")
         if out.tests == "failed" and out.test_output:
             print(dim(out.test_output[-1500:]))
-        good = out.status in ("done", "tests_pass")
+        good = out.status in ("done", "tests_pass") and out.tests != "failed"
         print(f"  {(green if good else amber)(out.note or out.status)}")
         print(f"  {muted(f'{out.steps} steps, ~{out.tokens:,} tokens, {out.mode} protocol' + (f', {out.model}' if out.model else ''))}")
     sys.exit(0 if out.status in ("done", "tests_pass") else 1)
@@ -1247,8 +1287,10 @@ def cmd_tools(args: argparse.Namespace):
             if not found:
                 print("  No MCP servers yet. See the catalogue: apex tools catalogue")
                 print(f"  {muted('Config: ' + str(mcp_client.config_path()))}")
+            from apex.ai.provider import offline_mode
             for name, srv in found.items():
-                print(f"  {bold(name)}  {srv.url or ' '.join([srv.command, *srv.args])}")
+                off = muted("  (left out while APEX is offline)") if offline_mode() and (srv.url or srv.network) else ""
+                print(f"  {bold(name)}  {srv.url or ' '.join([srv.command, *srv.args])}{off}")
         elif args.action == "catalogue":
             have = mcp_client.servers()
             print(f"  {bold('Reference MCP servers')} {muted('(github.com/modelcontextprotocol/servers, MIT)')}")
@@ -1287,12 +1329,18 @@ def cmd_tools(args: argparse.Namespace):
                                  trust=args.trust)
             print(f"  Added {srv.name}. Secrets for it go in the \"env\" block of {mcp_client.config_path()}.")
         elif args.action == "remove":
-            print("  Removed." if mcp_client.remove(args.name or "") else "  No server by that name.")
+            if not mcp_client.remove(args.name or ""):
+                raise ValueError(f"No server called {args.name or '(none given)'}. See: apex tools list")
+            print("  Removed.")
         elif args.action == "call":
             if len(args.rest) < 1 or not args.name:
                 raise ValueError("Use: apex tools call <server> <tool> '{\"arg\": 1}'")
-            payload = _json.loads(args.rest[1]) if len(args.rest) > 1 else {}
-            print(mcp_client.call(args.name, args.rest[0], payload, confirm=_yes))
+            try:
+                payload = _json.loads(args.rest[1]) if len(args.rest) > 1 else {}
+            except _json.JSONDecodeError:
+                raise ValueError("The tool's arguments must be JSON in quotes, e.g. '{\"path\": \"notes.txt\"}'") from None
+            got = mcp_client.call(args.name, args.rest[0], payload, confirm=_yes)
+            print(f"  Not called{_NO_TTY_HINT}" if got == "Not called: you said no." and _nobody_to_ask() else got)
         elif args.action == "run":
             task = " ".join(([args.name] if args.name else []) + args.rest)
             out = mcp_client.run_with_tools(task, model=args.model, confirm=_yes,
@@ -1402,6 +1450,14 @@ def _tools_flags(args: argparse.Namespace) -> None:
         else:
             out.append(word)
     args.rest = out
+
+
+_NO_TTY_HINT = ": there was no terminal to ask in, so that counts as a no."
+
+
+def _nobody_to_ask() -> bool:
+    """No terminal and no desk to put a yes/no question to: every question is a no."""
+    return not sys.stdin.isatty() and os.environ.get("APEX_DESK") != "1"
 
 
 def _yes(question: str) -> bool:
@@ -1546,6 +1602,8 @@ def cmd_undo(args: argparse.Namespace):
             sys.exit(2)
         print(f"  In {out['root']}:")
         print(f"  Put back {len(out['restored'])} file(s) from before \"{out['label'][:60]}\".")
+        if out.get("saved"):
+            print(f"  {muted('The versions it replaced are kept in ' + out['saved'])}")
         if out["removed"]:
             print(f"  Removed the files that run created: {', '.join(out['removed'])}")
         if out["kept"]:
@@ -1565,6 +1623,8 @@ def cmd_undo(args: argparse.Namespace):
         print(f"  {red(str(e))}")
         sys.exit(2)
     print(f"  Put back {len(out['restored'])} file(s) from before \"{out['label'][:60]}\".")
+    if out.get("saved"):
+        print(f"  {muted('The versions it replaced are kept in ' + out['saved'])}")
     if out["removed"]:
         print(f"  Removed the files that run created: {', '.join(out['removed'])}")
     if out["kept"]:
@@ -1605,7 +1665,7 @@ def cmd_backup(args: argparse.Namespace):
         return
     out = backup.make(args.label or "")
     print(f"  {green('Backed up')} {out['files']} file(s) to {out['path']} ({out['bytes'] // 1024} KB).")
-    print(f"  {dim('Keys and .env files are never included.')}")
+    print(f"  {dim('Keys, sign-ins, MCP server tokens and .env files are never included.')}")
 
 
 def cmd_mode(args: argparse.Namespace):
@@ -1725,7 +1785,8 @@ def _skills_change(args: argparse.Namespace, words: list[str], root: Path) -> No
                 print("\n".join("  " + line for line in install.preview(staged).splitlines()))
                 verb = "Replace your" if staged.replaces else "Add"
                 if not (args.yes or _yes(f"{verb} skill {staged.skill.name} to {skills.personal_dir()}?")):
-                    print("  Not added.")
+                    print("  Not added" + (_NO_TTY_HINT + " Add --yes once you've read it above."
+                                           if _nobody_to_ask() else "."))
                     return
                 where = install.install(staged, confirm=_yes)
             finally:
@@ -1771,7 +1832,8 @@ def _skills_change(args: argparse.Namespace, words: list[str], root: Path) -> No
             out = scripts.run(one, words[1], words[2:], confirm=lambda q: _yes_long(q),
                               say=lambda m: print(f"  {muted(m)}"))
             if not out.ran:
-                print(f"  {out.note}")
+                nobody = out.note.endswith("you said no.") and _nobody_to_ask()
+                print(f"  {'Not run' + _NO_TTY_HINT if nobody else out.note}")
                 return
             print(out.output.rstrip())
             print(f"  {muted(f'Ran {one.name}/{words[1]} ({out.where}), exit code {out.code}. {out.note}'.strip())}")
@@ -2409,7 +2471,8 @@ Examples:
 
 # ── entry ──────────────────────────────────────────────────────────────────────
 def main():
-    logging.basicConfig(level=logging.WARNING)
+    # Provider fallbacks and other warnings read as plain notes, not "WARNING:apex.provider:".
+    logging.basicConfig(level=logging.WARNING, format="  note: %(message)s")
     # Pass-through commands own their arguments (including --help).
     passthrough = {"mcp": ("apex.mcp_sdk", "mcp"), "eval": ("apex.evals.run_eval", "eval")}
     if len(sys.argv) > 1 and sys.argv[1] in passthrough:
@@ -2427,7 +2490,28 @@ def main():
         print(BANNER)
         parser.print_help()
         sys.exit(0)
-    args.func(args)
+    sys.exit(run_command(args))
+
+
+def run_command(args: argparse.Namespace) -> int:
+    """Run one subcommand; errors come out as a plain line, not a traceback (APEX_DEBUG=1 shows it)."""
+    try:
+        args.func(args)
+    except KeyboardInterrupt:
+        print(f"\n  {muted('Stopped.')}")
+        return 130
+    except Exception as e:
+        if os.environ.get("APEX_DEBUG"):
+            raise
+        exhausted = "All providers exhausted" in str(e)
+        print(f"  {red('✗')} {_plain_error(e) if exhausted else (str(e).strip() or type(e).__name__)}",
+              file=sys.stderr)
+        if exhausted:
+            print(f"  {muted('apex doctor shows which models are ready on this machine.')}", file=sys.stderr)
+        else:
+            print(f"  {muted(f'({type(e).__name__}; set APEX_DEBUG=1 to see the full traceback)')}", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

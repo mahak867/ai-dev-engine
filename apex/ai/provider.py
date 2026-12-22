@@ -724,6 +724,13 @@ class LLMProvider:
         try:
             return call(budget)
         except RuntimeError as e:
+            n_ctx = local_ctx(base)
+            prompt = int(telemetry.estimate_tokens(messages) * 1.2) + 64
+            if "HTTP 400" in str(e) and 0 < n_ctx <= prompt + 128:
+                # Nothing to retry: the question alone fills the small model's window.
+                raise RuntimeError(f"the request (~{prompt:,} tokens) is too long for the local model's "
+                                   f"{n_ctx:,}-token context; shorten it, or start the local model with a "
+                                   "bigger context (-c)") from None
             if "HTTP 400" not in str(e) or budget <= 256:
                 raise
             log.warning(f"local model turned away {budget} tokens ({str(e)[:120]}); retrying with {budget // 3}")

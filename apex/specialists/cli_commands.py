@@ -20,6 +20,14 @@ def _ui():
     return cli
 
 
+def _why(e: Exception) -> str:
+    """A plain reason: APEX's own ValueError/RuntimeError messages read as sentences already."""
+    text = str(e).strip()
+    if isinstance(e, (ValueError, RuntimeError)) and text:
+        return text[0].upper() + text[1:]
+    return f"{type(e).__name__}: {text}" if text else type(e).__name__
+
+
 def _fail(msg: str, code: int = 2) -> None:
     print(f"  {_ui().red(msg)}")
     sys.exit(code)
@@ -169,7 +177,7 @@ def cmd_make(args: argparse.Namespace) -> None:
             print(f"    - {h}")
         sys.exit(2)
     except Exception as e:  # noqa: BLE001 - one clear line, never a traceback
-        _fail(f"{type(e).__name__}: {e}")
+        _fail(_why(e))
         return
     if kind == "speech_to_text":
         print(out.get("text", ""))
@@ -266,7 +274,7 @@ def cmd_media_edit(args: argparse.Namespace) -> None:
     except SystemExit:
         raise
     except Exception as e:  # noqa: BLE001 - one clear line, never a traceback
-        _fail(f"{type(e).__name__}: {e}")
+        _fail(_why(e))
         return
     _show_ops(out["ops"], out["how"])
     if args.dry_run:
