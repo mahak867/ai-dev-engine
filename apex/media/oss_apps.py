@@ -833,7 +833,9 @@ def _pipe_names() -> tuple[str, str, str]:
 
 
 def _q(path: str | Path) -> str:
-    return '"' + str(path).replace('"', "'") + '"'
+    """A quoted path for mod-script-pipe. Forward slashes on Windows too: Audacity opens them fine,
+    and its command parser can eat a backslash inside quotes."""
+    return '"' + str(path).replace("\\", "/").replace('"', "'") + '"'
 
 
 def audacity_commands(src: Path, steps: list[dict[str, Any]], dest: Path) -> tuple[list[str], list[str]]:

@@ -57,6 +57,25 @@ jobs:
           python -m pytest tests/ -v --tb=short --cov --cov-report=term-missing:skip-covered --cov-fail-under=75
           test ! -d "$GITHUB_WORKSPACE/.apex"
 
+  test-windows:
+    name: Tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dev dependencies
+        run: pip install -r requirements-dev.txt
+      - name: Run tests (APEX runs on Windows laptops)
+        env:
+          APEX_MEMORY_DIR: ${{ runner.temp }}\apex-memory
+        run: python -m pytest tests/ -q --tb=short -p no:cacheprovider
+
   computer-use:
     name: Computer use, real browser (${{ matrix.browser }})
     runs-on: ${{ matrix.os }}

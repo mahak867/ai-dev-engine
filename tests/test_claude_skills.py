@@ -384,3 +384,13 @@ def test_cli_use_answers_with_the_skill_and_reads_files(repo, monkeypatch, capsy
     assert "GST is 18 percent." in out and "read_skill_file: invoice-rules references/tax.md" in out
     assert "## Skill: invoice-rules (active)" in systems[0][0]["content"]
     assert "GST 18 percent" in systems[1][-1]["content"]
+
+
+def test_skill_commands_run_in_a_shell_on_windows(monkeypatch):
+    from apex.skills import scripts
+    monkeypatch.setattr(scripts.sys, "platform", "win32")
+    monkeypatch.setattr(scripts.shutil, "which", lambda name: None)
+    monkeypatch.setenv("COMSPEC", r"C:\Windows\system32\cmd.exe")
+    assert scripts.shell_argv("echo hi") == [r"C:\Windows\system32\cmd.exe", "/d", "/s", "/c", "echo hi"]
+    monkeypatch.setattr(scripts.shutil, "which", lambda name: r"C:\Program Files\Git\usr\bin\sh.exe")
+    assert scripts.shell_argv("echo hi") == [r"C:\Program Files\Git\usr\bin\sh.exe", "-c", "echo hi"]
