@@ -15,7 +15,8 @@ from apex.tools import mcp_catalogue, mcp_client, mcp_turns
 
 def test_catalogue_entries_follow_the_reference_readmes(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_catalogue.shutil, "which", lambda name: f"/usr/bin/{name}")
-    assert set(mcp_catalogue.CATALOGUE) == {"filesystem", "fetch", "git", "memory", "sequential-thinking", "time"}
+    assert set(mcp_catalogue.CATALOGUE) == {"filesystem", "fetch", "git", "memory", "sequential-thinking", "time",
+                                              "deepseek-computer"}
     assert mcp_catalogue.build("time") == {"command": "uvx", "args": ["mcp-server-time"],
                                            "trust": ["get_current_time", "convert_time", "get_time_ago"]}
     fetch = mcp_catalogue.build("fetch")
