@@ -175,11 +175,45 @@ class _PyAutoGUI:
 
 
 class Mouse:
-    """The real mouse and keyboard, gliding so you can follow them."""
+    """The real mouse and keyboard, gliding so you can follow them.
 
-    def __init__(self, backend: Any = None, corner: int = 4) -> None:
+    With a ``control`` (``interrupt.Control``) every micro-move and keystroke first checks it, so
+    a pause (you started talking, or moved the real mouse) freezes the hands within one frame and
+    a stop ends the step. ``expected`` is where APEX last put the pointer: ``user_moved`` tells
+    your movement from APEX's own.
+    """
+
+    def __init__(self, backend: Any = None, corner: int = 4, control: Any = None) -> None:
+        import threading
         self.b = backend or (_Win() if sys.platform.startswith("win") else _PyAutoGUI())
         self.corner = corner
+        self.control = control
+        self.expected: tuple[int, int] | None = None
+        self.injecting = False
+        self._lock = threading.Lock()
+
+    def _cp(self) -> None:
+        if self.control is not None and self.control.checkpoint():
+            self.adopt()                         # you may have moved it while paused
+
+    def _move(self, x: int, y: int) -> None:
+        with self._lock:
+            self.b.move(x, y)
+            self.expected = (int(x), int(y))
+
+    def adopt(self) -> None:
+        """Take the pointer's current place as APEX's own (after you've moved it)."""
+        with self._lock:
+            self.expected = tuple(self.b.position())  # type: ignore[assignment]
+
+    def user_moved(self, deadband: int = 8) -> tuple[int, int] | None:
+        """Where the pointer is, if you moved it more than ``deadband`` px from APEX's last place."""
+        with self._lock:
+            if self.expected is None:
+                return None
+            x, y = self.b.position()
+            ex, ey = self.expected
+        return (x, y) if abs(x - ex) > deadband or abs(y - ey) > deadband else None
 
     def size(self) -> tuple[int, int]:
         return self.b.size()
@@ -192,17 +226,20 @@ class Mouse:
             raise FailSafe("you moved the mouse into a corner, so APEX stopped")
 
     def glide(self, x: int, y: int, duration: float = 0.35) -> None:
+        self._cp()
         self.check()
         start = self.b.position()
         pts = path(start, (x, y), duration) if duration > 0 else [(x, y)]
         delay = duration / len(pts) if duration > 0 else 0
         for px, py in pts:
-            self.b.move(px, py)
+            self._cp()
+            self._move(px, py)
             if delay:
                 time.sleep(delay)
 
     def click(self, x: int, y: int, button: str = "left", clicks: int = 1, duration: float = 0.35) -> None:
         self.glide(x, y, duration)
+        self._cp()
         self.b.click(button, clicks)
 
     def drag(self, x0: int, y0: int, x1: int, y1: int, duration: float = 0.7, button: str = "left") -> None:
@@ -222,7 +259,9 @@ class Mouse:
                 time.sleep(HOLD)
             for px, py in pts:
                 self.check()
-                self.b.move(px, py)
+                if self.control is not None and self.control.stopped:
+                    break                        # the finally lets go of the button
+                self._move(px, py)
                 if delay:
                     time.sleep(delay)
             if duration > 0:
@@ -230,18 +269,29 @@ class Mouse:
         finally:
             self.b.up(button)
 
-    def write(self, text: str) -> None:
+    def write(self, text: str, interval: float = 0.02) -> None:
         self.check()
-        self.b.write(text)
+        if self.control is None:
+            self.b.write(text)
+            return
+        for ch in text:                          # one key at a time, so a pause lands between keys
+            self._cp()
+            self.b.write(ch, interval)
 
     def keys(self, combo: str) -> list[str]:
+        self._cp()
         self.check()
         names = [k.strip().lower() for k in combo.split("+") if k.strip()]
         if not names:
             raise ValueError("no key given")
-        self.b.key_down_up(names)
+        self.injecting = True                    # a double-Esc watch ignores APEX's own Esc
+        try:
+            self.b.key_down_up(names)
+        finally:
+            self.injecting = False
         return names
 
     def scroll(self, dy: int) -> None:
+        self._cp()
         self.check()
         self.b.scroll(-max(1, abs(dy) // 100) if dy > 0 else max(1, abs(dy) // 100))

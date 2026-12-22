@@ -1108,6 +1108,121 @@ def cmd_computer(args: argparse.Namespace):
     _run_computer(args, "desktop")
 
 
+# ── live co-pilot and tutor (apex/computer/live.py, tutor.py) ────────────────
+def cmd_live(args: argparse.Namespace):
+    """apex live: a voice-and-text co-pilot that watches the screen and works any app."""
+    from apex.computer import interrupt, live
+    from apex.computer.overlay import Overlay
+    from apex.desk.tutor_overlay import TutorOverlay
+    agents = Overlay(enabled=not args.no_agents)
+    hud = TutorOverlay(enabled=not args.no_agents)
+    try:
+        session = live.LiveSession(speed=args.speed, model=args.model, agents=agents, hud=hud,
+                                   max_steps=args.max_steps)
+    except (RuntimeError, ValueError) as e:
+        agents.close()
+        hud.close()
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+    watch = interrupt.TakeoverWatch(session.control, session.desktop.mouse)
+    watch.start()
+    if not args.no_voice:
+        try:
+            def heard(i: interrupt.Intent) -> None:
+                session.out(f"  {'You'.ljust(10)} {i.text}  ({i.kind.replace('_', ' ')})")
+
+            barge = interrupt.BargeIn(session.control, running=lambda: session.running, on_text=heard)
+            barge.listen()
+            from apex import voice
+            session.voice = voice.vad_name(barge.vad)
+        except Exception as e:  # noqa: BLE001 - no microphone or sounddevice: text still works
+            print(f"  {muted('Voice is off (' + (str(e).splitlines()[0][:80] or type(e).__name__) + '); typing works.')}")
+    how = (f"({session.speed} speed; type or talk: a task, a correction, stop; "
+           "move the mouse to pause, Esc twice to stop, quit to end)")
+    print(f"  {bold('APEX live')} {muted(how)}")
+    try:
+        session.loop(live.stdin_lines(), " ".join(args.task))
+    except KeyboardInterrupt:
+        session.stop()
+        print(f"\n  {muted('Stopped.')}")
+    finally:
+        session.desktop.close()
+        agents.close()
+        hud.close()
+
+
+def cmd_tutor(args: argparse.Namespace):
+    """apex tutor "how do I ...": draws the steps on screen; never clicks."""
+    import queue as _queue
+
+    from apex.computer import tutor
+    from apex.computer.capture import Watcher, best_source
+    from apex.computer.desktop import Desktop
+    from apex.desk.tutor_overlay import TutorOverlay
+    question = " ".join(args.question).strip()
+    if not question:
+        print("  Ask how to do something: apex tutor \"how do I export as PNG in GIMP?\"")
+        sys.exit(2)
+    hud = TutorOverlay()
+    try:
+        eyes = Desktop(slow=0)               # used only to look: the Tutor holds no mouse
+    except RuntimeError:
+        eyes = None
+
+    def look() -> dict:
+        if eyes is None:
+            return {}
+        if not sys.platform.startswith("win"):           # elsewhere the layer is a picture: keep it out of the look
+            hud.send({"type": "hide"})
+            import time as _t
+            _t.sleep(0.25)
+        try:
+            return eyes.observe()
+        finally:
+            if not sys.platform.startswith("win"):
+                hud.send({"type": "show"})
+
+    snap = look()
+    print(f"  {muted('Reading ' + (snap.get('window') or 'the screen') + '...')}")
+    steps = tutor.plan(question, snap, args.model)
+    if not steps:
+        print(f"  {red('The Tutor had no steps for that.')}")
+        hud.close()
+        sys.exit(1)
+    print(tutor.lesson_text(steps))
+    lines: _queue.Queue = _queue.Queue()
+    if sys.stdin.isatty() or os.environ.get("APEX_DESK") == "1":
+        import threading as _th
+
+        def _read() -> None:
+            for raw in sys.stdin:
+                w = raw.strip().lower()
+                lines.put("back" if w in ("b", "back") else "done" if w in ("q", "quit", "done") else "next")
+            lines.put("done")
+
+        _th.Thread(target=_read, daemon=True).start()
+
+    def next_event(wait: float):
+        try:
+            return hud.events.get_nowait().get("type")
+        except _queue.Empty:
+            pass
+        try:
+            return lines.get(timeout=wait)
+        except _queue.Empty:
+            return None
+
+    print(f"  {muted('Next / Back on the panel, or Enter = next, b = back, q = done.')}")
+    t = tutor.Tutor(steps, hud, look=look, watcher=Watcher(best_source()) if args.auto else None,
+                    ground=tutor.vision_ground(snap, args.model))
+    try:
+        t.run(next_event, auto=args.auto)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        hud.close()
+
+
 def cmd_tools(args: argparse.Namespace):
     import json as _json
 
@@ -2001,6 +2116,22 @@ Examples:
     cu.add_argument("--model", default="auto")
     cu.add_argument("--screen", action="store_true", help="Always use the mouse and keyboard, even for file jobs")
     cu.set_defaults(func=cmd_computer)
+
+    lv = sub.add_parser("live", help="Live co-pilot: talk or type while APEX works any app (pause, correct, stop)")
+    lv.add_argument("task", nargs="*", help="Optional first task")
+    lv.add_argument("--speed", default="default", choices=["slow", "default", "fastest"],
+                    help="slow = watch the cursor glide; fastest = UI Automation actions and batches")
+    lv.add_argument("--no-voice", action="store_true", help="Typing only (no microphone)")
+    lv.add_argument("--no-agents", action="store_true", help="No agents dock or status pill")
+    lv.add_argument("--max-steps", type=int, default=40)
+    lv.add_argument("--model", default="auto")
+    lv.set_defaults(func=cmd_live)
+
+    tu = sub.add_parser("tutor", help="Show me how: circles and callouts on screen, APEX never clicks")
+    tu.add_argument("question", nargs="*")
+    tu.add_argument("--auto", action="store_true", help="Move on when the circled spot changes after your click")
+    tu.add_argument("--model", default="auto")
+    tu.set_defaults(func=cmd_tutor)
 
     tl = sub.add_parser("tools", help="MCP servers the agents can call (list, catalogue, add, remove, call, run)")
     tl.add_argument("action", choices=["list", "catalogue", "add", "remove", "call", "run"], nargs="?", default="list")

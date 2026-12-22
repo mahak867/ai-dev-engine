@@ -1226,6 +1226,11 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         m.add_command(label="Online version", command=self._open_online)
         m.add_separator()
         m.add_command(label="What the bar can do (/help)", command=lambda: self._run_text(route.HELP))
+        # Live co-pilot / tutor (apex/computer/live.py, tutor.py): the bar's text is the first task or question
+        m.add_command(label="Live co-pilot (talk or type while it works)", command=lambda: self._start(
+            route.Plan("computer", ["live", *self._text().split()], "Live co-pilot")))
+        m.add_command(label="Show me how (tutor, never clicks)", command=lambda: self._start(
+            route.Plan("computer", ["tutor", *(self._text().split() or ["what can I do here?"])], "Show me how")))
         m.add_command(label=ONLINE_MENU, command=self._type_online)
         self.autostart_var = self.tk.BooleanVar(value=autostart.is_enabled())
         m.add_checkbutton(label=autostart.label(), variable=self.autostart_var, command=self._toggle_autostart)

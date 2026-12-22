@@ -1,9 +1,16 @@
 """The desktop: APEX moves the real mouse and keyboard while you watch.
 
 Each step starts with a screenshot. On Windows the open window's buttons and boxes are also
-read through UI Automation, numbered like a web page, so most steps need no picture at all.
-When there is nothing to read, the screenshot gets a labelled grid and goes to the vision model
-(``apex/vision``: Qwen online, the stick's Gemma offline), which answers with a grid cell.
+read through UI Automation (``uia``: one cached call per look), numbered like a web page, so most
+steps need no picture at all. When there is little to read, the screenshot gets numbered boxes
+(set-of-marks: UIA rectangles plus edge-detected regions) and goes to the vision model
+(``apex/vision``: Qwen online, the stick's Gemma offline), which answers with a number. The
+lettered 100 px grid is only the last resort, for a picture with nothing to box.
+
+Speeds (``SPEEDS``): **slow** glides the visible cursor and pauses after each step so you can
+follow; **default** acts through UI Automation patterns (Invoke, SetValue) where a control has
+them and glides quickly otherwise; **fastest** uses patterns, jumps the cursor and waits only for
+the screen to settle (``capture.Watcher``) instead of fixed sleeps.
 
 The mouse glides to each target instead of jumping, so you can follow it. Slam the mouse into
 a screen corner at any time to stop the run.
@@ -19,6 +26,7 @@ import sys
 import time
 from collections.abc import Callable
 from contextlib import nullcontext
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +36,31 @@ GRID = 100            # px between grid lines on the screenshot the vision model
 MAX_CONTROLS = 80
 DELETE = re.compile(r"\bdelete\b", re.I)
 DELETE_KEYS = {"delete", "del", "shift+delete", "shift+del"}
+
+
+@dataclass(frozen=True)
+class Speed:
+    name: str
+    glide: float          # seconds the cursor takes to reach a target (0 = jump)
+    pause: float          # extra rest after each step, so you can watch
+    patterns: bool        # act through UI Automation patterns when a control has them
+    batch: int            # how many steps the Executor may send at once
+    settle: float         # the most to wait for the screen to settle after a step
+
+
+SPEEDS = {
+    "slow": Speed("slow", 0.7, 0.8, False, 1, 4.0),
+    "default": Speed("default", 0.22, 0.0, True, 3, 2.5),
+    "fastest": Speed("fastest", 0.0, 0.0, True, 6, 1.5),
+}
+
+
+def speed_of(name: str | None) -> Speed:
+    key = (name or "default").strip().lower()
+    key = {"watch": "slow", "deliberate": "slow", "balanced": "default", "fast": "fastest"}.get(key, key)
+    if key not in SPEEDS:
+        raise ValueError(f"speed is one of {', '.join(SPEEDS)}")
+    return SPEEDS[key]
 
 
 def grid_image(src: Path, dst: Path, step: int = GRID) -> Path:
@@ -169,15 +202,39 @@ class Desktop:
 
     def __init__(self, slow: float = 0.35, workdir: Path | None = None,
                  on_move: Callable[[int, int, str], None] | None = None, mouse: Any = None,
-                 overlay: Any = None) -> None:
+                 overlay: Any = None, *, speed: str | None = None, tree: Any = None, watcher: Any = None,
+                 control: Any = None) -> None:
+        from apex.computer import uia
         from apex.computer.winput import Mouse
-        self.mouse = mouse or Mouse()
-        self.slow = slow
+        self.mouse = mouse or Mouse(control=control)
+        if control is not None and getattr(self.mouse, "control", None) is None:
+            self.mouse.control = control
+        self.control = control
+        self.speed = speed_of(speed) if speed else Speed("custom", slow, 0.0, True, 1, 2.5)
+        self.slow = self.speed.glide
         self.workdir = workdir or Path.home() / ".apex" / "computer"
         self.overlay = overlay
         self.on_move = on_move or (overlay.move if overlay else None)
+        self.tree = tree if tree is not None else uia.Tree()
+        self.watcher = watcher
         self._controls: list[dict[str, Any]] = []
+        self._elements: dict[int, Any] = {}
+        self.last_effect: Any = None          # capture.Change after the last step, when there's a watcher
         self._n = 0
+
+    def set_speed(self, name: str) -> None:
+        self.speed = speed_of(name)
+        self.slow = self.speed.glide
+
+    def _settle(self) -> None:
+        """After a step: wait for the screen to stop changing (or the old short sleep), then rest
+        a little longer in slow mode so you can follow."""
+        if self.watcher is not None and getattr(self.watcher, "available", False):
+            self.watcher.wait_settled(timeout=self.speed.settle)
+        elif self.slow:
+            time.sleep(self.slow)
+        if self.speed.pause:
+            time.sleep(self.speed.pause)
 
     def observe(self) -> dict[str, Any]:
         from apex import vision
@@ -190,13 +247,39 @@ class Desktop:
             return {"window": title, "secret": secret, "size": list(self.mouse.size()), "elements": []}
         with self.overlay.hidden() if self.overlay else nullcontext():     # the agents stay out of the picture
             shot = vision.capture_screen(self.workdir / f"screen-{self._n}.png")
-        self._controls = _controls()
+        if self.tree is not None and self.tree.available:
+            els = self.tree.snapshot(title)
+            self._elements = {e.ref: e for e in els}
+            self._controls = [e.as_dict() for e in els]
+        else:
+            self._elements = {}
+            self._controls = _controls()
         w, h = self.mouse.size()
         snap: dict[str, Any] = {"window": title, "size": [w, h], "elements": self._controls,
                                 "screenshot": str(shot)}
         if len(self._controls) < 3:
-            snap["grid"] = str(grid_image(shot, self.workdir / f"grid-{self._n}.png"))
+            marks = self._marks(shot)
+            if marks:
+                snap["marks"] = marks
+                snap["elements"] = self._controls          # now with the numbered regions
+            else:
+                snap["grid"] = str(grid_image(shot, self.workdir / f"grid-{self._n}.png"))
         return snap
+
+    def _marks(self, shot: Path) -> str:
+        """Numbered boxes on the screenshot (controls plus detected regions); "" when there's nothing to box."""
+        from apex.computer import uia
+        try:
+            from PIL import Image
+            with Image.open(shot) as img:
+                img = img.convert("RGB")
+                boxed = uia.with_regions(self._controls, img)
+                if not boxed:
+                    return ""
+                self._controls = boxed
+                return str(uia.marks_image(img, boxed, self.workdir / f"marks-{self._n}.png"))
+        except Exception:  # noqa: BLE001 - no Pillow or an unreadable picture: the grid instead
+            return ""
 
     def screenshot(self, path: Path) -> Path | None:
         from apex import vision
@@ -209,6 +292,9 @@ class Desktop:
     def _target(self, where: Any) -> tuple[int, int, str]:
         """A step's place: an action with ``ref``, ``cell`` or ``x``/``y``, or a bare place (see ``place``)."""
         spot = where if isinstance(where, dict) else place(where)
+        if spot.get("name") and spot.get("ref") is None:          # a batched step names its control
+            el = self._by_name(str(spot["name"]))
+            return el["x"], el["y"], el["name"]
         if spot.get("ref") is not None:
             for c in self._controls:
                 if str(c["ref"]) == str(spot["ref"]):
@@ -220,6 +306,50 @@ class Desktop:
         if "x" in spot and "y" in spot:
             return int(spot["x"]), int(spot["y"]), f"{spot['x']},{spot['y']}"
         raise ValueError("say where: a control number, a grid cell or x,y")
+
+    def _by_name(self, name: str) -> dict[str, Any]:
+        """A control by its name, reading the window again if it isn't in the last look."""
+        from apex.computer import uia
+        for fresh in (False, True):
+            if fresh and self.tree is not None and self.tree.available:
+                self.tree.invalidate()
+                els = self.tree.snapshot(_window_title())
+                self._elements = {e.ref: e for e in els}
+                self._controls = [e.as_dict() for e in els]
+            rows = [uia.Element(int(c["ref"]), c.get("kind", ""), c.get("name", ""),
+                                tuple(c.get("rect") or (c["x"] - 1, c["y"] - 1, c["x"] + 1, c["y"] + 1)))
+                    for c in self._controls]
+            hit = uia.match(rows, name)
+            if hit is not None:
+                return next(c for c in self._controls if str(c["ref"]) == str(hit.ref))
+        raise LookupError(f"there is no control named {name!r} on screen now; look again")
+
+    def _element(self, action: dict[str, Any]) -> Any:
+        """The live UI Automation element a step targets, when patterns may be used for it."""
+        if not self.speed.patterns or not self._elements:
+            return None
+        ref = action.get("ref")
+        if ref is None and action.get("name"):
+            try:
+                ref = self._by_name(str(action["name"]))["ref"]
+            except LookupError:
+                return None
+        try:
+            return self._elements.get(int(ref)) if ref is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    def _pattern(self, el: Any, pattern: str, value: str = "") -> bool:
+        """Act through a UI Automation pattern. False when the control can't (the mouse does it then)."""
+        if el is None or pattern not in el.patterns or not el.enabled:
+            return False
+        try:
+            self.tree.act(el, pattern, value)
+        except Exception:  # noqa: BLE001 - patterns can refuse (a disabled or busy control): use the mouse
+            return False
+        if self.on_move and self.speed.glide:
+            self.on_move(el.x, el.y, el.name)
+        return True
 
     def _tell(self, event: str, *args: Any) -> None:
         """Tell the agents overlay what the hand is doing. A missing or failing overlay never stops a step."""
@@ -249,10 +379,21 @@ class Desktop:
             self._guard()
         if kind in ("click", "double_click", "right_click"):
             x, y, label = self._target(action)
+            el = self._element(action) if kind == "click" else None
+            pattern = ("toggle" if el is not None and "toggle" in el.patterns else
+                       "select" if el is not None and "select" in el.patterns and "invoke" not in el.patterns else
+                       "invoke")
+            if self._pattern(el, pattern):
+                self._settle()
+                if DELETE.search(label):
+                    self._tell("to_bin")
+                return f"{pattern}d {label or 'the control'}"
             self._glide(x, y, label)
             button, clicks = {"click": ("left", 1), "double_click": ("left", 2), "right_click": ("right", 1)}[kind]
             self.mouse.click(x, y, button=button, clicks=clicks, duration=0)
-            time.sleep(self.slow)
+            self._settle()
+            if self.tree is not None:
+                self.tree.invalidate()
             if kind != "right_click" and DELETE.search(label):
                 self._tell("to_bin")
             return f"{kind.replace('_', ' ')} at {x},{y}"
@@ -265,19 +406,25 @@ class Desktop:
             self._tell("grab", x0, y0)
             if self.on_move:
                 self.on_move(x1, y1, to_label)
-            self.mouse.drag(x0, y0, x1, y1, duration=self.slow * 2)
+            self.mouse.drag(x0, y0, x1, y1, duration=max(self.slow * 2, 0.2))
             self._tell("drop", x1, y1)
-            time.sleep(self.slow)
+            self._settle()
             if BIN.search(to_label) or BIN.search(str(action.get("why", ""))):   # a cell has no name; the why does
                 self._tell("to_bin")
             return f"dragged from {x0},{y0} to {x1},{y1}"
         if kind == "type":
-            if action.get("ref") is not None or action.get("cell"):
+            if action.get("ref") is not None or action.get("cell") or action.get("name"):
                 x, y, _ = self._target(action)
+                ref = action.get("ref")
+                if ref is None and action.get("name"):
+                    ref = self._by_name(str(action["name"]))["ref"]
                 for c in self._controls:
-                    if str(c["ref"]) == str(action.get("ref")) and c.get("password"):
+                    if str(c["ref"]) == str(ref) and c.get("password"):
                         from apex.computer.safety import Blocked
                         raise Blocked("that box is a password box; you type passwords yourself")
+                el = self._element(action)
+                if not action.get("submit") and self._pattern(el, "value", str(action.get("text", ""))):
+                    return "typed"                          # SetValue: the box now holds exactly the text
                 self._glide(x, y, "typing")
                 self.mouse.click(x, y, duration=0)
                 self._guard()                       # the click may have brought another window forward
@@ -294,7 +441,11 @@ class Desktop:
             self.mouse.scroll(int(action.get("dy", 600)))
             return "scrolled"
         if kind == "wait":
-            time.sleep(min(float(action.get("seconds", 1)), 10))
+            secs = min(float(action.get("seconds", 1)), 10)
+            if self.watcher is not None and getattr(self.watcher, "available", False):
+                took = self.watcher.wait_settled(timeout=secs)       # no longer than it takes to settle
+                return f"waited {took}s for the screen to settle"
+            time.sleep(secs)
             return "waited"
         raise ValueError(f"the desktop can't {kind!r}")
 
@@ -308,6 +459,9 @@ def describe(snap: dict[str, Any]) -> str:
         lines.append("Controls in the active window:")
         for c in snap["elements"]:
             lines.append(f"[{c['ref']}] {c['kind']} \"{c['name']}\"" + (" (password)" if c.get("password") else ""))
+    if snap.get("marks"):
+        lines.append("The screenshot has numbered boxes (set-of-marks): controls first, then regions found on "
+                     "the picture. Point at one with its number, like {\"action\": \"click\", \"ref\": 14}.")
     if snap.get("grid"):
         lines.append(f"The screenshot has a grid every {GRID}px: columns A, B, C... left to right, rows 0, 1, 2... "
                      "top to bottom. Point at things with a cell like \"C7\".")
