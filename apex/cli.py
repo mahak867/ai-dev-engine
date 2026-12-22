@@ -2202,7 +2202,7 @@ Examples:
     _voice_live.register(sub)
     from apex.teach.cli import register as _teach_register  # apex teach record|list|show|run|exclude
     _teach_register(sub)
-    from apex import phone as _phone  # apex phone on|off|pair|devices
+    from apex import phone_cli as _phone  # apex phone on|off|pair|devices (no fastapi needed to load)
     from apex.tools import brief as _brief  # apex brief [--now] [--at HH:MM]
     _phone.register(sub)
     _brief.register(sub)
