@@ -6,6 +6,10 @@ limit on each) and writes the result to an output folder. The original is never 
 
 ffmpeg (LGPL/GPL, a separate program APEX calls; nothing is vendored) must be on PATH or in
 ``APEX_FFMPEG``.
+
+Requests that need a real timeline (transitions, titles and lower thirds, colour grades and LUTs,
+music ducking, loudness, silence/filler cuts, styled captions, B-roll) are handed to the timeline
+engine in ``apex.media.timeline`` (see docs/video-editing.md); the simple one-step ops stay here.
 """
 from __future__ import annotations
 
@@ -296,6 +300,10 @@ def edit(target: str, instruction: str = "", out: str | None = None, ops: list[d
     if src.is_dir():
         raise VideoError("give one video file (batch video edits: run once per file)")
     if ops is None:
+        if parse_rules(instruction or "") is None:
+            from apex.media.timeline import ops as timeline_ops
+            if timeline_ops.parse_rules(instruction or ""):
+                return _timeline_edit(src, instruction, out, model, dry_run)
         ops, how = planmod.plan(instruction, SPEC, parse_rules, "a video", model=model)
     else:
         ops, how = planmod.validate(ops, SPEC), "given"
@@ -325,3 +333,14 @@ def edit(target: str, instruction: str = "", out: str | None = None, ops: list[d
             cur = nxt
         shutil.copyfile(cur, dest)
     return {"ops": ops, "how": how, "output": str(dest), "out_dir": str(folder), "checkpoint": cid, "notes": notes}
+
+
+def _timeline_edit(src: Path, instruction: str, out: str | None, model: str | None, dry_run: bool) -> dict[str, Any]:
+    """Pro edits (transitions, titles, grades, ducking, silence cuts, captions...) go to the timeline engine."""
+    from apex.media.timeline import engine
+    got = engine.edit(str(src), instruction, out=out, model=model, dry_run=dry_run, pictures=False)
+    notes = list(got["notes"])
+    if got["document"]:
+        notes.append(f"timeline saved as {got['document']} (apex video undo/export/script it)")
+    return {"ops": got["ops"], "how": got["how"], "output": got["output"] or str(Path(got["out_dir"]) / "(dry run)"),
+            "out_dir": got["out_dir"], "checkpoint": got["checkpoint"], "notes": notes, "document": got["document"]}
