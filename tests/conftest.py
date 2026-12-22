@@ -22,6 +22,7 @@ _SECRET_VARS = [
     "APEX_API_TOKEN", "APEX_SANDBOX", "APEX_MODEL", "APEX_HOST", "APEX_ALLOWED_HOSTS",
     "APEX_ALLOWED_ORIGINS", "HF_TOKEN", "OLLAMA_HOST", "APEX_OLLAMA_MODEL", "APEX_OFFLINE",
     "APEX_LOCAL_URL", "APEX_LOCAL_FAST_URL", "APEX_PROFILE", "APEX_DEPS_AUDIT",
+    "GEMINI_API_KEY", "APEX_HF_CREDIT",
 ]
 
 
@@ -48,6 +49,8 @@ def _hermetic_env(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(provider, "DEFAULT_LOCAL_URL", "http://127.0.0.1:9/v1")
     monkeypatch.setattr(router, "online", lambda ttl=20.0: True)
     monkeypatch.setattr(router, "ollama_models", lambda ttl=15.0: [])
+    # Groq's live model list: unknown (nothing dropped) unless a test fakes it.
+    monkeypatch.setattr(router, "groq_listed", lambda ttl=router.GROQ_LIST_TTL: None)
     # Most pipeline tests check what each of the nine agents does, so they get the whole team.
     # tests/test_team.py takes this away to test how jobs are sized.
     monkeypatch.setenv("APEX_TEAM", "large")

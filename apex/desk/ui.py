@@ -15,6 +15,7 @@ ordinary small window called APEX, see-through where the window manager allows.
 """
 from __future__ import annotations
 
+import contextlib
 import math
 import os
 import subprocess
@@ -28,15 +29,14 @@ from typing import Any
 
 from apex.computer.overlay import AGENTS, DOCK_H, DOCK_TOP, KEY, SLOT, STATUS_COL, char_rects, solid
 from apex.desk import agents_chat as ac
-from apex.desk import autostart, glass, health, jobs, net, prefs, route, tray
+from apex.desk import autostart, glass, health, jobs, md, net, prefs, route, tray
 from apex.desk import chat as chat_mod
 
 # graphite glass with Apple's dark-mode system colours; text stays at 9:1 or better on the glass
-BG, PANEL, PANEL2, BORDER = "#15161c", glass.GLASS, "#2a2c38", glass.HAIRLINE
+BG, PANEL, BORDER = "#15161c", glass.GLASS, glass.HAIRLINE              # the bar and the dock
 TEXT, MUTED, ACCENT, GOOD, WARN, BAD = "#f2f2f7", "#a3a5b4", "#9794ff", "#30d158", "#ffd60a", "#ff6961"
 PILL, PILL_TOP, PILL_HOVER, PILL_PRESS = "#2e303c", "#41445a", "#3a3d4d", "#24252f"
 TINT, TINT_TOP, TINT_HOVER = "#3c3a86", "#5856b8", "#4a48a3"     # the accent pill (Dock only)
-TRACK = "#17181f"                                                  # behind a segmented control
 FOCUS = glass.blend(BORDER, ACCENT, 0.7)                          # the bar's edge while you type
 DIM = "#666979"                                                    # a disabled pill's label
 SP = glass.SHADOW_PAD
@@ -53,6 +53,19 @@ DOCK_PAD = 8                # either side of the dock when it's all that shows
 AGENT_COL = {a["id"]: a["shirt"] for a in AGENTS}
 NET_COL = {"online": GOOD, "weak": WARN, "offline": BAD, "checking": MUTED}
 NET_WORD = {"online": "Online", "weak": "Weak Wi-Fi", "offline": "No internet", "checking": "Checking…"}
+# the panel (activity and chat): neutral graphite surfaces, hairlines instead of boxes, one accent (the
+# owner's violet, solid, never a gradient), agent colours only as 8 px dots. Spec: docs/chat.md
+PAGE, CARD, RAISED, DEEP = "#141415", "#19191b", "#232325", "#0f0f10"
+LINE, EDGE_LINE = "#252525", "#2c2c2f"          # dividers inside the panel; the panel's own edge
+INK, INK2, INK3, OFF = "#ededed", "#a1a1a6", "#85858b", "#4b4b50"    # primary, secondary, muted, disabled
+POS, NEG, AMBER = "#4cc38a", "#e5484d", "#c9a24a"
+VIOLET = "#5350D1"
+LOOK = md.Look(page=PAGE, card=CARD, raised=RAISED, deep=DEEP, line=LINE, ink=INK, ink2=INK2, ink3=INK3,
+               accent=VIOLET)
+TONE = {"muted": INK2, "bad": NEG, "good": POS}
+SUGGEST = (("Sort my Downloads folder into folders by type", "fill"),
+           ("@coder write a script that renames photos by the date taken", "fill"),
+           ("See everything the bar can do", route.HELP))
 CHAT_MODES = ("research", "files", "explain", "tool")       # jobs whose output is the answer
 ONLINE_MENU = "Online version address…"                   # in More; prefs.ONLINE_HOW_TO sends people there
 
@@ -164,102 +177,144 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         e.bind("<FocusOut>", lambda ev: self._focus(False))
         e.bind("<Button-1>", lambda ev: e.focus_force())
 
-        # the panel that opens downwards: a fixed-size glass slab, nothing round it
+        # the panel that opens downwards: one graphite slab; activity on the left, the chat on the right,
+        # a hairline between them (no boxes inside boxes). Fonts in pixels; spacing on a 4 px grid.
+        pf = md.pick_fonts(sys.platform, self.tkfont.families(root))
+        ui_f, mono_f, semi = pf["ui"][0], pf["mono"][0], pf["semi"]
+        self.p_body, self.p_meta, self.p_mono = (ui_f, -14), (ui_f, -12), (mono_f, -12)
+        self.p_semi, self.p_semi_meta = (semi[0], -14, semi[1]), (semi[0], -12, semi[1])
         self.pane_cv = tk.Canvas(root, bg=bg, highlightthickness=0, width=self.pane_w + 2 * INSET + 2 * SP,
                                  height=self.pane_h + 2 * INSET + 2 * SP)
-        self.pane = pane = tk.Frame(self.pane_cv, bg=PANEL, width=self.pane_w, height=self.pane_h)
+        self.pane = pane = tk.Frame(self.pane_cv, bg=PAGE, width=self.pane_w, height=self.pane_h)
         pane.pack_propagate(False)
         self.pane_cv.create_window(INSET + SP, INSET + SP, window=pane, anchor="nw")
         glass.draw_glass(self.pane_cv, self.pane_w + 2 * INSET + 2 * SP, self.pane_h + 2 * INSET + 2 * SP,
-                         outline=BORDER, pad=SP)
-        top = tk.Frame(pane, bg=PANEL)
-        top.pack(side="top", fill="x", padx=10, pady=(8, 2))
+                         outline=EDGE_LINE, fill=PAGE, top=PAGE, shine="#26262a", pad=SP)
+        top = tk.Frame(pane, bg=PAGE)
+        top.pack(side="top", fill="x", padx=12, pady=(6, 10))
         self._draggable(top)
-        self._gloss(top, "Dock only", self._to_dock).pack(side="right", padx=(6, 0))
         self.mode_seg = Segmented(self, top, [("auto", "Auto"), ("online", "Online"), ("offline", "Offline")],
                                   self._pick_mode)
-        self.mode_seg.pack(side="left", padx=(0, 6))
-        self.net_pill = self._button(top, "", self._cycle_mode, fg=MUTED, bg=PANEL2)
-        self.net_pill.pack(side="left", padx=(0, 6))
-        self.perm_pill = self._button(top, "", self._cycle_perm, fg=MUTED, bg=PANEL2)
-        self.perm_pill.pack(side="left", padx=(0, 6))
-        self._button(top, "Online version ↗", self._open_online, fg=ACCENT, bg=PANEL2).pack(side="right")
-        self._button(top, "Dashboard ↗", lambda: self._run_text(route.DASHBOARD), fg=ACCENT, bg=PANEL2).pack(
-            side="right", padx=6)
-        self.more_b = self._button(top, "More", self._more_menu, fg=MUTED, bg=PANEL2)
-        self.more_b.pack(side="right")
+        self.mode_seg.pack(side="left", padx=(0, 8))
+        self.net_pill = Chip(self, top, "", self._cycle_mode)
+        self.net_pill.pack(side="left", padx=(0, 8))
+        self.perm_pill = Chip(self, top, "", self._cycle_perm)
+        self.perm_pill.pack(side="left")
+        self._quiet(top, "Dock only", self._to_dock).pack(side="right")
+        self.more_b = self._quiet(top, "More", self._more_menu)
+        self.more_b.pack(side="right", padx=(0, 4))         # Dashboard and Online version are its first two
+        tk.Frame(pane, bg=LINE, height=1).pack(side="top", fill="x")
 
-        self.banner = tk.Frame(pane, bg="#2a2412", highlightthickness=1, highlightbackground=WARN)
-        self.banner_label = tk.Label(self.banner, text="", bg="#2a2412", fg=TEXT, font=self.small, anchor="w")
-        self.banner_label.pack(side="left", padx=10, pady=6)
-        self._button(self.banner, "Not now", self._dismiss_offer, fg=MUTED, bg="#2a2412").pack(side="right", padx=6)
-        self._button(self.banner, "Switch to offline", lambda: self._set_mode("offline"), fg=WARN,
-                     bg="#2a2412").pack(side="right")
+        self.banner = tk.Frame(pane, bg=CARD)
+        dot = tk.Canvas(self.banner, width=8, height=8, bg=CARD, highlightthickness=0)
+        dot.create_oval(0, 0, 7, 7, fill=AMBER, outline="")
+        dot.pack(side="left", padx=(12, 8))
+        self.banner_label = tk.Label(self.banner, text="", bg=CARD, fg=INK2, font=self.p_meta, anchor="w")
+        self.banner_label.pack(side="left", pady=8)
+        self._quiet(self.banner, "Not now", self._dismiss_offer).pack(side="right", padx=(0, 8))
+        self._quiet(self.banner, "Switch to offline", lambda: self._set_mode("offline")).pack(side="right")
 
-        cols = tk.Frame(pane, bg=PANEL)
-        cols.pack(side="top", fill="both", expand=True, padx=10, pady=6)
+        cols = tk.Frame(pane, bg=PAGE)
+        cols.pack(side="top", fill="both", expand=True, padx=(16, 8), pady=(12, 10))
         self.cols = cols
-        left = tk.Frame(cols, bg=BG, width=LEFT_W, highlightthickness=1, highlightbackground=BORDER)
+        left = tk.Frame(cols, bg=PAGE, width=LEFT_W - 40)
         left.pack(side="left", fill="y")
         left.pack_propagate(False)
-        tk.Label(left, text="What APEX is doing", bg=BG, fg=MUTED, font=self.small, anchor="w").pack(
-            side="top", fill="x", padx=10, pady=(8, 2))
-        self.now = tk.Label(left, text="Nothing yet", bg=BG, fg=TEXT, font=self.bold, anchor="w", justify="left",
-                            wraplength=LEFT_W - 24)
-        self.now.pack(side="top", fill="x", padx=10)
-        self.act = tk.Text(left, bg=BG, fg=TEXT, relief="flat", font=self.small, wrap="word", highlightthickness=0,
-                           padx=10, pady=6, width=1, height=1)
+        tk.Label(left, text="What APEX is doing", bg=PAGE, fg=INK2, font=self.p_meta, anchor="w").pack(
+            side="top", fill="x")
+        self.now = tk.Label(left, text="Nothing yet", bg=PAGE, fg=INK, font=self.p_semi, anchor="w",
+                            justify="left", wraplength=LEFT_W - 48)
+        self.now.pack(side="top", fill="x", pady=(4, 8))
+        lfoot = tk.Frame(left, bg=PAGE)
+        lfoot.pack(side="bottom", fill="x")
+        self.undo_b = self._quiet(lfoot, "Undo file job", self._undo)
+        self.undo_b.pack(side="left", padx=(0, 4))
+        self.folder_b = self._quiet(lfoot, "Open folder", self._open_folder)
+        self.folder_b.pack(side="left")
+        self.act = tk.Text(left, bg=PAGE, fg=INK2, relief="flat", font=self.p_meta, wrap="word", highlightthickness=0,
+                           bd=0, padx=0, pady=0, width=1, height=1, cursor="arrow", spacing1=2, spacing3=4,
+                           selectbackground=VIOLET, selectforeground=INK, insertwidth=0)
         self.act.pack(side="top", fill="both", expand=True)
         self.act.configure(state="disabled")
-        self.act.tag_configure("muted", foreground=MUTED)
-        for a, col in AGENT_COL.items():
-            self.act.tag_configure(a, foreground=col)
-        self.act.tag_configure("System", foreground=WARN)
-        lfoot = tk.Frame(left, bg=BG)
-        lfoot.pack(side="bottom", fill="x", padx=8, pady=8)
-        self.undo_b = self._button(lfoot, "Undo file job", self._undo, fg=TEXT, bg=PANEL2)
-        self.undo_b.pack(side="left", padx=(0, 6))
-        self.folder_b = self._button(lfoot, "Open folder", self._open_folder, fg=TEXT, bg=PANEL2)
-        self.folder_b.pack(side="left")
+        gutter = self.tkfont.Font(root=root, font=self.p_mono).measure("00:00:00") + 10
+        self.act.tag_configure("row", lmargin2=gutter)
+        self.act.tag_configure("time", font=self.p_mono, foreground=INK3)
+        self.act.tag_configure("who", foreground=INK)
+        tk.Frame(cols, bg=LINE, width=1).pack(side="left", fill="y", padx=(16, 16))
 
-        right = tk.Frame(cols, bg=PANEL)
-        right.pack(side="left", fill="both", expand=True, padx=(10, 0))
-        self.out = tk.Text(right, bg=BG, fg=TEXT, insertbackground=TEXT, relief="flat", font=self.ui, wrap="word",
-                           highlightthickness=1, highlightbackground=BORDER, padx=12, pady=10, width=1, height=1)
-        sb = tk.Scrollbar(right, command=self.out.yview, bg=PANEL, troughcolor=BG, relief="flat", width=10)
-        self.out.configure(yscrollcommand=sb.set, state="disabled")
-        foot = tk.Frame(right, bg=PANEL)
-        foot.pack(side="bottom", fill="x", pady=(6, 0))
-        self.ask = tk.Frame(right, bg=PANEL2, highlightthickness=1, highlightbackground=ACCENT)
-        self.ask_label = tk.Label(self.ask, text="", bg=PANEL2, fg=TEXT, font=self.ui,
-                                  wraplength=self.pane_w - LEFT_W - 30, justify="left", anchor="w")
-        self.ask_label.pack(side="top", fill="x", padx=10, pady=(8, 4))
-        self.ask_row = tk.Frame(self.ask, bg=PANEL2)
-        self.ask_row.pack(side="top", fill="x", padx=10, pady=(0, 8))
-        sb.pack(side="right", fill="y")
+        right = tk.Frame(cols, bg=PAGE)
+        right.pack(side="left", fill="both", expand=True)
+        self.right = right
+        foot = tk.Frame(right, bg=PAGE)
+        foot.pack(side="bottom", fill="x", pady=(8, 0))
+        self.ask = tk.Frame(right, bg=CARD)
+        self.ask_label = tk.Label(self.ask, text="", bg=CARD, fg=INK, font=self.p_body,
+                                  wraplength=self.pane_w - LEFT_W - 60, justify="left", anchor="w")
+        self.ask_label.pack(side="top", fill="x", padx=12, pady=(12, 8))
+        self.ask_row = tk.Frame(self.ask, bg=CARD)
+        self.ask_row.pack(side="top", fill="x", padx=8, pady=(0, 10))
+        self.box = box = tk.Frame(right, bg=PAGE)
+        box.pack(side="top", fill="both", expand=True)
+        self.out = tk.Text(box, bg=PAGE, fg=INK, relief="flat", font=self.p_body, wrap="word", bd=0,
+                           highlightthickness=0, padx=4, pady=0, width=1, height=1, spacing2=4,
+                           selectbackground=VIOLET, selectforeground=INK, inactiveselectbackground=RAISED,
+                           insertwidth=0, cursor="arrow")
+        self.sb = md.ThinScroll(box, self._scroll_by_hand, LOOK, before=self.out)
+        self.out.configure(yscrollcommand=self.sb.set, state="disabled")
         self.out.pack(side="left", fill="both", expand=True)
-        for tag, col in (("muted", MUTED), ("good", GOOD), ("bad", BAD), ("you", ACCENT), ("apex", GOOD),
-                         *AGENT_COL.items()):
-            self.out.tag_configure(tag, foreground=col)
-        self.out.tag_configure("who", font=self.bold, spacing1=8)
-        self.out.tag_configure("code", font=self.mono, background=PANEL2)
-        self.stop_b = self._button(foot, "Stop", self._stop, fg=BAD, bg=PANEL2)
-        for b in (self.stop_b, self._button(foot, "Copy", self._copy, fg=TEXT, bg=PANEL2),
-                  self._button(foot, "New chat", self._clear, fg=TEXT, bg=PANEL2)):
-            b.pack(side="left", padx=(0, 6), ipadx=4, ipady=2)
-        self.status = tk.Label(foot, text="", bg=PANEL, fg=MUTED, font=self.small)
-        self.status.pack(side="right")
+        o = self.out
+        o.tag_configure("who", font=self.p_meta, foreground=INK2, spacing1=20, spacing3=4)
+        o.tag_configure("first", spacing1=0)
+        o.tag_configure("stamp", foreground=INK3)
+        o.tag_configure("you", background=CARD, lmargin1=12, lmargin2=12, rmargin=12, spacing1=8, spacing3=8)
+        try:                                    # Tk 8.6.6+: the card's colour runs into its margins too
+            o.tag_configure("you", lmargincolor=CARD, rmargincolor=CARD)
+        except tk.TclError:
+            pass
+        o.tag_configure("note", foreground=INK2, spacing1=12, spacing3=4)
+        for tone, col in TONE.items():
+            o.tag_configure(f"note_{tone}", foreground=col)
+        o.tag_configure("muted", foreground=INK2)
+        o.tag_configure("sep", font=(ui_f, -2), spacing1=0, spacing3=0)
+        o.tag_configure("empty", foreground=INK2, spacing1=8, spacing3=12)
+        o.tag_configure("suggest", foreground=INK, spacing1=8, spacing3=8)
+        o.tag_configure("gap", font=(ui_f, -6))
+        o.tag_raise("first")
+        o.tag_raise("sel")
+        self.mdv = md.View(o, pf, LOOK, reduce_motion=lambda: glass.reduce_motion(self.prefs))
+        self.mdv.after_scroll = self._scrolled
+        self.follow = True              # keep showing the end while answers come in, until the reader scrolls up
+        for ev in ("<MouseWheel>", "<Button-4>", "<Button-5>", "<B1-Motion>"):
+            o.bind(ev, lambda e: self._scrolled(), add="+")
+        o.bind("<Configure>", lambda ev: self.mdv.resize(self.mdv.width()))
+        self.new_b = self._quiet(box, "New messages", self._to_end, kind="raised")
+        self.stop_b = self._quiet(foot, "Stop", self._stop, kind="danger")
+        for b in (self.stop_b, self._quiet(foot, "Copy", self._copy), self._quiet(foot, "New chat", self._clear)):
+            b.pack(side="left", padx=(0, 4))
+        self.status = tk.Label(foot, text="", bg=PAGE, fg=INK3, font=self.p_meta)
+        self.status.pack(side="right", padx=(0, 8))
+        self.streams: dict[str, md.Stream] = {}       # messages being written, by their end mark
+        self.log: list[tuple[str, Any]] = []          # the conversation as Markdown, for Copy
+        self.dots: dict[tuple[str, str], Any] = {}
+        self.answer: md.Stream | None = None
+        self.job_out: md.Stream | None = None
+        self.n_msg = 0
+        self.t0 = 0.0
+        self.empty_on = False
         self._set_buttons()
         self._show_prefs()
         self._hint(True)
         self._update_chip()
-        self._say_apex("Hi. Ask me anything, or tell me what to do on this laptop: move files, open apps, build "
-                       "something, browse a site, research a topic. /help lists the rest.")
+        self._empty_state()
 
     def _button(self, parent: Any, text: str, cmd: Any, *, fg: str, bg: str, anchor: Any = "center",
                 font: tuple | None = None) -> Any:
         """A pill button (``bg=PANEL``: a plain glyph button that only shows its pill on hover)."""
         return Pill(self, parent, text, cmd, fg=fg, plain=bg == PANEL, font=font or self.small)
+
+    def _quiet(self, parent: Any, text: str, cmd: Any, *, kind: str = "quiet") -> Any:
+        """The panel's buttons: a text label that gets a raised fill on hover (``primary``: off-white)."""
+        return TextButton(self, parent, text, cmd, kind=kind)
 
     def _gloss(self, parent: Any, text: str, cmd: Any, *, fg: str = TEXT, bg: str = PANEL) -> Any:
         """The accent pill: tinted glass, for the one action a part is about (Dock only)."""
@@ -544,11 +599,12 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         col = NET_COL.get(self.net_state, MUTED) if mode != "offline" else ACCENT
         what = prefs.ROLE_WORD[prefs.role(self.prefs, self.net_state)]
         net_note = "" if mode == "offline" or self.net_state in ("online", "checking") else f" ({NET_WORD[self.net_state]})"
-        self.net_pill.configure(text=f"● {what}{net_note}", fg=col)
+        dot = VIOLET if mode == "offline" else {"online": POS, "weak": AMBER, "offline": NEG}.get(self.net_state, INK3)
+        self.net_pill.configure(text=f"{what}{net_note}", dot=dot)
         self.mode_seg.set(mode)
         self.dot.configure(fg=col)
         self.perm_pill.configure(text={"ask": "Ask before changes", "edits": "Edits without asking",
-                                       "full": "Full access"}[perm], fg=WARN if perm == "full" else MUTED)
+                                       "full": "Full access"}[perm], dot=AMBER if perm == "full" else "")
 
     def _cycle_mode(self) -> None:
         order = list(prefs.MODES)
@@ -595,7 +651,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         if bad and self.prefs["mode"] != "offline" and not self.offer_dismissed:
             word = "is weak" if state == "weak" else "is gone"
             self.banner_label.configure(text=f"The internet {word}. Switch to the model on this laptop?")
-            self.banner.pack(side="top", fill="x", padx=10, pady=(4, 0), before=self.cols)
+            self.banner.pack(side="top", fill="x", padx=16, pady=(12, 0), before=self.cols)
             if not self.fold.docked:      # folded to the dock by choice: the offer waits in the panel
                 self._expand()
         elif not bad:
@@ -655,12 +711,10 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         if p.mode == "ask":
             self._activity("Planner", "answering in the chat")
             self.now.configure(text="Answering your question")
-            self._say_who("APEX", "apex")
-            self.out.mark_set("answer", "end-1c")
-            self.out.mark_gravity("answer", "left")
+            self.answer = self._begin("APEX")
             self.answering = True
             self.chat.send(text, self._env())
-            self.status.configure(text="thinking…", fg=ACCENT)
+            self._busy_status("Thinking")
             self._set_buttons()
             return
         self._start(p)
@@ -682,7 +736,8 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         except OSError as e:
             self._say_apex(f"Couldn't start it: {e}", "bad")
             return
-        self.status.configure(text="working…", fg=ACCENT)
+        self.job_out = None
+        self._busy_status("Working")
         self._set_buttons()
         if p.mode == "computer":
             self.root.after(1500, self._step_aside)
@@ -705,18 +760,22 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             except Exception:  # noqa: BLE001 - queue.Empty
                 break
             if piece.kind == "token":
-                self._append(piece.text)
+                if self.answer is not None:
+                    self.answer.feed(piece.text)
+                self.busy_word = "Answering"
             elif piece.kind == "error":
-                self._append(f"\n{piece.text}", "bad")
+                self._end_stream(self.answer)
+                self._note(piece.text, "bad")
             else:
-                self._append("\n")
-                self._style_code()
+                self._end_stream(self.answer)
+                self.answer = None
                 self.answering = False
-                self.status.configure(text="", fg=MUTED)
+                self._busy_status("")
                 self.now.configure(text="Ready")
                 self._set_buttons()
         self._poll_team()
         self._poll_tools()
+        self._flush()
         job = self.job
         while job is not None:                            # the running command
             try:
@@ -745,12 +804,14 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             self._activity(agent, rest)
             self.now.configure(text=f"{agent}: {rest[:110]}")
         elif self.job_mode in CHAT_MODES:
-            self._say_apex(line.rstrip())
+            self._job_text(line.rstrip())
         else:
             self._activity("", text)
 
     def _job_end(self, job: jobs.Job, code: int) -> None:
         self.root.deiconify()
+        self._end_stream(self.job_out)
+        self.job_out = None
         result = jobs.result_lines(job.lines)
         if self.job_mode == "tool":
             self._say_apex(jobs.tool_output(job.lines) or ("Done." if code == 0 else f"Stopped (exit code {code})."),
@@ -763,27 +824,28 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             self.undo_job = "last"
         self.now.configure(text="Done" if code == 0 else "Stopped")
         self._activity("", "finished" if code == 0 else f"stopped (exit code {code})")
-        self.status.configure(text="done" if code == 0 else "stopped", fg=GOOD if code == 0 else BAD)
+        self._busy_status("")
+        self.status.configure(text="Done" if code == 0 else "Stopped", fg=INK3 if code == 0 else NEG)
         self._clear_question()
         self._set_buttons()
 
     def _question(self, ev: jobs.Event) -> None:
         self._clear_question()
-        self.ask_label.configure(text=f"APEX asks: {ev.text}")
+        self.ask_label.configure(text=ev.text)
         if ev.question == "confirm":
-            choices = [("Yes", "yes", GOOD)] + ([("Always for this", "always", ACCENT)] if ev.always else []) + \
-                      [("No", "no", BAD)]
-            for label, value, col in choices:
-                self._button(self.ask_row, label, lambda v=value: self._reply(v), fg=col, bg=PANEL).pack(
-                    side="left", padx=(0, 6), ipadx=8, ipady=2)
+            choices = [("Yes", "yes", "primary")] + ([("Always for this", "always", "quiet")] if ev.always else []) \
+                + [("No", "no", "quiet")]
+            for label, value, kind in choices:
+                self._quiet(self.ask_row, label, lambda v=value: self._reply(v), kind=kind).pack(
+                    side="left", padx=(4, 0))
         else:
-            box = self.tk.Entry(self.ask_row, bg=BG, fg=TEXT, insertbackground=TEXT, relief="flat", font=self.ui)
-            box.pack(side="left", fill="x", expand=True, ipady=4)
+            box = self.tk.Entry(self.ask_row, bg=DEEP, fg=INK, insertbackground=INK, relief="flat", font=self.p_body,
+                                highlightthickness=1, highlightbackground=LINE, highlightcolor=VIOLET, bd=0)
+            box.pack(side="left", fill="x", expand=True, ipady=6, padx=(4, 8))
             box.bind("<Return>", lambda e: self._reply(box.get()))
-            self._button(self.ask_row, "Send", lambda: self._reply(box.get()), fg=ACCENT, bg=PANEL).pack(
-                side="left", padx=6, ipadx=6)
+            self._quiet(self.ask_row, "Send", lambda: self._reply(box.get()), kind="primary").pack(side="left")
             box.focus_force()
-        self.ask.pack(side="bottom", fill="x", pady=(6, 0), before=self.out)
+        self.ask.pack(side="bottom", fill="x", pady=(8, 0), before=self.box)
         self.root.bell()
 
     # ── MCP tools in chat turns (logic in apex.tools.mcp_turns) ──────────────
@@ -809,11 +871,11 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             self.root.deiconify()
             self._expand()
             self._clear_question()
-            self.ask_label.configure(text=f"APEX asks: {box['question']}")
-            for label, value, col in (("Yes", "yes", GOOD), ("No", "no", BAD)):
-                self._button(self.ask_row, label, lambda v=value: self._reply(v), fg=col, bg=PANEL).pack(
-                    side="left", padx=(0, 6), ipadx=8, ipady=2)
-            self.ask.pack(side="bottom", fill="x", pady=(6, 0), before=self.out)
+            self.ask_label.configure(text=box["question"])
+            for label, value, kind in (("Yes", "yes", "primary"), ("No", "no", "quiet")):
+                self._quiet(self.ask_row, label, lambda v=value: self._reply(v), kind=kind).pack(
+                    side="left", padx=(4, 0))
+            self.ask.pack(side="bottom", fill="x", pady=(8, 0), before=self.box)
             self.root.bell()
 
     def _reply(self, value: str) -> None:
@@ -850,9 +912,9 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
 
     def _set_buttons(self) -> None:
         running = (self.job is not None and self.job.running) or self.chat.busy or self.team.busy
-        self.stop_b.configure(state="normal" if running else "disabled", fg=BAD if running else BORDER)
-        self.folder_b.configure(state="normal" if self.folder else "disabled", fg=TEXT if self.folder else BORDER)
-        self.undo_b.configure(state="normal" if self.undo_job else "disabled", fg=TEXT if self.undo_job else BORDER)
+        self.stop_b.configure(state="normal" if running else "disabled")
+        self.folder_b.configure(state="normal" if self.folder else "disabled")
+        self.undo_b.configure(state="normal" if self.undo_job else "disabled")
 
     def _open_folder(self) -> None:
         if not self.folder or not Path(self.folder).is_dir():
@@ -864,57 +926,211 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
 
     def _copy(self) -> None:
         self.root.clipboard_clear()
-        self.root.clipboard_append(self.out.get("1.0", "end").strip())
-        self.status.configure(text="copied", fg=MUTED)
+        self.root.clipboard_append(chat_mod.transcript(
+            [(who, part.raw if isinstance(part, md.Stream) else part) for who, part in self.log]))
+        self.status.configure(text="Copied as Markdown", fg=INK3)
 
     def _clear(self) -> None:
         self.chat.clear()
         self.team.clear()
+        self.mdv.clear()
+        self.streams.clear()
+        self.log.clear()
+        self.answer = self.job_out = None
+        self.empty_on = False
         for t in (self.out, self.act):
             t.configure(state="normal")
             t.delete("1.0", "end")
             t.configure(state="disabled")
         self.now.configure(text="Nothing yet")
+        self.new_b.place_forget()
+        self._empty_state()
 
     # ── writing into the two columns ────────────────────────────────────────
     def _activity(self, agent: str, text: str) -> None:
         a = self.act
         a.configure(state="normal")
-        stamp = time.strftime("%H:%M:%S")
-        a.insert("end", f"{stamp} ", ("muted",))
+        a.insert("end", time.strftime("%H:%M:%S"), ("time", "row"))
+        a.insert("end", "  ", ("row",))
         if agent:
-            a.insert("end", f"● {agent} ", (agent if agent in AGENT_COL or agent == "System" else "muted",))
-        a.insert("end", text + "\n")
+            a.image_create("end", image=self._dot(AMBER if agent == "System" else AGENT_COL.get(agent, INK3)),
+                           align="center")
+            a.tag_add("row", "end-2c")
+            a.insert("end", f" {agent}  ", ("who", "row"))
+        a.insert("end", text + "\n", ("row",))
         a.configure(state="disabled")
         a.see("end")
 
-    def _say_who(self, who: str, tag: str) -> None:
-        self._append(("" if self.out.index("end-1c") == "1.0" else "\n") + who + "\n", (tag, "who"))
+    def _dot(self, colour: str, bg: str = PAGE) -> Any:
+        """An 8 px anti-aliased dot in an agent's colour (an image, so it sits in a line of text)."""
+        if (colour, bg) not in self.dots:
+            img = self.tk.PhotoImage(width=8, height=8)
+            img.put(" ".join(md.dot_rows(8, colour, bg)))
+            self.dots[(colour, bg)] = img
+        return self.dots[(colour, bg)]
 
-    def _say_you(self, text: str) -> None:
-        self._say_who("You", "you")
-        self._append(text + "\n")
-
-    def _say_apex(self, text: str, tag: str = "") -> None:
-        self._say_who("APEX", "apex")
-        self._append(text + "\n", tag)
-
-    def _style_code(self) -> None:
-        """Fenced code in the answer that just finished gets the code style (monospace, shaded)."""
-        o = self.out
-        try:
-            text = o.get("answer", "end-1c")
-        except self.tk.TclError:          # New chat cleared it meanwhile
-            return
-        for start, end in chat_mod.code_spans(text):
-            o.tag_add("code", f"answer + {start} chars", f"answer + {end} chars")
-
-    def _append(self, text: str, tags: Any = "") -> None:
+    @contextlib.contextmanager
+    def _writing(self) -> Any:
+        """Write into the chat; follow the end only if the reader was already there, else offer New messages."""
         o = self.out
         o.configure(state="normal")
-        o.insert("end", text, tags if isinstance(tags, tuple) else ((tags,) if tags else ()))
+        try:
+            yield o
+        finally:
+            o.configure(state="disabled")
+            if self.follow:
+                o.see("end")
+                self.root.after_idle(o.yview_moveto, 1.0)      # again once code blocks have their size
+            else:
+                self.new_b.place(relx=0.5, rely=1.0, anchor="s", y=-8)
+
+    def _scroll_by_hand(self, *args: Any) -> None:
+        self.out.yview(*args)
+        self._scrolled()
+
+    def _scrolled(self) -> None:
+        """The reader scrolled: follow new text only if they're at the end now."""
+        def check() -> None:
+            self.follow = self.out.yview()[1] >= 0.995
+            if self.follow:
+                self.new_b.place_forget()
+        self.root.after_idle(check)
+
+    def _to_end(self) -> None:
+        self.follow = True
+        self.out.yview_moveto(1.0)
+        self.new_b.place_forget()
+
+    def _author(self, who: str, *, colour: str = "", mark: str = "") -> str:
+        """A turn's author line (agent dot, name, time), and an empty message under it; returns its end mark."""
+        self._empty_off()
+        self.follow = True              # a new turn brings the reader to the end
+        self.n_msg += 1
+        end = mark or f"msg{self.n_msg}"
+        with self._writing() as o:
+            tags: tuple[str, ...] = ("who", "first") if o.index("end-1c") == "1.0" else ("who",)
+            if colour:
+                o.image_create("end", image=self._dot(colour), align="center")
+                for tag in tags:
+                    o.tag_add(tag, "end-2c")
+                o.insert("end", " ", tags)
+            o.insert("end", who, tags)
+            o.insert("end", "  " + time.strftime("%H:%M"), (*tags, "stamp"))
+            o.insert("end", "\n", tags)
+            o.insert("end", "\n", ("sep",))          # a 2 px line after the message: keeps turns apart
+            o.mark_set(end, "end-2c")
+            o.mark_gravity(end, "right")
+        return end
+
+    def _begin(self, who: str, *, colour: str = VIOLET, mark: str = "", extra: tuple[str, ...] = (),
+               pre: bool = False) -> md.Stream:
+        """An APEX or agent message that fills in as it streams (rendered as Markdown)."""
+        stream = md.Stream(self.mdv, self._author(who, colour=colour, mark=mark), extra=extra, pre_indent=pre)
+        self.log.append((who, stream))
+        return stream
+
+    def _end_stream(self, stream: md.Stream | None) -> None:
+        if stream is not None and not stream.closed:
+            with self._writing():
+                stream.finish()
+
+    def _flush(self) -> None:
+        """Redraw the messages that got tokens since the last poll, and tick the busy clock."""
+        live = [s for s in (self.answer, self.job_out, *self.streams.values())
+                if s is not None and s.dirty and not s.closed]
+        if live:
+            with self._writing():
+                for s in live:
+                    s.update()
+        if self.t0:
+            self.status.configure(text=f"{self.busy_word} · {int(time.monotonic() - self.t0)} s", fg=INK3)
+
+    def _busy_status(self, word: str) -> None:
+        """One quiet line with the seconds counting up while APEX works; nothing pulses."""
+        if word:
+            self.busy_word, self.t0 = word, self.t0 or time.monotonic()
+            self.status.configure(text=f"{word} · 0 s", fg=INK3)
+        else:
+            self.t0 = 0.0
+            self.status.configure(text="", fg=INK3)
+
+    def _say_you(self, text: str) -> None:
+        end = self._author("You")
+        with self._writing() as o:
+            o.insert(end, text + "\n", ("you",))
+        self.log.append(("You", text))
+
+    def _say_apex(self, text: str, tag: str = "") -> None:
+        """A message from APEX: Markdown; ``muted``/``bad``/``good`` one-liners are status notes, ``code`` a block."""
+        if tag in TONE and "\n" not in text.strip():
+            self._note(text, tag)
+            return
+        if tag == "code":
+            text = f"```\n{text}\n```"
+        stream = self._begin("APEX", extra=("muted",) if tag in TONE else (), pre=tag in TONE)
+        stream.feed(text)
+        self._end_stream(stream)
+
+    def _job_text(self, line: str) -> None:
+        """A research/files/explain job's output, as one message that grows line by line."""
+        if self.job_out is None:
+            self.job_out = self._begin("APEX")
+        self.job_out.feed(line + "\n")
+
+    def _note(self, text: str, tone: str = "muted") -> None:
+        """A one-line status in the thread: secondary text (red for what failed), no author line."""
+        self._empty_off()
+        self.follow = True
+        with self._writing() as o:
+            first = ("first",) if o.index("end-1c") == "1.0" else ()
+            o.insert("end", text.strip() + "\n", ("note", f"note_{tone}", *first))
+        self.log.append(("APEX", text.strip()))
+
+    def _empty_state(self) -> None:
+        o = self.out
+        o.configure(state="normal")
+        o.insert("end", "Ask about your code, or tell APEX what to do\n", ("empty", "first"))
+        for i, (label, act) in enumerate(SUGGEST):
+            tag = f"suggest{i}"
+            o.insert("end", label + "\n", ("suggest", tag))
+            o.insert("end", "\n", ("gap",))
+            o.tag_configure(tag, lmargin1=12, lmargin2=12, rmargin=160, background=CARD)
+            with contextlib.suppress(self.tk.TclError):
+                o.tag_configure(tag, lmargincolor=CARD)
+            o.tag_bind(tag, "<Button-1>", lambda ev, w=label, a=act: self._suggest(w, a))
+            o.tag_bind(tag, "<Enter>", lambda ev, t=tag: self._hover_row(t, True))
+            o.tag_bind(tag, "<Leave>", lambda ev, t=tag: self._hover_row(t, False))
         o.configure(state="disabled")
-        o.see("end")
+        self.empty_on = True
+
+    def _hover_row(self, tag: str, on: bool) -> None:
+        o = self.out
+        o.configure(cursor="hand2" if on else "arrow")
+        o.tag_configure(tag, background=RAISED if on else CARD)
+        with contextlib.suppress(self.tk.TclError):
+            o.tag_configure(tag, lmargincolor=RAISED if on else CARD)
+
+    def _empty_off(self) -> None:
+        if self.empty_on:
+            o = self.out
+            o.configure(state="normal", cursor="arrow")
+            o.delete("1.0", "end")
+            for i in range(len(SUGGEST)):
+                o.tag_delete(f"suggest{i}")
+            o.configure(state="disabled")
+            self.empty_on = False
+
+    def _suggest(self, text: str, act: str) -> None:
+        """An empty-state row: a command runs; an example goes into the bar to edit and send."""
+        if act != "fill":
+            self._run_text(act)
+            return
+        self._hint(False)
+        self.entry.delete(0, "end")
+        self.entry.insert(0, text)
+        self.entry.icursor("end")
+        self.entry.focus_force()
+        self._update_chip()
 
     # ── talking to the agents (logic in agents_chat) ─────────────────────────
     def _ask_agents(self, text: str) -> None:
@@ -926,7 +1142,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
             self._say_apex(str(e), "bad")
             return
         self.now.configure(text=", ".join(dict.fromkeys(a.agent for a in asks)) + " answering")
-        self.status.configure(text="thinking…", fg=ACCENT)
+        self._busy_status("Thinking")
         self._set_buttons()
 
     def _poll_team(self) -> None:
@@ -942,39 +1158,26 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
                 self._activity(piece.agent, "summing up" if piece.text == "summary" else
                                f"answering: {piece.text.splitlines()[0][:70] if piece.text else ''}")
             elif piece.kind == "token":
-                self._append_at(mark, piece.text)
+                if mark in self.streams:
+                    self.streams[mark].feed(piece.text)
+                self.busy_word = "Answering"
             elif piece.kind == "error":
-                self._append_at(mark, f"\n{piece.text}", "bad")
+                self._end_stream(self.streams.get(mark))
+                self._note(f"{piece.agent}: {piece.text}", "bad")
             elif piece.kind == "end":
+                self._end_stream(self.streams.pop(mark, None))
                 self.talking.discard(piece.agent)
                 self._activity(piece.agent, "done")
             else:
                 self.talking.clear()
-                self.status.configure(text="", fg=MUTED)
+                self._busy_status("")
                 self.now.configure(text="Ready")
                 self._set_buttons()
 
     def _section(self, mark: str, agent: str, summary: bool) -> None:
-        """An agent's header with an empty line under it that its answer fills, wherever it ends up."""
-        o = self.out
-        o.configure(state="normal")
-        sep = "" if o.index("end-1c") == "1.0" else "\n"
-        o.insert("end", f"{sep}{agent}{' · summary' if summary else ''}\n", (agent if agent in AGENT_COL else "apex", "who"))
-        o.insert("end", "\n")
-        o.mark_set(mark, "end-2c")
-        o.mark_gravity(mark, "right")
-        o.configure(state="disabled")
-        o.see("end")
-
-    def _append_at(self, mark: str, text: str, tag: str = "") -> None:
-        o = self.out
-        o.configure(state="normal")
-        try:
-            o.insert(mark, text, (tag,) if tag else ())
-        except self.tk.TclError:
-            o.insert("end", text, (tag,) if tag else ())
-        o.configure(state="disabled")
-        o.see("end")
+        """An agent's author line, and the message its answer fills as it streams, wherever it ends up."""
+        self.streams[mark] = self._begin(agent + (" · summary" if summary else ""), mark=mark,
+                                         colour=AGENT_COL.get(agent, VIOLET))
 
     def _busy_now(self) -> bool:
         return self.chat.busy or self.team.busy or (self.job is not None and self.job.running)
@@ -1082,23 +1285,21 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
         what = h.title.removeprefix(f"{h.agent}: ")         # the activity line names the agent already
         ask = ac.Ask(h.agent, h.prompt or what, run=h.run)
         self.team.start([ask], user=f"(I handed {name} to the {h.agent})" if h.prompt else "", env=self._env())
-        self.status.configure(text="working…", fg=ACCENT)
+        self._busy_status("Working")
         self._set_buttons()
 
     def _confirm(self, question: str, on_yes: Any) -> None:
         """Ask in the panel; nothing happens without Yes."""
         self._clear_question()
-        self.ask_label.configure(text=f"APEX asks: {question}")
+        self.ask_label.configure(text=question)
 
         def answer(yes: bool) -> None:
             self._clear_question()
             self._say_you("Yes" if yes else "No")
             on_yes() if yes else self._say_apex("Left it.", "muted")
-        self._button(self.ask_row, "Yes", lambda: answer(True), fg=GOOD, bg=PANEL).pack(
-            side="left", padx=(0, 6), ipadx=8, ipady=2)
-        self._button(self.ask_row, "No", lambda: answer(False), fg=BAD, bg=PANEL).pack(
-            side="left", padx=(0, 6), ipadx=8, ipady=2)
-        self.ask.pack(side="bottom", fill="x", pady=(6, 0), before=self.out)
+        self._quiet(self.ask_row, "Yes", lambda: answer(True), kind="primary").pack(side="left", padx=(4, 0))
+        self._quiet(self.ask_row, "No", lambda: answer(False)).pack(side="left", padx=(4, 0))
+        self.ask.pack(side="bottom", fill="x", pady=(8, 0), before=self.box)
 
     # ── the browser dashboard and the online version ────────────────────────
     def _open_online(self) -> None:
@@ -1124,7 +1325,11 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
 
     # ── More menu, Start with Windows, the tray icon, a lost stick or model ──
     def _more_menu(self) -> None:
-        m = self.tk.Menu(self.root, tearoff=0, bg=PANEL2, fg=TEXT, activebackground=ACCENT, activeforeground=TEXT)
+        m = self.tk.Menu(self.root, tearoff=0, bg=CARD, fg=INK, activebackground=RAISED, activeforeground=INK,
+                         selectcolor=INK, relief="flat", bd=1, font=self.p_meta)
+        m.add_command(label="Dashboard", command=lambda: self._run_text(route.DASHBOARD))
+        m.add_command(label="Online version", command=self._open_online)
+        m.add_separator()
         m.add_command(label="What the bar can do (/help)", command=lambda: self._run_text(route.HELP))
         m.add_command(label=ONLINE_MENU, command=self._type_online)
         self.autostart_var = self.tk.BooleanVar(value=autostart.is_enabled())
@@ -1292,12 +1497,153 @@ class Pill:  # pragma: no cover - needs a display; the drawing and the motion ar
         return self.opts[key] if key in self.opts else self.c.cget(key)
 
 
-class Segmented:  # pragma: no cover - needs a display
-    """An Apple segmented control: a dark track, a glass thumb that springs to the chosen segment."""
+class TextButton:  # pragma: no cover - needs a display; the colours are tested through button_colours
+    """The panel's buttons: a text label that takes a raised fill on hover (120 ms, off with reduce motion).
+    ``primary`` is off-white with dark text, ``danger`` has red text while it can be pressed, ``raised``
+    always shows its fill. Keyboard: Tab reaches it, Space or Enter presses it, focus shows an accent ring.
+    Answers ``configure``/``cget`` (text, state, fg) like the Label it replaces."""
 
-    def __init__(self, desk: Desk, parent: Any, items: list[tuple[str, str]], pick: Any, h: int = 26) -> None:
+    def __init__(self, desk: Desk, parent: Any, text: str, cmd: Any, *, kind: str = "quiet", h: int = 28) -> None:
+        self.d, self.cmd, self.kind, self.h = desk, cmd, kind, h
+        self.opts: dict[str, Any] = {"text": text, "fg": "", "state": "normal"}
+        self.hover, self.pressed, self.focus = 0.0, False, False
+        self.bg = str(parent.cget("bg"))
+        self.c = desk.tk.Canvas(parent, height=h, width=h, bg=self.bg, highlightthickness=0, cursor="hand2",
+                                takefocus=1)
+        self.anim = glass.Animator(self.c)
+        self.c.bind("<Enter>", lambda ev: self._fade(1.0))
+        self.c.bind("<Leave>", lambda ev: self._fade(0.0))
+        self.c.bind("<ButtonPress-1>", self._press)
+        self.c.bind("<ButtonRelease-1>", self._release)
+        self.c.bind("<FocusIn>", lambda ev: self._set_focus(True))
+        self.c.bind("<FocusOut>", lambda ev: self._set_focus(False))
+        for key in ("<space>", "<Return>"):
+            self.c.bind(key, lambda ev: self._invoke())
+        self._size()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.c, name)
+
+    def _size(self) -> None:
+        w = self.d.tkfont.Font(root=self.d.root, font=self.d.p_meta).measure(str(self.opts["text"])) + 24
+        self.c.configure(width=w)
+        self.paint()
+
+    def _fade(self, to: float) -> None:
+        if self.opts["state"] == "disabled":
+            to = 0.0
+        self.anim.run(glass.steps(self.hover, to, glass.FADE_MS, reduce=glass.reduce_motion(self.d.prefs),
+                                  ease=glass.ease_out_cubic), self._set_hover)
+
+    def _set_hover(self, v: float) -> None:
+        self.hover = v
+        self.paint()
+
+    def _set_focus(self, on: bool) -> None:
+        self.focus = on
+        self.paint()
+
+    def _press(self, ev: Any) -> None:
+        if self.opts["state"] != "disabled":
+            self.pressed = True
+            self.paint()
+
+    def _release(self, ev: Any) -> None:
+        was, self.pressed = self.pressed, False
+        self.paint()
+        if was and 0 <= ev.x < int(self.c.cget("width")) and 0 <= ev.y < self.h:
+            self._invoke()
+
+    def _invoke(self) -> None:
+        if self.opts["state"] != "disabled":
+            self.cmd()
+
+    def paint(self) -> None:
+        c, w, h = self.c, int(self.c.cget("width")), self.h
+        c.delete("all")
+        fill, ink = button_colours(self.kind, self.bg, self.hover, self.pressed, self.opts["state"] == "disabled")
+        if self.opts["fg"] and self.opts["state"] != "disabled":
+            ink = self.opts["fg"]
+        if fill:
+            c.create_polygon(glass.squircle(1, 2, w - 2, h - 2, 8, 2.0, 8), fill=fill, outline="")
+        if self.focus:
+            c.create_polygon(glass.squircle(1, 2, w - 2, h - 2, 8, 2.0, 8), fill="", outline=VIOLET, width=2)
+        c.create_text(w / 2, h / 2, text=str(self.opts["text"]), fill=ink, font=self.d.p_meta)
+
+    def configure(self, **kw: Any) -> None:
+        resize = "text" in kw and kw["text"] != self.opts["text"]
+        for k in ("text", "fg", "state"):
+            if k in kw:
+                self.opts[k] = kw.pop(k)
+        if self.opts["state"] == "disabled":
+            self.hover = 0.0
+        if kw:
+            self.c.configure(**kw)
+        self._size() if resize else self.paint()
+
+    config = configure
+
+    def cget(self, key: str) -> Any:
+        return self.opts[key] if key in self.opts else self.c.cget(key)
+
+
+def button_colours(kind: str, bg: str, hover: float, pressed: bool, disabled: bool) -> tuple[str, str]:
+    """(fill, text colour) of a panel button; fill "" means none. One accent: only the focus ring uses it."""
+    if disabled:
+        return ("" if kind != "primary" else RAISED), OFF
+    if kind == "primary":
+        return glass.blend(INK, "#ffffff", 0.4 * hover) if not pressed else INK2, PAGE
+    ink = NEG if kind == "danger" else glass.blend(INK2, INK, hover)
+    if pressed:
+        return glass.blend(RAISED, DEEP, 0.5), ink
+    if kind == "raised":
+        return glass.blend(RAISED, "#2e2e31", hover), INK
+    return (glass.blend(bg, RAISED, hover) if hover > 0.02 else ""), ink
+
+
+class Chip(TextButton):  # pragma: no cover - needs a display
+    """A pill for a setting (the connection, the permission): an 8 px status dot, the label, a hairline
+    round it at rest and a raised fill on hover. ``configure(dot="")`` hides the dot."""
+
+    def __init__(self, desk: Desk, parent: Any, text: str, cmd: Any, *, dot: str = "") -> None:
+        self.dot = dot
+        super().__init__(desk, parent, text, cmd, kind="chip")
+
+    def _size(self) -> None:
+        w = self.d.tkfont.Font(root=self.d.root, font=self.d.p_meta).measure(str(self.opts["text"])) + 24
+        self.c.configure(width=w + (14 if self.dot else 0))
+        self.paint()
+
+    def paint(self) -> None:
+        c, w, h = self.c, int(self.c.cget("width")), self.h
+        c.delete("all")
+        shape = glass.squircle(1, 2, w - 2, h - 2, (h - 4) / 2, 2.0, 12)
+        fill = glass.blend(self.bg, RAISED, self.hover) if self.hover > 0.02 or self.pressed else self.bg
+        c.create_polygon(shape, fill=fill, outline=VIOLET if self.focus else LINE, width=2 if self.focus else 1)
+        x = 12
+        if self.dot:
+            c.create_oval(x, h / 2 - 4, x + 8, h / 2 + 4, fill=self.dot, outline="")
+            x += 14
+        c.create_text(x, h / 2, text=str(self.opts["text"]), fill=INK, font=self.d.p_meta, anchor="w")
+
+    def configure(self, **kw: Any) -> None:
+        if "dot" in kw:
+            dot = kw.pop("dot")
+            if bool(dot) != bool(self.dot):
+                self.dot = dot
+                kw.setdefault("text", self.opts["text"])
+                self.opts["text"] = None            # forces the resize
+            self.dot = dot
+        super().configure(**kw)
+
+
+class Segmented:  # pragma: no cover - needs a display
+    """A segmented control: a dark track with a hairline, a raised thumb that slides to the chosen segment
+    (at once with reduce motion)."""
+
+    def __init__(self, desk: Desk, parent: Any, items: list[tuple[str, str]], pick: Any, h: int = 28) -> None:
         self.d, self.items, self.pick, self.h = desk, items, pick, h
-        f = desk.tkfont.Font(root=desk.root, font=desk.small)
+        f = desk.tkfont.Font(root=desk.root, font=desk.p_meta)
         self.seg = max(f.measure(label) for _, label in items) + 24
         self.w = self.seg * len(items) + 4
         self.c = desk.tk.Canvas(parent, width=self.w, height=h, bg=parent.cget("bg"), highlightthickness=0,
@@ -1338,14 +1684,13 @@ class Segmented:  # pragma: no cover - needs a display
     def paint(self) -> None:
         c, h = self.c, self.h
         c.delete("all")
-        c.create_polygon(glass.squircle(0, 0, self.w - 1, h - 1, h / 2, 2.0, 12), fill=TRACK, outline=BORDER)
-        glass.draw_glass(c, self.seg, h - 4, r=(h - 4) / 2, x=self.x, y=2, fill=PILL_HOVER, top="#4d5067",
-                         outline="#55586b", shine="#8a8da3", tag="thumb", lower=False)
+        c.create_polygon(glass.squircle(0, 1, self.w - 1, h - 1, (h - 2) / 2, 2.0, 12), fill=DEEP, outline=LINE)
+        c.create_polygon(glass.squircle(self.x, 3, self.x + self.seg, h - 3, (h - 6) / 2, 2.0, 12), fill=RAISED,
+                         outline="")
         for i, (key, label) in enumerate(self.items):
             on = key == self.value
-            col = TEXT if on or i == self.hot else MUTED
-            c.create_text(2 + i * self.seg + self.seg / 2, h / 2, text=label, fill=col,
-                          font=self.d.bold if on else self.d.small)
+            c.create_text(2 + i * self.seg + self.seg / 2, h / 2, text=label, fill=INK if on or i == self.hot else INK3,
+                          font=self.d.p_meta)
 
 
 def _dnd() -> Any:  # pragma: no cover - optional

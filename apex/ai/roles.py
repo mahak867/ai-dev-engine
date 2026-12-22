@@ -7,12 +7,16 @@ the USB stick's local models. So one table gives every agent the right model
 online and offline:
 
   * reasoning: Planner, Architect and Reviewer think about the whole job, so they
-    get the strongest model (gpt-oss-120b on Groq; the stick's main model offline).
+    get the strongest model (gpt-oss-120b on Groq, then GLM-5.3 free on OpenRouter; the
+    stick's main model offline).
   * coding: Coder, SelfHealer and Debugger write and fix code, so they get the
-    best coding model.
+    best coding model (GLM-5.3 free on OpenRouter, then gpt-oss-120b on Groq).
   * fast: DocWriter and Memory write prose and notes, so they get a small, quick
-    model (Llama 3.1 8B on Groq; the stick's fast model offline) and never wait
-    behind the big one.
+    model (gpt-oss-20b on Groq, then Gemini Flash-Lite; offline, the stick's fast model
+    or the main model's second slot) and never wait behind the big one.
+  * vision: any request with a picture goes to a model that reads images (Qwen3.8 27B on
+    Groq, Nemotron VL free on OpenRouter, Gemini Flash; offline, the stick's model when its
+    vision file is loaded).
   * Executor runs code and tests in the sandbox and uses no model.
 
 Override any agent with APEX_MODEL_<AGENT>, e.g. APEX_MODEL_CODER=ollama/qwen3-coder

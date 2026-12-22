@@ -37,7 +37,7 @@ Stack trace:
 {context.get('traceback', '')}"""
         msgs = self._messages(self.SYSTEM, prompt)
         try:
-            raw   = self.llm.complete(msgs, max_tokens=4096)
+            raw   = self._complete(msgs, max_tokens=4096)
             files = self._parse_files(raw)
             return AgentResult(agent=self.name, output=raw, files=files, duration=time.time()-t0)
         except Exception as e:

@@ -100,26 +100,29 @@ class TestFastLocalModel:
 class TestCatalogue:
     def test_every_model_is_redistributable_gguf(self):
         for key, info in usb.MODELS.items():
-            assert info["licence"] in ("Apache-2.0", "MIT"), key
+            assert info["licence"] in ("Apache-2.0", "MIT", "OpenMDW-1.1"), key
             assert info["files"] and all(f.endswith(".gguf") for f in info["files"]), key
 
     def test_tiers_point_at_real_models_and_fit_their_ram(self):
         for t in usb.TIERS:
-            assert t["main"] in usb.MODELS
-            assert t["fast"] is None or t["fast"] in usb.MODELS
-            # In memory: both models, plus the main model's vision file (the fast one loads none).
-            used = usb.total_gb([t["main"]]) + (usb.total_gb([t["fast"]], vision=False) if t["fast"] else 0)
-            ram = int(t["key"].removesuffix("gb"))      # installed RAM for the tier
-            assert used <= ram * 0.75, t["key"]
+            for c in usb.candidates(t):
+                assert c["main"] in usb.MODELS
+                assert c["fast"] is None or c["fast"] in usb.MODELS
+                # In memory: both models, plus the main model's vision file (the fast one loads none).
+                used = usb.ram_needed([c["main"]]) + (usb.ram_needed([c["fast"]], vision=False) if c["fast"] else 0)
+                assert used <= t["ram"] * 0.75, (t["key"], c["main"])
 
-    def test_full_stick_stays_under_100_gb(self):
-        assert usb.total_gb(usb.models_for("all+extras")) < 100
+    def test_full_stick_fits_a_128_gb_stick(self):
+        # Every tier with its fallback is about 78 GB; extras bring it to about 102 GB.
+        assert usb.total_gb(usb.models_for("all")) < 85
+        assert usb.total_gb(usb.models_for("all+extras")) < 110
 
     def test_models_for_specs(self):
         assert usb.models_for("8gb") == ["qwen3.5-4b"]
-        assert usb.models_for("32gb") == ["gemma4-26b-a4b", "gemma4-e4b"]
-        assert usb.models_for("16gb,8gb") == ["qwen3.5-9b", "gemma4-e2b", "qwen3.5-4b"]
-        assert "phi4-mini" in usb.models_for("all+extras")
+        assert usb.models_for("32gb") == ["qwen4-35b-a3b", "gemma4-26b-a4b", "gemma4-e4b"]
+        assert usb.models_for("16gb,8gb") == ["gemma4-12b", "gemma4-e2b", "qwen3.5-9b", "qwen3.5-4b"]
+        assert "muse-glimmer-1.5-30b" in usb.models_for("all+extras")
+        assert usb.models_for("computer-use") == ["holo4-35b-a3b"]
         assert usb.models_for("tiny") == ["tiny"]
         with pytest.raises(KeyError):
             usb.models_for("64gb")
@@ -132,7 +135,7 @@ class TestCatalogue:
 def _put(models_dir: Path, *keys: str) -> None:
     models_dir.mkdir(parents=True, exist_ok=True)
     for k in keys:
-        for f in usb.MODELS[k]["files"]:
+        for f in usb.local_files(k):
             (models_dir / f).write_bytes(b"x")
 
 
@@ -140,8 +143,10 @@ class TestChoose:
     def test_yoga_32gb_with_everything_picks_the_32gb_pair(self, tmp_path):
         _put(tmp_path, *usb.models_for("all"))
         got = usb.choose(tmp_path, 31.7)
-        assert (got["main"], got["fast"], got["tier"]) == ("gemma4-26b-a4b", "gemma4-e4b", "32gb")
-        assert got["ctx"] == 16384
+        # Qwen4 serves every agent from two slots; Gemma 4 26B + E4B stay as the fallback pair.
+        assert (got["main"], got["fast"], got["tier"], got["parallel"]) == ("qwen4-35b-a3b", None, "32gb", 2)
+        assert got["ctx"] == 32768
+        assert got["fallback"] == {"main": "gemma4-26b-a4b", "fast": "gemma4-e4b", "ctx": 16384}
 
     def test_small_laptop_never_loads_the_big_model(self, tmp_path):
         _put(tmp_path, *usb.models_for("all"))
