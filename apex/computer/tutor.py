@@ -110,12 +110,12 @@ def shapes_for(step: TutorStep, i: int, n: int, size: tuple[int, int]) -> list[d
     cx, cy = (lf + r) // 2, (t + b) // 2
     w, h = r - lf, b - t
     roundish = max(w, h) <= 140 and w <= 2.2 * h           # icons and short words get a ring
-    ring = ({"kind": "circle", "x": cx, "y": cy, "r": max(18, int(max(w, h) * 0.62))} if roundish
+    ring: dict[str, Any] = ({"kind": "circle", "x": cx, "y": cy, "r": max(18, int(max(w, h) * 0.62))} if roundish
             else {"kind": "box", "rect": [lf, t, r, b]})
     box = callout_box(cx, cy, step.say, title, size)
     bx = box[0] if box[0] > cx else box[2]
     by = min(max(cy, box[1] + 20), box[3] - 20)
-    reach = ring.get("r", 0) + 10 if ring["kind"] == "circle" else 12
+    reach = int(ring.get("r", 0)) + 10 if ring["kind"] == "circle" else 12
     import math
     ang = math.atan2(cy - by, cx - bx)
     tip = (cx - reach * math.cos(ang), cy - reach * math.sin(ang))

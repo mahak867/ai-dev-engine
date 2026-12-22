@@ -30,6 +30,7 @@ References for the idea (none vendored): gInk (MIT), DeskDive's HUD (MIT/Apache-
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import queue
@@ -95,7 +96,7 @@ def font(size: int, bold: bool = False) -> Any:
               "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"] if bold else
              ["segoeui.ttf", "C:/Windows/Fonts/segoeui.ttf", "DejaVuSans.ttf",
               "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"])
-    f = None
+    f: Any = None
     for n in names:
         try:
             f = ImageFont.truetype(n, size)
@@ -184,7 +185,7 @@ def render(scene: Scene, size: tuple[int, int]) -> Any:
             box = callout_box(float(s.get("x", sw / 2)), float(s.get("y", sh / 2)), str(s.get("text", "")),
                               str(s.get("title", "")), size)
             cards.append((box, s))
-    img = big.resize((sw, sh), Image.LANCZOS)
+    img = big.resize((sw, sh), Image.Resampling.LANCZOS)
 
     # cards and the pill are drawn at 1x on top, with a soft shadow
     shadow = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
@@ -260,14 +261,14 @@ def render_to_file(commands: list[dict[str, Any]], size: tuple[int, int], path: 
 def _exclude_from_capture(hwnd: int) -> bool:  # pragma: no cover - Windows only
     import ctypes
     try:
-        return bool(ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, 0x11))   # WDA_EXCLUDEFROMCAPTURE
+        return bool(ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, 0x11))   # type: ignore[attr-defined]  # WDA_EXCLUDEFROMCAPTURE
     except Exception:  # noqa: BLE001 - before Windows 10 2004
         return False
 
 
 def _hwnd(root: Any) -> int:  # pragma: no cover - Windows only
     import ctypes
-    return ctypes.windll.user32.GetParent(root.winfo_id()) or root.winfo_id()
+    return ctypes.windll.user32.GetParent(root.winfo_id()) or root.winfo_id()  # type: ignore[attr-defined]
 
 
 class _ULW:  # pragma: no cover - Windows only
@@ -277,7 +278,7 @@ class _ULW:  # pragma: no cover - Windows only
         import ctypes
         from ctypes import wintypes
         self.ct, self.wt = ctypes, wintypes
-        self.u, self.g = ctypes.windll.user32, ctypes.windll.gdi32
+        self.u, self.g = ctypes.windll.user32, ctypes.windll.gdi32  # type: ignore[attr-defined]
         self.hwnd = hwnd
         ex = self.u.GetWindowLongW(hwnd, -20)
         self.u.SetWindowLongW(hwnd, -20, ex | 0x80000 | 0x20 | 0x80 | 0x8000000 | 0x8)
@@ -330,7 +331,7 @@ def serve(stream: Any = None, out: Any = None) -> None:  # pragma: no cover - ne
     if win:
         try:
             import ctypes
-            ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))   # per-monitor v2
+            ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))   # type: ignore[attr-defined]  # per-monitor v2
         except Exception:  # noqa: BLE001
             pass
     root = tk.Tk()
@@ -371,7 +372,7 @@ def serve(stream: Any = None, out: Any = None) -> None:  # pragma: no cover - ne
 
     btns = {}
     for kind, text in (("back", "Back"), ("next", "Next"), ("done", "Done")):
-        b = tk.Button(panel, text=text, command=lambda k=kind: send(k), relief="flat", padx=12,
+        b = tk.Button(panel, text=text, command=functools.partial(send, kind), relief="flat", padx=12,
                       bg="#5350D1" if kind == "next" else "#272934", fg="#ffffff", activebackground="#7d7aff",
                       font=("Segoe UI" if win else "DejaVu Sans", 10, "bold"))
         b.pack(side="left", padx=4, pady=6)

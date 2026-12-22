@@ -307,7 +307,7 @@ def detect_boxes(img: Any, cell: int = 8, min_cells: int = 3, limit: int = 60) -
     cw, ch = max(1, w // cell), max(1, h // cell)
     from PIL import Image
     k = cell - 1 if cell % 2 == 0 else cell
-    sm = g.filter(ImageFilter.MaxFilter(max(3, k))).resize((cw, ch), Image.NEAREST)   # keep thin edges
+    sm = g.filter(ImageFilter.MaxFilter(max(3, k))).resize((cw, ch), Image.Resampling.NEAREST)   # keep thin edges
     px = sm.load()
     hot = [[px[x, y] > 40 for x in range(cw)] for y in range(ch)]
     hot = _drop_lines(hot, cw, ch)          # window and panel borders would join everything into one blob
