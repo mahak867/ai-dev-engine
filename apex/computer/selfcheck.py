@@ -595,11 +595,23 @@ class Rig:
         return self._scratch
 
     def close(self) -> None:
-        for step in (lambda: self._target and self._target.close(),
-                     lambda: self._browser and self._browser.close(),
-                     lambda: self._server and (self._server.shutdown(), self._server.server_close()),
-                     lambda: self._scratch and self.id in self._scratch.name and shutil.rmtree(self._scratch, True),
-                     lambda: self._own_tmp and shutil.rmtree(self.tmp, True)):
+        def server() -> None:
+            if self._server:
+                self._server.shutdown()
+                self._server.server_close()
+
+        def scratch() -> None:
+            if self._scratch and self.id in self._scratch.name:
+                shutil.rmtree(self._scratch, True)
+
+        def own_tmp() -> None:
+            if self._own_tmp:
+                shutil.rmtree(self.tmp, True)
+
+        steps: list[Callable[[], object]] = [lambda: self._target and self._target.close(),
+                                             lambda: self._browser and self._browser.close(),
+                                             server, scratch, own_tmp]
+        for step in steps:
             try:
                 step()
             except Exception:  # noqa: BLE001 - cleaning up never stops the report
