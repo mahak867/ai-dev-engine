@@ -203,7 +203,7 @@ class Desktop:
     def __init__(self, slow: float = 0.35, workdir: Path | None = None,
                  on_move: Callable[[int, int, str], None] | None = None, mouse: Any = None,
                  overlay: Any = None, *, speed: str | None = None, tree: Any = None, watcher: Any = None,
-                 control: Any = None) -> None:
+                 control: Any = None, clipboard: Any = None) -> None:
         from apex.computer import uia
         from apex.computer.winput import Mouse
         self.mouse = mouse or Mouse(control=control)
@@ -217,6 +217,7 @@ class Desktop:
         self.on_move = on_move or (overlay.move if overlay else None)
         self.tree = tree if tree is not None else uia.Tree()
         self.watcher = watcher
+        self.clipboard = clipboard            # clipboard.Clipboard; the system's own when None
         self._controls: list[dict[str, Any]] = []
         self._elements: dict[int, Any] = {}
         self.last_effect: Any = None          # capture.Change after the last step, when there's a watcher
@@ -443,6 +444,8 @@ class Desktop:
             if "+".join(keys) in DELETE_KEYS:
                 self._tell("to_bin")
             return f"pressed {'+'.join(keys)}"
+        if kind == "clipboard":
+            return self._clip(action)
         if kind in ("set", "expand", "collapse", "reach", "window"):
             done = self._work(kind, action)
             self._settle()
@@ -464,6 +467,21 @@ class Desktop:
             time.sleep(secs)
             return "waited"
         raise ValueError(f"the desktop can't {kind!r}")
+
+    def _clip(self, action: dict[str, Any]) -> str:
+        """Copy text for pasting with ctrl+v, or read what's on the clipboard (``safety`` asks you first)."""
+        from apex.computer import clipboard
+        board = self.clipboard or clipboard.default()
+        do = str(action.get("do", "read"))
+        if do == "write":
+            text = str(action.get("text", ""))
+            board.write(text)
+            return f"copied {len(text)} characters; paste them with ctrl+v"
+        if do == "read":
+            from apex import security
+            got = board.read()
+            return f"the clipboard holds: {security.redact(got)[:2000]}" if got else "the clipboard is empty"
+        raise ValueError("a clipboard step does read or write")
 
     def _live(self, action: dict[str, Any], *needs: str) -> Any:
         """The control a step names, for the steps only UI Automation can take. A label often has the
@@ -493,8 +511,11 @@ class Desktop:
             if do == "switch":
                 self.tree.ask("switch", str(action.get("name", "")))
                 return "switched window"
+            if do == "list":
+                titles = [str(t)[:80] for t in self.tree.ask("windows") or []]
+                return ("open windows: " + "; ".join(titles[:30])) if titles else "no windows are open"
             if do not in ("minimize", "maximize", "restore", "close"):
-                raise ValueError("a window step does switch, minimize, maximize, restore or close")
+                raise ValueError("a window step does list, switch, minimize, maximize, restore or close")
             self.tree.ask("window", do)
             return f"{do}d the window"
         if kind == "reach":

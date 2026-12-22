@@ -62,8 +62,10 @@ STEP_SYSTEM = {
         '{"action": "set", "ref": 5, "value": 40}   (a slider, a number box, or a drop-down list by its option)\n'
         '{"action": "expand", "ref": 6} | {"action": "collapse", "ref": 6}   (lists, menus, tree branches)\n'
         '{"action": "reach", "name": "Printers"}   (scrolls to something in this window you can\'t see yet)\n'
-        '{"action": "window", "do": "maximize"}   (or minimize, restore, close; or "switch" with the "name" of '
-        "an open window)\n"
+        '{"action": "window", "do": "maximize"}   (or minimize, restore, close; "list" to see the open windows; '
+        'or "switch" with the "name" of an open window)\n'
+        '{"action": "clipboard", "do": "write", "text": "..."}   (then ctrl+v pastes it) | '
+        '{"action": "clipboard", "do": "read"}   (asks the user first)\n'
         '{"action": "key", "key": "ctrl+l"} | {"action": "scroll", "dy": 600} | {"action": "wait", '
         '"seconds": 2}\n'
         '{"action": "ask", "question": "..."} | {"action": "done", "answer": "what you found or did"}\n'
@@ -377,12 +379,13 @@ def run(task: str, driver: Any, *, mode: str = "browser", model: str = "auto", s
             before = fingerprint(mode, snap)
             step = _do(n, action, kind, label, why, driver, note)
             state["errors"] = 0
-            if kind in _EFFECTFUL:
+            if kind in _EFFECTFUL and not (kind == "window" and action.get("do") == "list"):
                 check = (n, kind, before)
             history.append(f"{n}. {kind} [{action.get('ref', action.get('cell', action.get('name', '')))}] "
                            f"{label} -> {step.result}")
             effect = getattr(driver, "last_effect", None)
-            surprise = kind in _EFFECTFUL and effect is not None and not effect.changed
+            surprise = (kind in _EFFECTFUL and effect is not None and not effect.changed
+                        and action.get("do") != "list")
             if surprise:
                 history.append(f"   (step {n} changed nothing on the screen; looking again)")
             # another window may be in front now, and it needs your yes before anything happens in it
