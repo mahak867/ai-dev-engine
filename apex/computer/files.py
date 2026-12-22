@@ -59,8 +59,47 @@ _PLACES = ["downloads", "desktop", "documents", "pictures", "music", "videos", "
 
 
 # ── where things are ─────────────────────────────────────────────────────────
+# Windows' ids for the folders it can move (to OneDrive, another drive, a work account's OneDrive…).
+_FOLDER_IDS = {
+    "profile": "{5E6C858F-0E22-4760-9AFE-EA3317B67173}",
+    "downloads": "{374DE290-123F-4565-9164-39C4925E467B}",
+    "desktop": "{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}",
+    "documents": "{FDD39AD0-238F-46AF-ADB4-6C85480369C7}",
+    "pictures": "{33E28130-4E1E-4676-835A-98395C3BC3BB}",
+    "music": "{4BD8D571-6D19-48D3-BE97-422220080E43}",
+    "videos": "{18989B1D-99B5-455B-841C-AB7C74E4DDFC}",
+}
+
+
+def _shell_folder(low: str) -> Path | None:
+    """Where Windows itself says a known folder is, or None (not Windows, or the shell couldn't say)."""
+    if sys.platform != "win32" or low not in _FOLDER_IDS:
+        return None
+    try:
+        import ctypes
+        import uuid
+        from ctypes import wintypes
+
+        class _GUID(ctypes.Structure):
+            _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD),
+                        ("Data3", wintypes.WORD), ("Data4", ctypes.c_ubyte * 8)]
+
+        u = uuid.UUID(_FOLDER_IDS[low])
+        guid = _GUID(u.time_low, u.time_mid, u.time_hi_version, (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+        out = ctypes.c_wchar_p()
+        shell32 = ctypes.windll.shell32  # type: ignore[attr-defined]
+        if shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(out)) != 0:
+            return None
+        try:
+            return Path(out.value) if out.value else None
+        finally:
+            ctypes.windll.ole32.CoTaskMemFree(out)  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001 - the usual guess still works
+        return None
+
+
 def known_folder(name: str, home: Path | None = None) -> Path | None:
-    """Downloads, Desktop, Documents… on this computer (OneDrive's copies on Windows when those are used)."""
+    """Downloads, Desktop, Documents… on this computer, wherever Windows has moved them (OneDrive too)."""
     home = home or Path.home()
     low = name.strip().lower().rstrip("/\\")
     low = re.sub(r"^(?:my|the)\s+", "", low)
@@ -71,10 +110,24 @@ def known_folder(name: str, home: Path | None = None) -> Path | None:
     if low not in _PLACES:
         return None
     title = low.capitalize()
+    # Ask Windows first: it knows when Downloads lives in "OneDrive - Company" or on another drive.
+    # Only for the real home (tests and callers can pass another one), compared via the shell too.
+    real_home = _shell_folder("profile")
+    if real_home is not None and _same_path(real_home, home):
+        shell = _shell_folder(low)
+        if shell is not None and shell.is_dir():
+            return shell
     for cand in (home / "OneDrive" / title, home / title):
         if cand.is_dir():
             return cand
     return home / title
+
+
+def _same_path(a: Path, b: Path) -> bool:
+    try:
+        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+    except (OSError, ValueError):
+        return False
 
 
 def resolve(path: str, base: Path | None = None) -> Path:
