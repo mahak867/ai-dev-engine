@@ -94,6 +94,12 @@ def _screen_commands(out: Path, platform: str) -> list[list[str]]:
     if platform.startswith("win"):
         target = str(out).replace("'", "''")
         script = (
+            # Without this, a screen scaled to 125% or more is measured too small and the picture
+            # loses its right and bottom edges. It's the same call the mouse makes, so both count
+            # the same pixels.
+            "Add-Type -Namespace Apex -Name Dpi -MemberDefinition "
+            "'[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();';"
+            "[void][Apex.Dpi]::SetProcessDPIAware();"
             "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;"
             "$b=[System.Windows.Forms.SystemInformation]::VirtualScreen;"
             "$i=New-Object System.Drawing.Bitmap $b.Width,$b.Height;"

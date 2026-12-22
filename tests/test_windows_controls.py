@@ -93,6 +93,49 @@ def test_set_moves_a_slider_and_picks_from_a_list_by_its_control_not_its_label(m
                        ("ListItem", "Green", "select", "")]
 
 
+class Trackbar:
+    """The classic Windows slider, as it answers window messages."""
+    def __init__(self, low=0, high=10, modern=True, vertical=False, stuck=False):
+        self.low, self.high, self.modern, self.vertical, self.stuck = low, high, modern, vertical, stuck
+        self.pos, self.told = low, []
+
+    def __call__(self, msg, wparam=0, lparam=0):
+        if msg == "vertical":
+            return self.vertical
+        if msg == "scrolled":
+            self.told.append(wparam)
+        elif msg == uia.TBM_SETPOSNOTIFY and self.modern and not self.stuck:
+            self.pos = lparam
+            self.told.append(lparam)
+        elif msg == uia.TBM_SETPOS and not self.stuck:
+            self.pos = lparam
+        return {uia.TBM_GETPOS: self.pos, uia.TBM_GETMIN: self.low, uia.TBM_GETMAX: self.high}.get(msg)
+
+
+@pytest.mark.parametrize("modern", [True, False])
+def test_a_classic_slider_moves_and_its_app_is_told_once(modern):
+    bar = Trackbar(modern=modern)
+    uia.move_trackbar(bar, "7")
+    assert bar.pos == 7 and bar.told == [7]
+
+
+def test_a_vertical_winforms_slider_counts_from_the_bottom():
+    bar = Trackbar(low=-5, vertical=True)
+    uia.move_trackbar(bar, "7", winforms=True)
+    assert bar.pos == -2                        # WinForms reads this as 7
+    uia.move_trackbar(bar, "7")
+    assert bar.pos == 7                         # any other app gets the number as it is
+
+
+def test_a_classic_slider_that_cannot_be_set_says_so():
+    with pytest.raises(ValueError, match="outside 0-10"):
+        uia.move_trackbar(Trackbar(), "70")
+    with pytest.raises(LookupError, match="didn't move"):
+        uia.move_trackbar(Trackbar(stuck=True), "7")
+    with pytest.raises(LookupError, match="doesn't answer"):
+        uia.move_trackbar(lambda *a: None, "7")
+
+
 def test_expand_collapse_reach_scroll_and_custom_controls(make):
     d, did = make(row("TreeItem", "Branch", "expand"), row("List", "Rows", "scroll"), THREE[1])
     d.act({"action": "expand", "name": "Branch"})
