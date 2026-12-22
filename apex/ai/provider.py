@@ -21,7 +21,7 @@ from typing import Any
 
 import requests
 
-from apex import telemetry
+from apex import resilience, telemetry
 
 log = logging.getLogger("apex.provider")
 
@@ -534,7 +534,7 @@ class LLMProvider:
             try:
                 out = self._call(model, messages, max_tokens, stream=False)
             except Exception as e:
-                log.warning(f"[{model}] failed: {e}, trying next...")
+                resilience.note_fallback(model, e)   # one plain note; a model that timed out rests a minute
                 errors.append(f"{model}: {str(e)[:200]}")
                 if not isinstance(e, KeyError) and "not set" not in str(e) and "not running" not in str(e):
                     telemetry.record(model, 0, 0, time.time() - t0, ok=False)
@@ -571,7 +571,7 @@ class LLMProvider:
                 if sent:
                     raise
                 errors.append(f"{model}: {e}")
-                log.warning(f"[{model}] stream failed: {e}, trying next...")
+                resilience.note_fallback(model, e)
         raise RuntimeError("All providers exhausted — " + "; ".join(errors[-3:]))
 
     # ── Cascade resolution ─────────────────────────────────────────────────────
@@ -597,7 +597,8 @@ class LLMProvider:
             for m, info in MODELS.items():
                 if not info["free"]:
                     chain += [x for x in _paid_fallback(info["provider"], m) if x not in chain]
-        return chain
+        # Low on memory: the small offline model first. Just failed: tried last for a minute.
+        return resilience.route(chain, kind)
 
     # ── Internal dispatch ──────────────────────────────────────────────────────
     def _call(self, model: str, messages: list, max_tokens: int, stream: bool):
@@ -685,7 +686,6 @@ class LLMProvider:
                 out = self._openai_compat(
                     "https://api.groq.com/openai/v1/chat/completions",
                     key, model_id, messages, max_tokens, stream, switch_on_429=spare,
-                    retries=3 if spare else 5,
                 )
                 _groq_turn = (_groq_turn + i) % len(keys)
                 if not stream:
@@ -751,7 +751,8 @@ class LLMProvider:
             "model": model_id, "messages": to_ollama(messages), "stream": stream,
             "options": {"temperature": self.temperature, "num_predict": max_tokens},
             # Keep the model in memory between agents and tasks, rather than Ollama's five minutes.
-            "keep_alive": os.getenv("APEX_OLLAMA_KEEP_ALIVE", "30m"),
+            # Low on memory: unload it once it has answered (apex/resilience/memory.py).
+            "keep_alive": resilience.memory.ollama_keep_alive(os.getenv("APEX_OLLAMA_KEEP_ALIVE", "30m")),
         }
         try:
             r = self._session.post(f"{host}/api/chat", json=payload, stream=stream,
@@ -840,9 +841,11 @@ class LLMProvider:
 
     # ── OpenAI-compat helper ───────────────────────────────────────────────────
     def _openai_compat(self, url, key, model_id, messages, max_tokens, stream,
-                       extra_headers: dict | None = None, timeout: float = 180, retries: int = 3,
+                       extra_headers: dict | None = None, timeout: float = 180, retries: int | None = None,
                        switch_on_429: bool = False, extra_body: dict | None = None):
         import time as _time
+        # One try plus APEX_RETRIES (default 1) retries, then the cascade moves on (apex/resilience/retry.py).
+        retries = resilience.retry.attempts() if retries is None else retries
         headers = {"Authorization": f"Bearer {key}"}
         if extra_headers:
             headers.update(extra_headers)
@@ -862,9 +865,10 @@ class LLMProvider:
                     raise _RateLimited(model_id)
                 if r.status_code == 429 or r.status_code >= 500:
                     wait = _retry_after(r, attempt)
-                    log.warning(f"HTTP {r.status_code} from {model_id}, retry in {wait:g}s "
-                                f"({attempt+1}/{retries})")
-                    _time.sleep(wait)
+                    if attempt < retries - 1:          # no wait before giving up to the next model
+                        log.info(f"HTTP {r.status_code} from {model_id}, retry in {wait:g}s "
+                                 f"({attempt+1}/{retries})")
+                        _time.sleep(wait)
                     last_err = f"HTTP {r.status_code}"
                     attempt += 1
                     continue
@@ -905,7 +909,7 @@ class LLMProvider:
             except Exception as e:
                 last_err = str(e)
                 if attempt < retries - 1:
-                    _time.sleep(4 * (attempt + 1))
+                    _time.sleep(resilience.retry.backoff(attempt))   # jittered, so agents don't retry in step
                 attempt += 1
                 continue
         raise RuntimeError(f"{model_id} failed after {retries} attempts: {last_err}")
@@ -1001,6 +1005,7 @@ class LLMProvider:
             try:
                 data = self._post_tools(url, key, payload, headers, timeout)
             except Exception as e:                       # next model in the cascade
+                resilience.note_fallback(model, e)
                 errors.append(f"{model}: {str(e)[:200]}")
                 telemetry.record(model, 0, 0, time.time() - t0, ok=False)
                 continue
@@ -1025,7 +1030,8 @@ class LLMProvider:
         raise RuntimeError("no model here takes tool calls: " + "; ".join(errors[-4:]))
 
     def _post_tools(self, url: str, key: str, payload: dict, headers: dict, timeout: float,
-                    retries: int = 3) -> dict:
+                    retries: int | None = None) -> dict:
+        retries = resilience.retry.attempts() if retries is None else retries
         last = ""
         for attempt in range(retries):
             try:
@@ -1035,11 +1041,13 @@ class LLMProvider:
                 raise RuntimeError(f"not reachable: {e}") from None
             except requests.RequestException as e:
                 last = str(e)
-                time.sleep(2 * (attempt + 1))
+                if attempt < retries - 1:
+                    time.sleep(resilience.retry.backoff(attempt))
                 continue
             if r.status_code == 429 or r.status_code >= 500:
                 last = f"HTTP {r.status_code}"
-                time.sleep(_retry_after(r, attempt))
+                if attempt < retries - 1:
+                    time.sleep(_retry_after(r, attempt))
                 continue
             if r.status_code >= 400:
                 raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
