@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d0d12">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>APEX</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon.svg">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="top">
+  <span class="logo" aria-hidden="true">A</span>
+  <h1>APEX</h1>
+  <span id="net" class="net" hidden>Can't reach APEX</span>
+</header>
+
+<main>
+  <section id="pair" class="screen" hidden>
+    <h2>Pair this phone</h2>
+    <p class="muted">On the laptop, run <code>apex phone on</code> (or open the dashboard) and type the code it shows.</p>
+    <form id="pair-form" autocomplete="off">
+      <label>Code <input id="pair-code" inputmode="text" autocapitalize="characters" maxlength="12" placeholder="ABCD-EFGH" required></label>
+      <label>Name for this phone <input id="pair-name" maxlength="40" placeholder="My phone"></label>
+      <button type="submit" class="primary">Pair</button>
+    </form>
+    <p id="pair-error" class="error" role="alert"></p>
+  </section>
+
+  <section id="home" class="screen" hidden>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="jobs" class="tab on" aria-selected="true">Jobs</button>
+      <button role="tab" data-tab="brief" class="tab" aria-selected="false">Brief</button>
+    </nav>
+
+    <div id="tab-jobs">
+      <form id="task-form" class="card">
+        <textarea id="task" rows="3" maxlength="500" placeholder="Tell APEX what to do" required></textarea>
+        <div class="row">
+          <select id="mode" aria-label="Mode"><option value="">Auto</option></select>
+          <button type="submit" class="primary">Send</button>
+        </div>
+        <p id="task-error" class="error" role="alert"></p>
+      </form>
+      <ul id="jobs" class="jobs"></ul>
+      <p id="no-jobs" class="muted center">No jobs from this phone yet.</p>
+    </div>
+
+    <div id="tab-brief" hidden>
+      <div class="row end"><button id="brief-fresh" class="ghost">Make it again</button></div>
+      <div id="brief" class="card"></div>
+    </div>
+  </section>
+
+  <section id="job" class="screen" hidden>
+    <button id="back" class="ghost">&larr; Jobs</button>
+    <h2 id="job-title"></h2>
+    <p><span id="job-status" class="chip"></span></p>
+    <div id="question" class="card ask" hidden>
+      <p id="q-text"></p>
+      <div id="q-confirm" class="row">
+        <button id="q-yes" class="primary">Yes</button>
+        <button id="q-no" class="ghost">No</button>
+      </div>
+      <form id="q-ask" class="row" hidden>
+        <input id="q-input" maxlength="500" placeholder="Your answer">
+        <button type="submit" class="primary">Send</button>
+      </form>
+    </div>
+    <pre id="reply" class="card reply" hidden></pre>
+    <ol id="events" class="events"></ol>
+    <button id="stop" class="danger">Stop this job</button>
+  </section>
+</main>
+
+<footer class="foot"><button id="forget" class="link" hidden>Unpair this phone</button></footer>
+<script src="/app.js"></script>
+</body>
+</html>
