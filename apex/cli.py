@@ -1296,6 +1296,86 @@ def cmd_tools(args: argparse.Namespace):
         sys.exit(2)
 
 
+def cmd_connectors(args: argparse.Namespace):
+    from apex.tools import connect, mcp_client
+    if not args.name:
+        print("\n".join("  " + line for line in connect.describe().splitlines()))
+        return
+    try:
+        c = connect.CONNECTORS.get(args.name)
+        if c is None:
+            raise ValueError(f"No connector called {args.name}. See them all: apex connectors")
+        there = mcp_client.servers().get(c.name)
+        if there and there.url != c.url:
+            raise ValueError(f"You have an MCP server of your own called {c.name}. Remove it first: "
+                             f"apex tools remove {c.name}")
+        if args.off:
+            connect.forget(c.name)
+            mcp_client.remove(c.name)
+            print(f"  {c.name} is disconnected, and its sign-in is gone from this laptop.")
+            return
+        if os.environ.get("APEX_OFFLINE", "").strip() not in ("", "0"):
+            raise ValueError("APEX is offline. Go online to connect a service.")
+        if c.how == "token" or args.token:
+            print(f"  {c.help or 'Paste an access token for it.'}")
+            connect.use_token(c, _secret("Token"))
+        elif c.how != "open":
+            app = None
+            if c.how == "app" and (args.new_app or not connect.saved_app(c)):
+                print(f"  {c.name} needs an app of your own, made once. {c.help}")
+                print(f"  Give the app this redirect address: http://127.0.0.1:{connect.PORT}/callback")
+                app = _secret("Client ID", hidden=False), _secret("Client secret")
+            print("  Opening your browser to sign in. APEX waits here for up to five minutes.")
+            connect.sign_in(c, open_browser=_open_sign_in, app=app)
+        mcp_client.add_entry(c.name, connect.entry(c))
+        try:
+            found = mcp_client.list_tools(c.name, fresh=True)
+        except Exception as e:  # noqa: BLE001 - whatever stopped it, say so
+            print(f"  {red('Saved, but it did not answer:')} {mcp_client.why(e)}")
+            sys.exit(1)
+        asks = sum(not t["trusted"] for t in found)
+        print(f"  {green('Connected')} {c.name}: {len(found)} tools, {asks} of them ask you first.")
+        if c.how != "open":
+            print(f"  {muted('What it returns goes to the model that answers you, online or on this laptop.')}")
+    except (ValueError, OSError) as e:
+        print(f"  {red(str(e))}")
+        sys.exit(2)
+
+
+def _open_sign_in(url: str) -> None:
+    import webbrowser
+    if not webbrowser.open(url):
+        print(f"  Open this in your browser:\n  {url}")
+
+
+def _real_terminal() -> bool:
+    """Someone can type here. On Windows an empty input (NUL) also calls itself a terminal, and a
+    hidden prompt would then wait for ever."""
+    if not sys.stdin.isatty():
+        return False
+    if os.name != "nt":
+        return True
+    import ctypes
+    import msvcrt
+    try:
+        handle = msvcrt.get_osfhandle(sys.stdin.fileno())            # type: ignore[attr-defined,unused-ignore]
+    except (OSError, ValueError):
+        return False
+    kernel = ctypes.windll.kernel32                                  # type: ignore[attr-defined,unused-ignore]
+    return bool(kernel.GetConsoleMode(ctypes.c_void_p(handle), ctypes.byref(ctypes.c_ulong())))
+
+
+def _secret(what: str, hidden: bool = True) -> str:
+    """Typed in the terminal only: never a flag, so it isn't left in the shell's history."""
+    if not _real_terminal():
+        raise ValueError("Run this one in a terminal, so you can paste the key in.")
+    import getpass
+    got = (getpass.getpass(f"  {what} (hidden): ") if hidden else _read(f"  {what}: ")).strip()
+    if not got:
+        raise ValueError(f"No {what.lower()} given, so nothing was connected.")
+    return got
+
+
 def _tools_flags(args: argparse.Namespace) -> None:
     """``rest`` takes everything after the server's name, flags too (``apex tools add time --force``):
     take APEX's own flags back out of it, up to a ``--`` that starts a server's own command line."""
@@ -2164,6 +2244,13 @@ Examples:
     tl.add_argument("--force", action="store_true", help="For add from the catalogue: add it even if Node or uv is missing")
     tl.add_argument("--model", default="auto")
     tl.set_defaults(func=cmd_tools)
+
+    cn = sub.add_parser("connectors", help="Connect Gmail, Drive, Notion, GitHub and other services for the agents")
+    cn.add_argument("name", nargs="?", help="Which one (leave out to list them)")
+    cn.add_argument("--off", action="store_true", help="Disconnect it and forget the sign-in")
+    cn.add_argument("--token", action="store_true", help="Paste an access token instead of signing in")
+    cn.add_argument("--new-app", action="store_true", help="Type a new client id and secret for it")
+    cn.set_defaults(func=cmd_connectors)
 
     bg = sub.add_parser("bg", help="Background jobs: apex bg \"task\" | list | show ID | apply ID | cancel ID")
     bg.add_argument("words", nargs="*")

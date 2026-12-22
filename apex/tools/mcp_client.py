@@ -54,6 +54,7 @@ class Server:
     env: dict[str, str] = field(default_factory=dict)
     url: str = ""
     trust: list[str] = field(default_factory=list)
+    connector: str = ""               # signed in with ``apex connectors`` (apex/tools/connect.py)
     network: bool = False             # reaches the internet: left out when APEX is offline
 
     @property
@@ -96,7 +97,7 @@ def servers(*, usable: bool = False) -> dict[str, Server]:
         srv = Server(name, str(cfg.get("command") or ""), [str(a) for a in cfg.get("args") or []],
                      {str(k): str(v) for k, v in (cfg.get("env") or {}).items()},
                      str(cfg.get("url") or ""), [str(t) for t in cfg.get("trust") or []],
-                     bool(cfg.get("network")))
+                     str(cfg.get("connector") or ""), bool(cfg.get("network")))
         if usable and offline and not srv.offline_ok:
             continue
         out[name] = srv
@@ -150,7 +151,11 @@ async def _session(server: Server):
     from mcp import ClientSession
     if server.url:
         from mcp.client.streamable_http import streamablehttp_client
-        async with streamablehttp_client(server.url) as (read, write, _), ClientSession(read, write) as s:
+        headers = None
+        if server.connector:
+            from apex.tools import connect
+            headers = {"Authorization": f"Bearer {connect.bearer(server.connector, server.url)}"}
+        async with streamablehttp_client(server.url, headers=headers) as (read, write, _), ClientSession(read, write) as s:
             await s.initialize()
             yield s
     else:
@@ -170,6 +175,8 @@ def why(e: BaseException) -> str:
     while getattr(e, "exceptions", None):          # ExceptionGroup (3.11+, or the backport)
         e = e.exceptions[0]  # type: ignore[attr-defined]
     text = str(e).strip()
+    if "401 Unauthorized" in text:
+        text = "it wants you to sign in (see: apex connectors)"
     if isinstance(e, (EOFError, BrokenPipeError)) or "Connection closed" in text:
         text = "the server stopped as it started (its first start downloads it, which needs the internet)"
     return f"{type(e).__name__}: {text[:160]}" if text else type(e).__name__
@@ -231,7 +238,9 @@ def call(name: str, tool: str, args: dict[str, Any] | None = None, *,
         raise ValueError(f"No MCP server called {name}.")
     args = args or {}
     if not server.trusted(tool):
-        shown = json.dumps(args)[:300]
+        shown = json.dumps(args, ensure_ascii=False)      # what would be sent, in full while it's readable
+        if len(shown) > 1000:
+            shown = f"{shown[:1000]}… ({len(shown) - 1000} more characters)"
         if confirm is None or not confirm(f"Let APEX call {name}.{tool} with {shown}?"):
             return "Not called: you said no."
     return asyncio.run(_call(server, tool, args))

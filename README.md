@@ -124,6 +124,17 @@ apex bg "add tests for the CSV parser"                           # runs in the b
 apex bg list / apex bg show ID / apex bg apply ID
 ```
 
+**Connectors.** `apex connectors` lists services the agents can use, each through the service's own MCP server: Gmail, Google Drive and Calendar, GitHub, Notion, Linear, Jira and Confluence, Slack, Canva, Figma, Todoist, Dropbox, Zapier and more.
+
+```bash
+apex connectors                  # all of them, and which are on
+apex connectors notion           # sign in with your browser
+apex connectors gmail            # Google needs an OAuth client of your own, made once
+apex connectors notion --off     # disconnect and forget the sign-in
+```
+
+Tools named as reads (search, get, list) run without asking; sending, changing or deleting asks first, and payment services always ask. What a connector returns goes to the model that answers you. APEX never sees your password. On Windows the sign-in is encrypted for your account on that laptop, so a lost stick gives nothing away; elsewhere it stays in your home folder. Offline, connectors are left out.
+
 In research mode the Planner writes the searches, the Executor reads the pages (text only, nothing on this machine or a private network), the DocWriter answers with numbered sources, and the Reviewer sends back any claim without one. Search uses DuckDuckGo with no key, or Brave with `BRAVE_API_KEY`. MCP servers are listed in `mcp.json` on the stick, in Claude Desktop's format; a repo can't add one. A server gets only its own `env`, never your provider keys, and every tool call asks first unless the tool is on that server's `trust` list. The catalogue holds six of the official reference servers (filesystem, fetch, git, memory, sequential-thinking, time), started with `npx` (Node.js) or `uvx` (uv) as their READMEs say; `apex tools add` tells you if the one it needs is missing. Their read-only tools run without asking; writing a file, a commit or a memory, and fetching a page, ask first. Once servers are set up, a chat, `@agent` or `@team` message in the desk panel can use them too: when the message's words fit a tool, the Executor calls what it needs (asking on the panel before anything that writes) and the answer is written from the results. A message that fits no tool starts no server and costs no extra model call. Offline, only servers on this machine that don't reach the internet are used. Type `/tools` in the panel to see your servers, their tools and the catalogue. A background job at the `ask` level stops at the diff, so nothing is written while you're away. The same commands work inside `apex code` as `/research`, `/tools` and `/bg`.
 
 #### Agent Skills and the repository map
