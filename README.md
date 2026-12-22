@@ -124,6 +124,8 @@ apex bg "add tests for the CSV parser"                           # runs in the b
 apex bg list / apex bg show ID / apex bg apply ID
 ```
 
+**Network map.** `apex network` shows which programs on a Windows PC talk to which sites, and which ports listen beyond it. `--watch 60` reports connections as they open and close, `--map net.html` saves a picture. It only reads and needs no administrator rights. Places show as addresses; `--names` asks your DNS server what they are called, and nothing else is sent. The idea comes from [Skydive](https://github.com/skydive-project/skydive) (Linux, Apache-2.0); none of its code is used.
+
 **Connectors.** `apex connectors` lists services the agents can use, each through the service's own MCP server: Gmail, Google Drive and Calendar, GitHub, Notion, Linear, Jira and Confluence, Slack, Canva, Figma, Todoist, Dropbox, Zapier and more.
 
 ```bash
