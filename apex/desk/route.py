@@ -45,6 +45,7 @@ TOOLS: dict[str, tuple[list[str], str]] = {
     "/when": (["when"], "Automations that start on their own"),
     "/sessions": (["list"], "Past builds"),
     "/tools": (["tools", "list", "--detail"], "Your MCP servers and their tools, and the catalogue to add from"),
+    "/connectors": (["connectors"], "Services the agents can use: Gmail, Drive, Notion, GitHub and more"),
     "/skills": (["skills", "list"], "Agent Skills the agents use when a task fits"),
 }
 DASHBOARD = "/dashboard"
@@ -126,6 +127,8 @@ def plan(text: str, chosen: str | None = None, *, projects: Path | None = None) 
             return Plan("help", title="What the bar can do")
         if word in TOOLS:
             argv, title = TOOLS[word]
+            if word == "/connectors" and rest:            # /connectors notion, /connectors notion --off
+                return Plan("tool", [*argv, *rest.split()[:2]], f"Connector: {rest}")
             return Plan("tool", list(argv), title)
         if word == ONLINE:
             return Plan("tool", ["online", *rest.split()[:1]], "The online version's address")
