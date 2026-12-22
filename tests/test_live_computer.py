@@ -193,6 +193,7 @@ def test_set_of_marks_replaces_the_grid_when_there_is_something_to_box(tmp_path,
     dr.ellipse((200, 150, 300, 250), fill=(200, 60, 60))
     monkeypatch.setattr(vision, "capture_screen", lambda p, *a, **k: (img.save(p), p)[1])
     monkeypatch.setattr(desktop, "_window_title", lambda: "Paint")
+    monkeypatch.setattr(desktop, "_controls", lambda: [])               # not the real window in front
     d = make_desktop(tmp_path, uia_backend=False)                       # nothing to read: a canvas
     d.tree.backend = None
     snap = d.observe()
