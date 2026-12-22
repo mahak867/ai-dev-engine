@@ -27,7 +27,7 @@ log = logging.getLogger("apex.provider")
 
 # ── Model catalogue ────────────────────────────────────────────────────────────
 MODELS: dict[str, dict[str, Any]] = {
-    # Catalogue checked 21 Dec 2026 (docs/models.md). "free": usable with a free account/key;
+    # Catalogue checked 21 Dec 2026 (docs/MODEL_LINEUP.md). "free": usable with a free account/key;
     # "trial": free credit that runs out; "needs_credit": the provider gives no free use any more.
     # ── Qwen Cloud (DashScope intl) ───────────────────────────────────────────
     # Qwen4-Max: 1M context; 1M free tokens for 90 days, then $1.50 / $4.50 per M tokens.
