@@ -446,5 +446,14 @@ def test_dropped_paths():
     assert ac.dropped_paths("") == []
 
 
+def test_dropped_paths_are_split_the_way_tk_does():
+    tkinter = pytest.importorskip("tkinter")
+    split = tkinter.Tcl().tk.splitlist
+    assert ac.dropped_paths("{C:/My files/a b.py} C:/b.txt", split) == ["C:/My files/a b.py", "C:/b.txt"]
+    assert ac.dropped_paths(r"C:/odd\ \{name.txt C:/é.txt", split) == ["C:/odd {name.txt", "C:/é.txt"]
+    assert ac.dropped_paths("", split) == []
+    assert ac.dropped_paths("{C:/not closed", split) == ["{C:/not", "closed"]    # no proper list: by hand
+
+
 def test_ui_imports_without_a_display():
     assert hasattr(ui.Desk, "_ask_agents") and hasattr(ui.Desk, "_hand") and hasattr(ui.Desk, "_agent_menu")

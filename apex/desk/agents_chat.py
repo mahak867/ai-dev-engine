@@ -499,8 +499,16 @@ def dock_agent_at(x: float, y: float, width: float, dock_w: float) -> str:
     return ""
 
 
-def dropped_paths(data: str) -> list[str]:
-    """The files in a drop event's data: ``{C:/My files/a.py} C:/b.txt`` is two paths."""
+def dropped_paths(data: str, split: Callable[[str], Any] | None = None) -> list[str]:
+    """The files in a drop event's data: ``{C:/My files/a.py} C:/b.txt`` is two paths.
+
+    It is a Tcl list, so with ``split`` (Tk's own ``splitlist``) names holding braces come out right too.
+    """
+    if split is not None:
+        try:
+            return [str(p) for p in split(data or "") if str(p).strip()]
+        except Exception:  # noqa: BLE001 - not a proper list after all: read it by hand
+            pass
     out: list[str] = []
     for braced, plain in re.findall(r"\{([^}]*)\}|(\S+)", data or ""):
         item = (braced or plain).strip()

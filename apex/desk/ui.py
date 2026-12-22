@@ -941,7 +941,7 @@ class Desk:  # pragma: no cover - needs a display; the logic it calls is tested 
     def _drop(self, ev: Any) -> Any:
         x, y = ev.x_root - self.cv.winfo_rootx(), ev.y_root - self.cv.winfo_rooty()
         agent = ac.dock_agent_at(x, y, self._width(), DOCK_W)
-        paths = ac.dropped_paths(str(ev.data))
+        paths = ac.dropped_paths(str(ev.data), self.root.tk.splitlist)
         if not agent or not paths:
             self._expand()
             self._say_apex("Drop the file right on one of the agents.", "muted")

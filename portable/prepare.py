@@ -142,6 +142,7 @@ def platform_extras(plat: str) -> list[str]:
     # isn't on the stick: with onnxruntime and pandas it is ~60 MB per platform, and APEX's own
     # reader already reads Word, Excel and PowerPoint offline.
     computer.append("send2trash>=1.8,<3")
+    computer.append("tkinterdnd2>=0.4,<1")       # files dropped on an agent in the dock (3 MB)
     computer.append("mcp>=1.13,<2")              # connectors and other MCP servers (apex connectors, apex tools)
     tray = ["pystray>=0.19,<0.20"]       # the APEX icon by the clock (not on macOS: Tk owns the main thread)
     if plat.startswith("win"):
