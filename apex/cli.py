@@ -1540,7 +1540,7 @@ def _skills_change(args: argparse.Namespace, words: list[str], root: Path) -> No
                     if not (args.yes or _yes(f"{verb} skill {staged.skill.name} into {skills.personal_dir()}?")):
                         print("  Skipped.")
                         continue
-                    install.install(staged)
+                    install.install(staged, confirm=_yes)
                     added += 1
                 finally:
                     staged.cleanup()
