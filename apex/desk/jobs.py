@@ -99,6 +99,37 @@ def result_lines(lines: list[str], limit: int = 40) -> list[str]:
     return out[-limit:]
 
 
+_FRAME = re.compile(r'^\s+File ".*", line \d+')
+_LOG = re.compile(r"^(?:DEBUG|INFO|WARNING|ERROR|CRITICAL):[\w.]+:")      # a logging line, not the error
+_ERROR = re.compile(r"^(?:[A-Za-z_][\w.]*)?(?:Error|Exception|Interrupt|Exit)\b[^:]*:\s*\S")
+
+
+def traceback_line(line: str) -> bool:
+    """A line of a Python traceback (the header, a frame, or the code under a frame): noise in the panel."""
+    s = _ANSI.sub("", line).rstrip()
+    return s.startswith("Traceback (most recent call last)") or bool(_FRAME.match(s)) or \
+        (s.startswith("    ") and bool(s.strip())) or (bool(s.strip()) and set(s.strip()) <= set("^~"))
+
+
+def failure(lines: list[str], limit: int = 12) -> str:
+    """What a command that crashed said, without the Python traceback: the error itself and anything
+    printed after it (the provider's "What each model said" lines), or "" when there was no traceback.
+
+    A run with no model used to put a whole traceback, frame by frame, into the chat and the activity
+    column; people only need the last line (and the hint that comes with it)."""
+    clean = [_ANSI.sub("", raw).rstrip() for raw in lines if not raw.startswith(ASK_MARK)]
+    starts = [i for i, line in enumerate(clean) if line.startswith("Traceback (most recent call last)")]
+    if not starts:
+        return ""
+    tail = [line for line in clean[starts[-1]:] if not traceback_line(line)]
+    err = next((i for i, line in enumerate(tail) if _ERROR.match(line.strip())), None)
+    keep = tail[err:] if err is not None else tail[-limit:]
+    # flush left, so the panel wraps them as text instead of cutting off an indented line at the edge
+    keep = [line.strip() for line in keep if line.strip() and not set(line.strip()) <= set("─-═= ")
+            and not _LOG.match(line.strip())]
+    return "\n".join(keep[-limit:])
+
+
 def tool_output(lines: list[str], limit: int = 8000) -> str:
     """A slash command's whole output (/tools, /log, ...) as one block, its columns kept: unlike
     :func:`result_lines`, nothing is taken for an agent's progress line ("memory  A knowledge graph"
@@ -117,6 +148,8 @@ class Job:
         self.events: queue.Queue[Event] = queue.Queue()
         self.lines: list[str] = []
         self.waiting = False
+        self.stopped = False          # Stop (or a note that starts it again) ended it, not a failure
+        self.restarting = False       # stopped to start again with a note: its end says nothing
         full = dict(os.environ if env is None else env)
         full.update({"APEX_DESK": "1", "NO_COLOR": "1", "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"})
         flags = 0x08000000 if sys.platform.startswith("win") else 0     # no console window on Windows
@@ -155,6 +188,7 @@ class Job:
     def stop(self) -> None:
         if not self.running:
             return
+        self.stopped = True
         self.proc.terminate()
         try:
             self.proc.wait(timeout=5)

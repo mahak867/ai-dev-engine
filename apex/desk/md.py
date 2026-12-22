@@ -21,7 +21,9 @@ Sokolovsky) and Impeccable (Apache-2.0, Paul Bakaus); no text or tokens are copi
 """
 from __future__ import annotations
 
+import math
 import re
+import textwrap
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -322,7 +324,12 @@ def runs(blocks: Sequence[Block], *, streaming: bool = False) -> list[Run]:
             spans(b.text, ("md_quote",))
             out.append(Run("text", "\n", ("md_quote",)))
         elif b.kind == "pre":
-            out.append(Run("text", b.text + "\n", ("md_pre",)))
+            if max((len(x) for x in b.text.splitlines()), default=0) > WIDE_TABLE:
+                # too wide for the chat column: it was cut off at the right edge (no wrap, no scrollbar),
+                # so it gets a block that scrolls sideways, like a wide table
+                out.append(Run("code", textwrap.dedent(b.text), lang="text"))
+            else:
+                out.append(Run("text", b.text + "\n", ("md_pre",)))
         elif b.kind == "rule":
             out.append(Run("text", "\n", ("md_rule",)))
         else:
@@ -564,6 +571,21 @@ class Stream:  # pragma: no cover - needs a display
         self.update(final=True)
 
 
+def drawn_line_height(text: Any, lines: int, fallback: int) -> int:
+    """How tall a line of ``text`` (a Tk ``Text`` holding ``lines`` lines) is really drawn, in pixels.
+
+    The font's ``linespace`` can be short of what ``Text`` draws (15 against 17 px for DejaVu Sans Mono
+    under Xft, and fonts differ on Windows too), which cut off the last line of every code block. So
+    ask the widget to lay the lines out and count their pixels; the font's figure is only a fallback.
+    """
+    try:
+        got = text.count("1.0", "end", "update", "ypixels")
+        px = int(got[0] if isinstance(got, tuple) else got or 0)
+    except Exception:  # noqa: BLE001 - an old Tk without ``count -update``: the font's own figure
+        return fallback
+    return max(fallback, math.ceil(px / max(1, lines))) if px > 0 else fallback
+
+
 class CodeBlock:  # pragma: no cover - needs a display
     """A fenced code block inside the chat: language on the left, Copy on the right, mono body that
     scrolls sideways (and down past ``MAX_CODE_LINES``) instead of wrapping."""
@@ -608,7 +630,7 @@ class CodeBlock:  # pragma: no cover - needs a display
                 w.bind("<Button-5>", view.wheel)
         b.bind("<Shift-MouseWheel>", lambda e: (b.xview_scroll(int(-e.delta / 40) or -1, "units"), "break")[1])
         import tkinter.font as tkfont
-        self.line_h = tkfont.Font(root=parent, font=view.f_mono).metrics("linespace")
+        self.line_h = drawn_line_height(b, lines, tkfont.Font(root=parent, font=view.f_mono).metrics("linespace"))
         self._reset: Any = None
         self.set_width(self.width)
 
