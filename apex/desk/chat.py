@@ -34,6 +34,7 @@ class Chat:
         self.model = model
         self.tools = tools                       # MCP tools for each turn, when servers are set up
         self.history: list[dict[str, str]] = []
+        self.chat_id: str | None = None          # where this chat is kept, so `apex find` can reopen it
         self.out: queue.Queue[Piece] = queue.Queue()
         self.notes: queue.Queue[str] = queue.Queue()     # what the tools did, for the activity column
         self.busy = False
@@ -72,11 +73,17 @@ class Chat:
         finally:
             if reply.strip():
                 self.history += [{"role": "user", "content": text}, {"role": "assistant", "content": reply}]
+                try:
+                    from apex.everyday import chats
+                    self.chat_id = chats.save(self.history, self.chat_id)
+                except Exception:  # noqa: BLE001 - keeping history never breaks the chat
+                    pass
             self.busy = False
             self.out.put(Piece("done", reply))
 
     def clear(self) -> None:
         self.history.clear()
+        self.chat_id = None
 
 
 def code_spans(text: str) -> list[tuple[int, int]]:

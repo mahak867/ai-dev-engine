@@ -3,7 +3,7 @@
 ``apex voice listen`` runs a small loop in the terminal (and shows a dot on the APEX tray icon
 when it can):
 
-1. Hold the hotkey (Ctrl+Alt+Space unless you pick another with ``--hotkey`` or
+1. Hold the hotkey (Ctrl+Alt+V unless you pick another with ``--hotkey`` or
    ``APEX_VOICE_HOTKEY``) and talk. The default microphone records while the keys are down.
 2. On release, ``apex.voice`` turns the speech into text: Groq Whisper online, the whisper.cpp
    server on this laptop offline. In offline mode the audio never leaves the laptop.
@@ -42,7 +42,7 @@ from typing import Any
 
 from apex import voice
 
-DEFAULT_HOTKEY = "ctrl+alt+space"
+DEFAULT_HOTKEY = "ctrl+alt+v"  # Ctrl+Alt+Space belongs to the quick bar
 DEFAULT_WAKE_PHRASE = "hey apex"
 RATE = 16000
 BLOCK_MS = 30
@@ -913,7 +913,7 @@ def cmd_voice(args: argparse.Namespace) -> None:
     if getattr(args, "voice_cmd", None) == "listen":
         cmd_listen(args)
         return
-    print("  apex voice listen [--wake] [--hotkey ctrl+alt+space]   talk to APEX with a hotkey")
+    print("  apex voice listen [--wake] [--hotkey ctrl+alt+v]   talk to APEX with a hotkey")
     print("  apex transcribe FILE                                   turn a recording into text")
 
 

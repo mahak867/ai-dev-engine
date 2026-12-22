@@ -125,6 +125,9 @@ MCP_TOOLS: list[dict[str, Any]] = [
     },
 ]
 
+from apex.everyday.finder import AGENT_TOOLS as _EVERYDAY_TOOLS  # noqa: E402  find_anything, clipboard_history
+
+MCP_TOOLS += _EVERYDAY_TOOLS
 TOOLS_BY_NAME = {t["name"]: t for t in MCP_TOOLS}
 MAX_TOOL_INPUT_CHARS = int(os.environ.get("APEX_MAX_TOOL_INPUT_CHARS", "20000"))
 _JSON_TYPES: dict[str, Any] = {"string": str, "object": dict, "array": list, "number": (int, float), "boolean": bool}
@@ -201,6 +204,9 @@ class MCPToolExecutor:
         if err:
             return {"error": err, "tool": tool_name, "available": list(TOOLS_BY_NAME)}
         log.info(f"MCP tool call: {tool_name}({list(inputs.keys())})")
+        if tool_name in ("find_anything", "clipboard_history"):
+            from apex.everyday.finder import call_tool
+            return {"tool": tool_name, "result": call_tool(tool_name, inputs)}
 
         try:
 
