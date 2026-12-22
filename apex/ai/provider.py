@@ -303,7 +303,11 @@ def local_available(base: str | None = None, ttl: float = 10.0) -> bool:
     if hit and now - hit[0] < ttl:
         return hit[1]
     try:
-        ok = requests.get(f"{base}/models", timeout=1.5).ok
+        # A big model on a full laptop can take seconds to answer even this. The launcher's own
+        # server (APEX_LOCAL_URL) is known to be there, so give it time to pick up.
+        ok = requests.get(f"{base}/models", timeout=(10 if os.getenv("APEX_LOCAL_URL") else 1.5, 3)).ok
+    except requests.ReadTimeout:
+        ok = True                       # it picked up but is busy: slow is not missing
     except requests.RequestException:
         ok = False
     _local_probe[base] = (now, ok)
