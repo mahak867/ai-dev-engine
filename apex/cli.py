@@ -27,6 +27,8 @@ def _c(code: str, text: str) -> str:
         return text  # plain on old Windows terminals
     return f"\033[{code}m{text}\033[0m"
 
+_RUNNER_NAME = {"npx": "Node.js", "uvx": "uv", "dsh": "DeepSeek Harness (dsh)"}
+
 def amber(t):   return _c("38;5;214", t)
 def teal(t):    return _c("38;5;43",  t)
 def red(t):     return _c("38;5;196", t)
@@ -412,6 +414,10 @@ def cmd_read(args: argparse.Namespace):
         sys.exit(2)
     print()
     print(out.answer)
+    if target.is_dir() and out.files:
+        # Say which files the answer came from, whatever the model wrote.
+        names = [Path(f).name for f in out.files]
+        print("\n  " + dim(f"Read ({len(names)}): " + ", ".join(names[:12]) + (" …" if len(names) > 12 else "")))
     if out.skipped:
         print("\n  " + dim(f"Not read ({len(out.skipped)}): " + "; ".join(out.skipped[:6]) +
                            (" …" if len(out.skipped) > 6 else "")))
@@ -465,6 +471,11 @@ def cmd_solve(args: argparse.Namespace):
             print("    " + line)
     print(f"  {muted('Saved to ' + str(sol.folder))}")
     sys.exit(0 if last.ok is not False else 1)
+
+
+def cmd_photo(args: argparse.Namespace):
+    from apex.media.photo_cli import run as photo_run
+    photo_run(args, ask=_yes)
 
 
 def cmd_pictures(args: argparse.Namespace):
@@ -1247,7 +1258,7 @@ def cmd_tools(args: argparse.Namespace):
             print(f"  {bold('Reference MCP servers')} {muted('(github.com/modelcontextprotocol/servers, MIT)')}")
             for r in mcp_catalogue.rows():
                 state = green("added") if r["name"] in have else \
-                    (muted("ready") if r["ready"] else red(f"needs {'Node.js' if r['runner'] == 'npx' else 'uv'}"))
+                    (muted("ready") if r["ready"] else red(f"needs {_RUNNER_NAME.get(r['runner'], r['runner'])}"))
                 need = f" <{r['needs']}>" if r["needs"] else ""
                 net = muted(" (internet)") if r["network"] else ""
                 print(f"  {bold(r['name']):<30} {state}  {r['what']}{net}")
@@ -1270,7 +1281,7 @@ def cmd_tools(args: argparse.Namespace):
                     print(f"  {muted('Every tool call asks you first.')}")
                 if entry.network:
                     print(f"  {muted('It reaches the internet, so it is left out while APEX is offline.')}")
-                if not entry.network:
+                if not entry.network and entry.runner in ("npx", "uvx"):
                     print(f"  {muted('The first start downloads it with ' + entry.runner + '; after that it works offline.')}")
                 if missing:
                     print(f"  {red(missing)}")
@@ -2111,6 +2122,9 @@ Examples:
     pc.add_argument("--limit", type=int, default=15, help="groups and pictures to list (default 15)")
     pc.add_argument("--model", default="auto")
     pc.set_defaults(func=cmd_pictures)
+    # apex photo ...: layered photo editing (apex/media/photo_cli.py)
+    from apex.media.photo_cli import add_parser as _photo_parser
+    _photo_parser(sub).set_defaults(func=cmd_photo)
     rd = sub.add_parser("read", help="Ask about any file or folder: documents, PDFs, sheets, slides, code, pictures")
     rd.add_argument("path")
     rd.add_argument("question", nargs="*", help="what you want to know (default: what it is and what it says)")

@@ -1,7 +1,8 @@
 """A short list of MCP servers worth adding, so ``apex tools add <name>`` needs no command line.
 
-Data only: every entry is one of the reference servers in github.com/modelcontextprotocol/servers
-(MIT), started the way its README says. APEX doesn't ship or copy them: ``npx`` (Node.js) or ``uvx``
+Data only: the entries are the reference servers in github.com/modelcontextprotocol/servers
+(MIT), started the way their READMEs say, plus DeepSeek Harness's computer-use server, started the
+way DeepSeek's computer-use guide says. APEX doesn't ship or copy them: ``npx`` (Node.js) or ``uvx``
 (uv) downloads the server the first time it starts, then runs it from their cache.
 
 ``trust`` lists the tools that only read, which run without asking; everything else (writing a
@@ -20,7 +21,7 @@ from typing import Any
 class Entry:
     name: str
     what: str
-    runner: str                     # npx | uvx
+    runner: str                     # npx | uvx | dsh (an app you install yourself)
     package: str
     needs: str = ""                 # folder | repo: the argument the user must give
     network: bool = False           # the server itself reaches the internet
@@ -49,12 +50,21 @@ CATALOGUE: dict[str, Entry] = {e.name: e for e in (
           trust=("sequentialthinking",), readme=f"{REPO}/sequentialthinking"),
     Entry("time", "The current time and time-zone conversions",
           "uvx", "mcp-server-time", trust=("get_current_time", "convert_time", "get_time_ago"), readme=f"{REPO}/time"),
+    # DeepSeek Harness's own Computer Use server (Windows 11 x64 / macOS 14+). Not downloaded by
+    # APEX: you install the DeepSeek Harness app and its dsh command. DSH asks before it touches each
+    # app (DSH_CUA_CONSENT=elicit), and APEX asks before every action too (no trusted tools).
+    Entry("deepseek-computer", "DeepSeek's computer-use server: sees and drives your screen (each app asks first)",
+          "dsh", "--profile cua-mcp", env={"DSH_CUA_CONSENT": "elicit"},
+          readme="https://api-docs.deepseek.com/guides/computer_use/"),
 )}
 
 INSTALL_HINT = {
     "npx": "Node.js isn't installed (no npx). Get the LTS from https://nodejs.org, then run this again.",
     "uvx": "uv isn't installed (no uvx). Install it: pip install uv (or see https://docs.astral.sh/uv/), "
            "then run this again.",
+    "dsh": "The dsh command isn't installed. Get DeepSeek Harness from https://www.deepseek.com/en/harness "
+           "(Windows 11 or macOS 14+), open it, choose Manage dsh Command... > Install, check with "
+           "dsh --version, then run this again.",
 }
 
 
@@ -68,7 +78,12 @@ def build(name: str, target: str = "") -> dict[str, Any]:
     entry = CATALOGUE.get(name)
     if entry is None:
         raise ValueError(f"{name} isn't in the catalogue. See: apex tools catalogue")
-    args = ["-y", entry.package] if entry.runner == "npx" else [entry.package]
+    if entry.runner == "npx":
+        args = ["-y", entry.package]
+    elif entry.runner == "dsh":
+        args = entry.package.split()
+    else:
+        args = [entry.package]
     env = dict(entry.env)
     if entry.needs:
         if not target:
@@ -88,7 +103,10 @@ def build(name: str, target: str = "") -> dict[str, Any]:
     if name == "memory":
         from apex.memory.store import default_memory_dir
         env["MEMORY_FILE_PATH"] = str(Path(default_memory_dir()).expanduser().parent / "mcp-memory.jsonl")
-    cfg: dict[str, Any] = {"command": entry.runner, "args": args}
+    command = entry.runner
+    if entry.runner == "dsh" and os.name == "nt":
+        command, args = "cmd", ["/c", "dsh", *args]     # dsh is a .cmd shim on Windows (DeepSeek's docs)
+    cfg: dict[str, Any] = {"command": command, "args": args}
     if env:
         cfg["env"] = env
     if entry.trust:

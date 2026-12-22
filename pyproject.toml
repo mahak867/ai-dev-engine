@@ -87,6 +87,16 @@ dev = [
     "pytest-cov>=5.0",
     "mypy>=1.10",
 ]
+# Layered photo editing (`apex photo ...`, docs/photo-editing.md). Each is optional: without OpenCV
+# masks and fills fall back to Pillow, without psd-tools there is no PSD export, without rembg the
+# subject cut-out uses OpenCV GrabCut.
+photo-pro = [
+    "pillow>=10.0",
+    "numpy>=1.24",
+    "opencv-python-headless>=4.8",   # Apache-2.0: GrabCut, inpaint, morphology
+    "psd-tools>=1.9,<2",             # MIT: PSD export and read-back
+    "rembg>=2.0.60",                 # MIT: subject masks (APEX asks for birefnet-general, MIT weights)
+]
 
 [tool.setuptools.packages.find]
 where = ["."]

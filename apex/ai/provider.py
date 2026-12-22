@@ -70,6 +70,14 @@ MODELS: dict[str, dict[str, Any]] = {
     "ollama/qwen4":               {"provider": "ollama", "ctx": 262_144, "free": True},
     "ollama/gpt-oss":             {"provider": "ollama", "ctx": 131_072, "free": True},
     "ollama/gemma4":              {"provider": "ollama", "ctx": 131_072, "free": True},
+    # ── DeepSeek V4.1-Flash-1214 (Dec 14, 2026): open weights (MIT, ~763B MoE, far beyond a
+    # laptop), text + images in, 1M context, OSWorld 83.3. Paid but cheap ($0.15-0.30 in,
+    # $0.60-1.20 out per 1M tokens). First for screen control when DEEPSEEK_API_KEY is set.
+    # Source: api-docs.deepseek.com/news/news261214 and /guides/computer_use/.
+    "deepseek/deepseek-flash":    {"provider": "deepseek", "ctx": 1_000_000, "free": False, "vision": True,
+                                   "id": "deepseek-flash"},
+    "or/deepseek/deepseek-v4.1-flash-1214": {"provider": "openrouter", "ctx": 1_000_000, "free": False,
+                                             "vision": True},
     # ── OPTIONAL paid (only used if key is set) ───────────────────────────────
     "together/llama-3.3-70b":     {"provider": "together",   "ctx": 128_000, "free": False},
     "together/deepseek-r1":       {"provider": "together",   "ctx": 163_840, "free": False},
@@ -199,6 +207,13 @@ VISION_CASCADE = [
     "or/nvidia/nemotron-3.5-super-vl:free",
     "gemini/gemini-3.8-flash",
 ]
+# Screen control (apex computer, live co-pilot, tutor): the strongest computer-use model you
+# have a key for, then the free vision models. Offline it is the stick's model with its vision file.
+COMPUTER_CASCADE = [
+    "deepseek/deepseek-flash",
+    "or/deepseek/deepseek-v4.1-flash-1214",
+    *VISION_CASCADE,
+]
 
 
 def has_images(messages: list[dict]) -> bool:
@@ -252,6 +267,7 @@ def to_ollama(messages: list[dict]) -> list[dict]:
 LOCAL_MODEL = "local/auto"
 HF_ROUTER_URL = "https://router.huggingface.co/v1/chat/completions"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+DEEPSEEK_URL = "https://api.deepseek.com/chat/completions"
 DEFAULT_LOCAL_URL = "http://127.0.0.1:8678/v1"
 _local_probe: dict[str, tuple[float, bool]] = {}
 
@@ -366,13 +382,14 @@ PROVIDER_KEYS: dict[str, str] = {
     "qwen": "QWEN_API_KEY", "groq": "GROQ_API_KEY", "hf": "HF_TOKEN",
     "openrouter": "OPENROUTER_API_KEY", "or": "OPENROUTER_API_KEY",
     "together": "TOGETHER_API_KEY", "mistral": "MISTRAL_API_KEY", "openai": "OPENAI_API_KEY",
-    "gemini": "GEMINI_API_KEY",
+    "gemini": "GEMINI_API_KEY", "deepseek": "DEEPSEEK_API_KEY",
 }
 # Model-id prefixes that route to a provider even when the exact model is not in
 # MODELS — so any Ollama tag, Groq/HF/OpenRouter model id or GGUF name works.
 PREFIX_PROVIDERS: dict[str, str] = {
     "ollama": "ollama", "local": "local", "groq": "groq", "hf": "hf", "qwen": "qwen",
     "or": "openrouter", "together": "together", "mistral": "mistral", "gemini": "gemini",
+    "deepseek": "deepseek",
 }
 
 
@@ -382,6 +399,7 @@ def _paid_fallback(provider: str, model_key: str) -> list[str]:
         "openrouter": "OPENROUTER_API_KEY",
         "together":   "TOGETHER_API_KEY",
         "mistral":    "MISTRAL_API_KEY",
+        "deepseek":   "DEEPSEEK_API_KEY",
     }
     env_key = key_map.get(provider, "")
     if env_key and env_keys(env_key):
@@ -564,7 +582,7 @@ class LLMProvider:
         from apex.ai import router
         kind = router.ALIASES.get(self.model) or (self.model if self.model in router.KINDS else "")
         # A picture in the chat sends any routed request to a model that can read it.
-        if kind and messages and has_images(messages):
+        if kind and kind != "computer" and messages and has_images(messages):
             kind = "vision"
         if not kind:
             if offline_mode() and not self.model.startswith(("ollama/", "local/")):
@@ -602,6 +620,7 @@ class LLMProvider:
             "openrouter": self._openrouter,
             "together":   self._together,
             "mistral":    self._mistral,
+            "deepseek":   self._deepseek,
             "gemini":     self._gemini,
             "fake":       self._fake,
         }[provider](model, messages, max_tokens, stream)
@@ -791,6 +810,14 @@ class LLMProvider:
             "https://api.mistral.ai/v1/chat/completions",
             key, model_id, messages, max_tokens, stream,
         )
+
+    # ── DeepSeek (OpenAI-compatible chat completions) ──────────────────────────
+    def _deepseek(self, model, messages, max_tokens, stream):
+        key = _key("DEEPSEEK_API_KEY")
+        if not key:
+            raise RuntimeError("DEEPSEEK_API_KEY not set — key at platform.deepseek.com")
+        model_id = MODELS.get(model, {}).get("id") or model.split("/", 1)[1]
+        return self._openai_compat(DEEPSEEK_URL, key, model_id, messages, max_tokens, stream)
 
     # ── Google AI Studio (Gemini's OpenAI-compatible endpoint) ─────────────────
     def _gemini(self, model, messages, max_tokens, stream):

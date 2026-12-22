@@ -368,7 +368,11 @@ def wait_http(url: str, timeout: float, proc: subprocess.Popen | None = None) ->
 # at once without loading one.
 MODEL_COMMANDS = {"generate", "edit", "audit", "ask", "look", "explain", "review", "commit-msg",
                   "fix-tests", "write-tests", "document", "job", "code", "research", "browse",
-                  "computer", "bg", "eval", "git", "profile"}
+                  "computer", "bg", "eval", "git", "profile",
+                  # Answered by a model too: reading files, solving, the agent loop, screen co-pilot,
+                  # describing pictures and the plain-words editors.
+                  "read", "solve", "agent", "live", "tutor", "pictures", "make", "media-edit", "video",
+                  "photo"}
 
 
 def needs_model(apex_args: list[str]) -> bool:
