@@ -1442,19 +1442,24 @@ def cmd_notes(args: argparse.Namespace):
 
 
 def cmd_skills(args: argparse.Namespace):
-    """Agent Skills (SKILL.md folders): list, show, match, add, remove, run."""
+    """Agent Skills (SKILL.md folders): list, show, match, add, remove, run, catalogue, import, use."""
     from apex import skills
     root = Path(args.repo).resolve()
     words = list(args.text or [])
-    if args.action in ("add", "remove", "run"):
+    if args.action in ("add", "remove", "run", "import"):
         return _skills_change(args, words, root)
+    if args.action == "catalogue":
+        return _skills_catalogue(args)
+    if args.action == "use":
+        return _skills_use(args, words, root)
     found = skills.discover(root)
     if args.action == "list":
         for s in found.values():
             extra = f", {len(s.files)} file(s)" if s.files else ""
+            extra += "" if s.model_invocable else ", /name only"
             print(f"  {bold(s.name):<28} {muted(s.source + ', for ' + ', '.join(s.agents) + extra)}")
             print(f"      {s.description[:110]}")
-        print(f"  {muted('Add one: apex skills add https://github.com/<owner>/<repo>/tree/<branch>/<folder>  (or a folder)')}")
+        print(f"  {muted('Add one: apex skills add <name from apex skills catalogue | github link | folder>')}")
         print(f"  {muted('Yours live in ' + str(skills.personal_dir()) + '; a repo can add its own in .apex/skills')}")
     elif args.action == "show":
         one = found.get(words[0] if words else "")
@@ -1468,12 +1473,24 @@ def cmd_skills(args: argparse.Namespace):
                 print(f"  {red(str(e))}")
                 sys.exit(2)
             return
-        print(f"  {bold(one.name)} ({one.source}) {muted(str(one.path))}\n  {one.description}\n")
+        print(f"  {bold(one.name)} ({one.source}) {muted(str(one.path))}\n  {one.description}")
+        side = one.sidecar()
+        lic = side.get("licence") or one.licence
+        if lic:
+            print(f"  {muted('Licence: ' + lic)}")
+        if side.get("credit"):
+            print(f"  {muted('Credit: ' + side['credit'])}")
+        if one.allowed_tools:
+            print(f"  {muted('allowed-tools: ' + ' '.join(one.allowed_tools) + ' (APEX still asks before running anything)')}")
+        for w in one.warnings:
+            print(f"  {muted('Note: ' + w)}")
+        print()
         print(one.body)
         if one.files:
-            print(f"\n  {muted('Files, read when its instructions name them: ' + ', '.join(one.files))}")
+            shown = ", ".join(one.files[:40]) + (f", and {len(one.files) - 40} more" if len(one.files) > 40 else "")
+            print(f"\n  {muted('Files, read on demand: ' + shown)}")
         if one.scripts:
-            print(f"  {muted('Scripts run only when you run one: apex skills run ' + one.name + ' <script>')}")
+            print(f"  {muted('Scripts run only with your yes: apex skills run ' + one.name + ' <script>')}")
     else:
         task = " ".join(words)
         picked = skills.for_agents(task, root)
@@ -1503,6 +1520,25 @@ def _skills_change(args: argparse.Namespace, words: list[str], root: Path) -> No
             finally:
                 staged.cleanup()
             print(f"  {green('Added')} {staged.skill.name} to {where}. The agents use it when a task fits its description.")
+        elif args.action == "import":
+            folders = install.importable(words[0] if words else None)
+            if not folders:
+                print(f"  No skills in {words[0] if words else skills.claude_dir()}.")
+                return
+            added = 0
+            for folder in folders:
+                staged = install.stage(str(folder))
+                try:
+                    print("\n".join("  " + line for line in install.preview(staged, lines=8).splitlines()))
+                    verb = "Replace your" if staged.replaces else "Import"
+                    if not (args.yes or _yes(f"{verb} skill {staged.skill.name} into {skills.personal_dir()}?")):
+                        print("  Skipped.")
+                        continue
+                    install.install(staged)
+                    added += 1
+                finally:
+                    staged.cleanup()
+            print(f"  {green('Imported')} {added} skill(s) into {skills.personal_dir()}.")
         elif args.action == "remove":
             name = words[0] if words else ""
             if not name:
@@ -1528,6 +1564,50 @@ def _skills_change(args: argparse.Namespace, words: list[str], root: Path) -> No
     except (ValueError, OSError) as e:
         print(f"  {red(str(e))}")
         sys.exit(2)
+
+
+def _skills_catalogue(args: argparse.Namespace) -> None:
+    from apex import skills
+    from apex.skills import catalogue
+    have = skills.discover(Path(args.repo).resolve())
+    if getattr(args, "json", False):
+        print(json.dumps([dict(e.to_dict(), installed=e.name in have) for e in catalogue.entries()], indent=2))
+        return
+    for e in catalogue.entries():
+        mark = green(" (added)") if e.name in have else ""
+        print(f"  {bold(e.name):<32} {muted(e.licence + ', ' + e.repo + '/' + e.path)}{mark}")
+        print(f"      {e.purpose}")
+        if e.credit:
+            print(f"      {muted('Credit: ' + e.credit)}")
+    print(f"  {muted('Add one: apex skills add <name>. You see its SKILL.md and licence first; nothing runs.')}")
+
+
+def _skills_use(args: argparse.Namespace, words: list[str], root: Path) -> None:
+    """Activate one skill and answer with it; its files are read and its scripts run (with a yes)
+    when the model asks."""
+    from apex import skills
+    from apex.ai.provider import LLMProvider
+    from apex.skills import activate
+    if not words:
+        print(f"  {red('Use: apex skills use <name> [what you want]')}")
+        sys.exit(2)
+    known = skills.discover(root)
+    one = known.get(words[0].lstrip("/$"))
+    if not one:
+        print(f"  {red('No skill called ' + words[0] + '. See: apex skills list')}")
+        sys.exit(2)
+    request = " ".join(words[1:])
+    confirm = _yes_long            # every command and script a skill wants to run asks, --yes or not
+    system = ("You are APEX, a careful assistant. A skill is active below; follow it for the user's request. "
+              + skills.PROTOCOL + "\n\n" + activate.activation_text(one, request, confirm=confirm))
+    msgs = [{"role": "system", "content": system},
+            {"role": "user", "content": request or f"Use the {one.name} skill."}]
+    llm = LLMProvider(getattr(args, "model", None) or "auto")
+    reply = llm.complete(msgs, max_tokens=4096)
+    reply = activate.resolve(msgs, reply, lambda m: llm.complete(m, max_tokens=4096), known.get,
+                             confirm=confirm,
+                             on_request=lambda a, r: print(f"  {muted(a + ': ' + r)}"))
+    print(reply.rstrip())
 
 
 def _yes_long(question: str) -> bool:
@@ -1990,11 +2070,16 @@ Examples:
 
     sk = sub.add_parser("skills", help="Agent Skills (SKILL.md folders, as in Claude Code): list, show, match, "
                                        "add, remove, run")
-    sk.add_argument("action", choices=["list", "show", "match", "add", "remove", "run"], nargs="?", default="list")
+    sk.add_argument("action", choices=["list", "show", "match", "add", "remove", "run", "catalogue", "import",
+                                       "use"], nargs="?", default="list")
     sk.add_argument("text", nargs="*", help="show: a skill's name [and one of its files]; match: a task; "
-                                            "add: a GitHub link or folder; remove: a name; run: skill script [args]")
+                                            "add: a catalogue name, GitHub link or folder; remove: a name; "
+                                            "run: skill script [args]; import: a folder of skills (default "
+                                            "~/.claude/skills); use: skill [request]")
     sk.add_argument("--repo", default=".")
-    sk.add_argument("--yes", action="store_true", help="add/remove: you've seen it; don't ask")
+    sk.add_argument("--yes", action="store_true", help="add/remove/import: you've seen it; don't ask")
+    sk.add_argument("--json", action="store_true", help="catalogue: as JSON")
+    sk.add_argument("--model", default="", help="use: the model to answer with")
     sk.set_defaults(func=cmd_skills)
 
     rm = sub.add_parser("map", help="Show the repository map: each file's classes and functions, most used first")
