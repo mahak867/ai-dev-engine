@@ -278,12 +278,11 @@ def test_desk_and_layer_only_touch_alpha_through_the_guard():
 
 
 # ── drawing helpers ─────────────────────────────────────────────────────────
-def test_sheen_fades_into_the_glass_inside_the_corners():
-    rows = glass.sheen(200, 14, 20, glass.GLASS_TOP, glass.GLASS)
-    assert len(rows) == 20 and rows[0][3] == glass.GLASS_TOP
-    assert rows[-1][3] == glass.blend(glass.GLASS_TOP, glass.GLASS, 19 / 20)
-    assert rows[0][0] > rows[3][0] > rows[13][0] >= 1        # the top rows are pulled in by the rounded corner
-    assert all(0 <= x0 < x1 <= 200 for x0, _, x1, _ in rows)
+def test_sheen_fades_into_the_glass():
+    rows = glass.sheen(20, glass.GLASS_TOP, glass.GLASS)
+    assert len(rows) == 20 and rows[-1] == glass.blend(glass.GLASS_TOP, glass.GLASS, 19 / 20)
+    assert int(rows[0][1:3], 16) > int(rows[1][1:3], 16) >= int(rows[-1][1:3], 16)     # brightest at the edge
+    assert glass.sheen(0, glass.GLASS_TOP, glass.GLASS) == ()
 
 
 def test_blend_and_rounded():
@@ -396,15 +395,15 @@ def test_blur_never_raises_when_ctypes_fails():
         def winfo_id(self):
             raise RuntimeError("no window")
     # forced onto the Windows path where there is no windll (this machine) or no window: alpha only
-    assert glass.blur_behind(Broken(), platform="win32", build=22631) == {"backdrop": False, "acrylic": False}
+    assert glass.blur_behind(Broken(), platform="win32", build=22631) == {}
     assert glass.blur_behind(FakeRoot(), platform="win32", build=19045) == {"acrylic": False}
     assert glass.blur_behind(FakeRoot(), platform="win32", build=7601) == {}
     assert glass.clip_region(Broken(), [(0, 0, 10, 10, 4)], platform="win32") is False
 
 
 def test_blur_plan_by_windows_build():
-    assert glass.blur_plan(22621) == ["backdrop", "acrylic"]        # Windows 11 22H2+
-    assert glass.blur_plan(22000) == ["acrylic"]                    # Windows 11 21H2
+    for win11 in (22000, 22621, 26300):         # it fills the whole window there: a dark box behind everything
+        assert glass.blur_plan(win11) == []
     assert glass.blur_plan(19045) == ["acrylic"]                    # Windows 10 22H2
     assert glass.blur_plan(15063) == ["blur"]                       # Windows 10 before 1803
     assert glass.blur_plan(9600) == [] and glass.windows_build("linux") == 0

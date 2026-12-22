@@ -49,9 +49,9 @@ STATUS_COL = {"working": "#fbbf24", "done": "#4ade80", "error": "#f87171", "idle
 
 KEY = "#010203"            # the see-through colour on Windows
 DOCK_SCALE, OUT_SCALE = 2.0, 3.0
-SLOT = 34                  # dock spacing per agent, screen px
+SLOT = 40                  # dock spacing per agent, screen px
 DOCK_TOP = 12
-DOCK_H = 78
+DOCK_H = 88
 STAGE_DROP = 132            # how far below its dock seat an agent lands when it hops down
 HOP_S = 0.42
 REST_AFTER = 5.0           # an agent with nothing new to do for this long walks back
@@ -508,13 +508,11 @@ def _draw_bin(cv: Any, x: float, y: float, open_lid: bool) -> None:  # pragma: n
 
 
 def _draw_dock(cv: Any, box: tuple[float, float, float, float], mono: tuple) -> None:  # pragma: no cover
-    from apex.desk import glass  # the same Apple glass as the desk's own dock
+    from apex.desk import glass, theme  # the same glass as the desk's own dock
     x0, y0, x1, y1 = box
     p = glass.SHADOW_PAD
     glass.draw_glass(cv, x1 - x0 + 2 * p, y1 - y0 + 2 * p, r=18, x=x0 - p, y=y0 - p, pad=p, lower=False)
-    cv.create_polygon(glass.squircle(x0 + 18, y1 - 16, x1 - 18, y1 - 10, 3), fill="#272934", outline="")
-    cv.create_line(x0 + 21, y1 - 16, x1 - 21, y1 - 16, fill="#4b4e61")     # the shelf they sit on
-    cv.create_text(x0 + 16, y0 + 13, text="APEX", anchor="w", fill="#9794ff", font=mono)
+    cv.create_text(x0 + 14, (y0 + y1) / 2, text="APEX", anchor="w", fill=theme.INK2, font=mono)
 
 
 def _click_through(root: Any) -> None:  # pragma: no cover - Windows only

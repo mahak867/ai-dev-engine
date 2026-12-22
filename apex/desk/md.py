@@ -28,6 +28,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from apex.desk.theme import pad, px
+
 THIN = "\u2009"                 # Tk tags can't pad: a thin space inside each edge of an inline code chip
 MAX_CODE_LINES = 18             # a code block taller than this scrolls inside itself
 WIDE_TABLE = 64                 # a table wider than this many characters gets its own scrolling block
@@ -384,13 +386,13 @@ def dot_rows(size: int, colour: str, bg: str) -> list[str]:
     r = size / 2
     rows = []
     for y in range(size):
-        px = []
+        cells = []
         for x in range(size):
             hit = sum(1 for sy in range(4) for sx in range(4)
                       if (x + (sx + .5) / 4 - r) ** 2 + (y + (sy + .5) / 4 - r) ** 2 <= r * r) / 16
             mix = (round(br + (fr - br) * hit), round(bgg + (fg_ - bgg) * hit), round(bb + (fb - bb) * hit))
-            px.append("#" + "".join(f"{v:02x}" for v in mix))
-        rows.append("{" + " ".join(px) + "}")
+            cells.append("#" + "".join(f"{v:02x}" for v in mix))
+        rows.append("{" + " ".join(cells) + "}")
     return rows
 
 
@@ -447,37 +449,38 @@ class View:  # pragma: no cover - needs a display; the parsing and layout above 
                  reduce_motion: Callable[[], bool] = lambda: False) -> None:
         self.t, self.look, self.reduce = text, look, reduce_motion
         ui, semi, mono = fonts["ui"][0], fonts["semi"], fonts["mono"][0]
-        self.f_body, self.f_mono = (ui, -14), (mono, -13)
-        self.f_meta, self.f_mono_meta = (ui, -12), (mono, -12)
-        self.f_semi = (semi[0], -14, semi[1])
+        self.f_body, self.f_mono = (ui, -px(14)), (mono, -px(13))
+        self.f_meta, self.f_mono_meta = (ui, -px(12)), (mono, -px(12))
+        self.f_semi = (semi[0], -px(14), semi[1])
         self.blocks: list[CodeBlock] = []
         self.links: dict[str, str] = {}
         self.after_scroll: Callable[[], None] | None = None
         lk = look
         t = text
-        t.tag_configure("md_p", spacing3=8)
-        t.tag_configure("md_h1", font=(semi[0], -17, semi[1]), spacing1=16, spacing3=4)
-        t.tag_configure("md_h2", font=(semi[0], -15, semi[1]), spacing1=16, spacing3=4)
-        t.tag_configure("md_h3", font=self.f_semi, foreground=lk.ink2, spacing1=12, spacing3=4)
+        t.tag_configure("md_p", spacing3=px(8))
+        t.tag_configure("md_h1", font=(semi[0], -px(17), semi[1]), spacing1=px(16), spacing3=px(4))
+        t.tag_configure("md_h2", font=(semi[0], -px(15), semi[1]), spacing1=px(16), spacing3=px(4))
+        t.tag_configure("md_h3", font=self.f_semi, foreground=lk.ink2, spacing1=px(12), spacing3=px(4))
         for d in range(4):
             b = 16 * d
-            t.tag_configure(f"md_li{d}", lmargin1=b + 14, lmargin2=b + 30, tabs=(b + 30,), spacing3=4)
-            t.tag_configure(f"md_ol{d}", lmargin1=b, lmargin2=b + 32, tabs=(b + 26, "right", b + 32, "left"),
-                            spacing3=4)
+            t.tag_configure(f"md_li{d}", lmargin1=px(b + 14), lmargin2=px(b + 30), tabs=(px(b + 30),),
+                            spacing3=px(4))
+            t.tag_configure(f"md_ol{d}", lmargin1=px(b), lmargin2=px(b + 32),
+                            tabs=(px(b + 26), "right", px(b + 32), "left"), spacing3=px(4))
         t.tag_configure("md_marker", foreground=lk.ink3)
-        t.tag_configure("md_quote", foreground=lk.ink2, lmargin1=12, lmargin2=12, spacing3=8)
-        t.tag_configure("md_table", font=self.f_mono, wrap="none", spacing1=2, spacing3=2)
-        t.tag_configure("md_th", foreground=lk.ink2, spacing1=8)
-        t.tag_configure("md_tend", spacing3=12)
-        t.tag_configure("md_pre", font=self.f_mono, foreground=lk.ink2, wrap="none", spacing3=8)
-        t.tag_configure("md_codetail", font=self.f_mono, foreground=lk.ink2, lmargin1=12, lmargin2=12,
+        t.tag_configure("md_quote", foreground=lk.ink2, lmargin1=px(12), lmargin2=px(12), spacing3=px(8))
+        t.tag_configure("md_table", font=self.f_mono, wrap="none", spacing1=px(2), spacing3=px(2))
+        t.tag_configure("md_th", foreground=lk.ink2, spacing1=px(8))
+        t.tag_configure("md_tend", spacing3=px(12))
+        t.tag_configure("md_pre", font=self.f_mono, foreground=lk.ink2, wrap="none", spacing3=px(8))
+        t.tag_configure("md_codetail", font=self.f_mono, foreground=lk.ink2, lmargin1=px(12), lmargin2=px(12),
                         wrap="none")
-        t.tag_configure("md_rule", font=(ui, -6), spacing3=8)
+        t.tag_configure("md_rule", font=(ui, -px(6)), spacing3=px(8))
         t.tag_configure("md_strong", font=self.f_semi)
         t.tag_configure("md_em", foreground=lk.ink)
         t.tag_configure("md_icode", font=self.f_mono, background=lk.raised)
         t.tag_configure("md_link", foreground=lk.link)
-        t.tag_configure("md_codeline", lmargin1=0, lmargin2=0, spacing1=4, spacing3=8)
+        t.tag_configure("md_codeline", lmargin1=0, lmargin2=0, spacing1=px(4), spacing3=px(8))
         for tag in ("md_th", "md_tend", "md_marker", "md_icode", "md_strong", "md_em", "md_link"):
             t.tag_raise(tag)
         t.tag_bind("md_link", "<Enter>", lambda e: t.configure(cursor="hand2"))
@@ -580,10 +583,10 @@ def drawn_line_height(text: Any, lines: int, fallback: int) -> int:
     """
     try:
         got = text.count("1.0", "end", "update", "ypixels")
-        px = int(got[0] if isinstance(got, tuple) else got or 0)
+        tall = int(got[0] if isinstance(got, tuple) else got or 0)
     except Exception:  # noqa: BLE001 - an old Tk without ``count -update``: the font's own figure
         return fallback
-    return max(fallback, math.ceil(px / max(1, lines))) if px > 0 else fallback
+    return max(fallback, math.ceil(tall / max(1, lines))) if tall > 0 else fallback
 
 
 class CodeBlock:  # pragma: no cover - needs a display
@@ -597,20 +600,20 @@ class CodeBlock:  # pragma: no cover - needs a display
         self.frame = f = tk.Frame(parent, bg=lk.deep, highlightthickness=1, highlightbackground=lk.line,
                                   highlightcolor=lk.line, bd=0)
         f.pack_propagate(False)
-        head = tk.Frame(f, bg=lk.deep, height=28)
+        head = tk.Frame(f, bg=lk.deep, height=px(28))
         head.pack(side="top", fill="x")
         head.pack_propagate(False)
         tk.Label(head, text={"": "code", "table": "table"}.get(lang, lang), bg=lk.deep, fg=lk.ink3,
-                 font=view.f_mono_meta).pack(side="left", padx=12)
+                 font=view.f_mono_meta).pack(side="left", padx=px(12))
         self.copy = tk.Label(head, text="Copy", bg=lk.deep, fg=lk.ink3, font=view.f_meta, cursor="hand2")
-        self.copy.pack(side="right", padx=12)
+        self.copy.pack(side="right", padx=px(12))
         self.copy.bind("<Button-1>", lambda e: self._copy())
         self.copy.bind("<Enter>", lambda e: self.copy.configure(fg=lk.ink))
         self.copy.bind("<Leave>", lambda e: self.copy.configure(fg=lk.ink3))
         lines = self.code.count("\n") + 1
         self.rows = min(lines, MAX_CODE_LINES)
         self.body = b = tk.Text(f, bg=lk.deep, fg=lk.ink, font=view.f_mono, wrap="none", relief="flat", bd=0,
-                                highlightthickness=0, padx=12, pady=2, height=self.rows, width=1,
+                                highlightthickness=0, padx=px(12), pady=px(2), height=self.rows, width=1,
                                 selectbackground=lk.accent, selectforeground=lk.ink, inactiveselectbackground=lk.raised,
                                 insertwidth=0, cursor="xterm")
         for cls, col in lk.code.items():
@@ -622,7 +625,7 @@ class CodeBlock:  # pragma: no cover - needs a display
         self.hbar = ThinScroll(f, b.xview, lk, orient="horizontal", before=b,
                                on_change=lambda: self.set_width(self.width))
         b.configure(xscrollcommand=self.hbar.set)
-        b.pack(side="top", fill="both", expand=True, pady=(0, 8))
+        b.pack(side="top", fill="both", expand=True, pady=pad(0, 8))
         for w in (head, b, self.copy):
             if lines <= MAX_CODE_LINES or w is not b:
                 w.bind("<MouseWheel>", view.wheel)
@@ -636,7 +639,7 @@ class CodeBlock:  # pragma: no cover - needs a display
 
     def set_width(self, width: int) -> None:
         self.width = width
-        self.frame.configure(width=width, height=28 + self.rows * self.line_h + 4 + 8 + 2 + 4 + self.hbar.room)
+        self.frame.configure(width=width, height=px(46) + self.rows * self.line_h + self.hbar.room)
 
     def _copy(self) -> None:
         t = self.v.t
@@ -655,6 +658,7 @@ class ThinScroll:  # pragma: no cover - needs a display
     def __init__(self, parent: Any, view_cmd: Callable[..., Any], look: Look, *, orient: str = "vertical",
                  size: int = 8, on_change: Callable[[], None] | None = None, before: Any = None) -> None:
         import tkinter as tk
+        size = px(size)
         self.view_cmd, self.look, self.orient, self.size = view_cmd, look, orient, size
         self.on_change, self.before = on_change, before
         bg = parent.cget("bg")
@@ -676,10 +680,10 @@ class ThinScroll:  # pragma: no cover - needs a display
         shown = bool(self.c.winfo_manager())
         if need and not shown:
             if self.orient == "vertical":
-                self.c.pack(side="right", fill="y", padx=(4, 0), before=self.before)
+                self.c.pack(side="right", fill="y", padx=pad(4, 0), before=self.before)
             else:
-                self.c.pack(side="bottom", fill="x", padx=12, pady=(0, 4), before=self.before)
-            self.room = self.size + 2
+                self.c.pack(side="bottom", fill="x", padx=px(12), pady=pad(0, 4), before=self.before)
+            self.room = self.size + px(2)
         elif not need and shown:
             self.c.pack_forget()
             self.room = 0
@@ -691,13 +695,13 @@ class ThinScroll:  # pragma: no cover - needs a display
         c = self.c
         c.delete("all")
         n, s = self._len(), self.size
-        a, b = self.lo * n, max(self.lo * n + 24, self.hi * n)
+        a, b = self.lo * n, max(self.lo * n + px(24), self.hi * n)
         col = self.look.ink3 if hot else self.look.raised
-        pad = 2
+        gap = px(2)
         if self.orient == "vertical":
-            c.create_line(s / 2, a + s / 2, s / 2, b - s / 2, fill=col, width=s - 2 * pad, capstyle="round")
+            c.create_line(s / 2, a + s / 2, s / 2, b - s / 2, fill=col, width=s - 2 * gap, capstyle="round")
         else:
-            c.create_line(a + s / 2, s / 2, b - s / 2, s / 2, fill=col, width=s - 2 * pad, capstyle="round")
+            c.create_line(a + s / 2, s / 2, b - s / 2, s / 2, fill=col, width=s - 2 * gap, capstyle="round")
 
     def _press(self, ev: Any) -> None:
         pos = (ev.y if self.orient == "vertical" else ev.x) / self._len()
